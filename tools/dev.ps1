@@ -386,7 +386,7 @@ function Get-ArchivedReleases {
 }
 
 function Resolve-ReleaseUf2([string]$WantedVersion) {
-    $rels = Get-ArchivedReleases
+    $rels = @(Get-ArchivedReleases)
     if ($rels.Count -eq 0) {
         Write-Err "No archived releases found in $ReleasesDir. Run '.\tools\dev.ps1 release' on main first."
         exit 1
@@ -411,7 +411,7 @@ function Resolve-ReleaseUf2([string]$WantedVersion) {
 }
 
 function Invoke-Releases {
-    $rels = Get-ArchivedReleases
+    $rels = @(Get-ArchivedReleases)
     if ($rels.Count -eq 0) {
         Write-Warn "No archived releases in $ReleasesDir yet. Run '.\tools\dev.ps1 release' on branch 'main'."
         return
@@ -511,7 +511,7 @@ function Invoke-Board {
     $detectedMode   = ""
     $fwLine         = ""
 
-    $uf2Serials = Get-ConnectedUf2Serials
+    $uf2Serials = @(Get-ConnectedUf2Serials)
     if ($uf2Serials.Count -gt 1) {
         Write-Warn "Multiple UF2 boards connected simultaneously: $($uf2Serials -join ', '). Connect one board at a time."
     } elseif ($uf2Serials.Count -eq 1) {
@@ -614,7 +614,7 @@ function Invoke-Flash {
     }
 
     # --- Dual-Board Serial Identification & PROD Safety Guard ---
-    $uf2Serials = Get-ConnectedUf2Serials
+    $uf2Serials = @(Get-ConnectedUf2Serials)
     $boardSerial = if ($uf2Serials.Count -eq 1) { $uf2Serials[0] } else { "" }
     $roleEntry   = Resolve-BoardRole $boardSerial
     $boardRole   = if ($roleEntry) { $roleEntry.role } else { "unregistered" }
