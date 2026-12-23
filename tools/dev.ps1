@@ -1,13 +1,16 @@
-<#
+﻿<#
 .SYNOPSIS
-    PF550_Z Unified Developer & Test Toolchain CLI
+    PF550_Z Unified Developer, Release & Dual-Board Toolchain CLI
 
 .DESCRIPTION
     Commands:
       setup       Create or repair tools\.venv and install requirements.txt
       build       Build firmware with NCS v2.9.3 (-Sim for boards/sim.conf, -Pristine for clean build)
-      verify      Validate build\zephyr\zephyr.uf2 (S340 0x00031000, familyId 0xADA52840, <=752KB)
-      flash       Wait for NICENANO UF2 drive, check S340 6.1.1, copy zephyr.uf2, optionally start monitor
+      verify      Validate a UF2 image (S340 0x00031000, familyId 0xADA52840, <=624KB)
+      board       Inspect currently connected board role (DEV/PROD) or register serial (-Register dev|prod)
+      release     Build, test, archive verified UF2 to releases/vX.Y.Z/, and create annotated git tag
+      releases    List all archived local releases in releases/
+      flash       Flash UF2 with dual-board safety guard (-Target auto|dev|prod, -Version vX.Y.Z|latest, -Force)
       monitor     Start smart USB-C serial log monitor (auto-detect VID=0x2FE3, auto-reconnect, save logs/)
       test-ble    Run Windows PC BLE automated tri-identity verification (scan/gatt/data/concurrent/all)
       test-unit   Run offline pytest suite (tools\test_protocols.py)
@@ -17,14 +20,25 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("setup", "build", "verify", "flash", "monitor", "test-ble", "test-unit", "help")]
+    [ValidateSet("setup", "build", "verify", "board", "release", "releases", "flash", "monitor", "test-ble", "test-unit", "help")]
     [string]$Command = "help",
 
-    # build options
+    # build / release options
     [switch]$Sim,
     [switch]$Pristine,
+    [string]$Version = "",
+    [switch]$AllowDirty,
+    [switch]$NoTag,
+    [string]$Uf2File = "",
+
+    # board registry options
+    [ValidateSet("", "dev", "prod")]
+    [string]$Register = "",
 
     # flash options
+    [ValidateSet("auto", "dev", "prod")]
+    [string]$Target = "auto",
+    [switch]$Force,
     [int]$WaitSeconds = 60,
     [switch]$NoMonitor,
 
@@ -39,24 +53,28 @@ param(
     [ValidateSet("all", "scan", "gatt", "data", "concurrent")]
     [string]$Mode = "all",
     [ValidateSet("all", "pf550", "pm5", "ftms")]
-    [string]$Target = "all",
+    [string]$BleTarget = "all",
     [double]$Seconds = 6.0
 )
 
 $ErrorActionPreference = "Stop"
 
-$ToolsDir   = Split-Path -Parent $MyInvocation.MyCommand.Path
-$RepoRoot   = Split-Path -Parent $ToolsDir
-$VenvDir    = Join-Path $ToolsDir ".venv"
-$VenvPython = Join-Path $VenvDir "Scripts\python.exe"
-$VenvPytest = Join-Path $VenvDir "Scripts\pytest.exe"
-$ReqFile    = Join-Path $ToolsDir "requirements.txt"
-$Uf2Path    = Join-Path $RepoRoot "build\zephyr\zephyr.uf2"
-$LogsDir    = Join-Path $RepoRoot "logs"
+$ToolsDir     = Split-Path -Parent $MyInvocation.MyCommand.Path
+$RepoRoot     = Split-Path -Parent $ToolsDir
+$VenvDir      = Join-Path $ToolsDir ".venv"
+$VenvPython   = Join-Path $VenvDir "Scripts\python.exe"
+$VenvPytest   = Join-Path $VenvDir "Scripts\pytest.exe"
+$ReqFile      = Join-Path $ToolsDir "requirements.txt"
+$Uf2Path      = Join-Path $RepoRoot "build\zephyr\zephyr.uf2"
+$LogsDir      = Join-Path $RepoRoot "logs"
+$ReleasesDir  = Join-Path $RepoRoot "releases"
+$VersionFile  = Join-Path $RepoRoot "VERSION"
+$RegistryFile = Join-Path $RepoRoot "boards\boards.json"
+$HistoryFile  = Join-Path $LogsDir "board_flash_history.json"
 
-$NrfUtil    = "C:\ncs\bin\nrfutil.exe"
-$NcsDir     = "C:\ncs"
-$NcsVersion = "v2.9.3"
+$NrfUtil      = "C:\ncs\bin\nrfutil.exe"
+$NcsDir       = "C:\ncs"
+$NcsVersion   = "v2.9.3"
 
 function Write-Info([string]$Msg) { Write-Host "[dev] $Msg" -ForegroundColor Cyan }
 function Write-Ok([string]$Msg)   { Write-Host "[OK]  $Msg" -ForegroundColor Green }
@@ -67,6 +85,134 @@ function Ensure-Venv {
     if (-not (Test-Path $VenvPython)) {
         Write-Err "Python venv not found at $VenvDir. Run '.\tools\dev.ps1 setup' first."
         exit 1
+    }
+}
+
+function Get-GitInfo {
+    $info = @{ Available = $false; Branch = "unknown"; Sha = "nogit"; Dirty = $false }
+    try {
+        $br = (& git -C $RepoRoot rev-parse --abbrev-ref HEAD 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $br) {
+            $sha = (& git -C $RepoRoot rev-parse --short HEAD 2>$null).Trim()
+            $porc = (& git -C $RepoRoot status --porcelain --untracked-files=no 2>$null)
+            $info.Available = $true
+            $info.Branch = $br.Trim()
+            $info.Sha = $sha
+            $info.Dirty = [bool]($porc -and ($porc -join "").Trim().Length -gt 0)
+        }
+    } catch {}
+    return $info
+}
+
+function Get-RepoVersion {
+    if (-not (Test-Path $VersionFile)) { return "0.0.0" }
+    $raw = Get-Content $VersionFile -Raw
+    if ($raw -match 'VERSION_MAJOR\s*=\s*(\d+)') {
+        $maj = $Matches[1]
+        $min = if ($raw -match 'VERSION_MINOR\s*=\s*(\d+)') { $Matches[1] } else { "0" }
+        $pat = if ($raw -match 'PATCHLEVEL\s*=\s*(\d+)') { $Matches[1] } else { "0" }
+        $ext = if ($raw -match '(?m)^EXTRAVERSION\s*=\s*([^\r\n#]+)') { $Matches[1].Trim() } else { "" }
+        if ($ext) { return "${maj}.${min}.${pat}-${ext}" }
+        return "${maj}.${min}.${pat}"
+    }
+    return $raw.Trim()
+}
+
+function Get-FileSha256([string]$Path) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [System.IO.File]::OpenRead($Path)
+        try {
+            $hash = $sha.ComputeHash($stream)
+            return ([BitConverter]::ToString($hash) -replace '-', '').ToUpperInvariant()
+        } finally {
+            $stream.Dispose()
+        }
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+function Load-BoardRegistry {
+    if (-not (Test-Path $RegistryFile)) {
+        return @{
+            boards = @{
+                dev  = @{ role = "dev";  label = "DEV Board";  serial = ""; bootloader = "S340 6.1.1"; allow_dev_build = $true;  notes = "" }
+                prod = @{ role = "prod"; label = "PROD Board"; serial = ""; bootloader = "S340 6.1.1"; allow_dev_build = $false; notes = "" }
+            }
+        }
+    }
+    return (Get-Content $RegistryFile -Raw -Encoding UTF8 | ConvertFrom-Json)
+}
+
+function Resolve-BoardRole([string]$Serial) {
+    if (-not $Serial) { return $null }
+    $reg = Load-BoardRegistry
+    foreach ($role in @("dev", "prod")) {
+        $entry = $reg.boards.$role
+        if ($entry -and $entry.serial -and ($entry.serial.ToUpperInvariant() -eq $Serial.ToUpperInvariant())) {
+            return $entry
+        }
+    }
+    return $null
+}
+
+function Get-ConnectedUf2Serials {
+    $serials = @()
+    try {
+        $devs = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object {
+            $_.InstanceId -match '^USB\\VID_239A&PID_00B3\\([0-9A-Fa-f]{8,24})$'
+        }
+        foreach ($d in $devs) {
+            if ($d.InstanceId -match '^USB\\VID_239A&PID_00B3\\([0-9A-Fa-f]{8,24})$') {
+                $s = $Matches[1].ToUpperInvariant()
+                if ($serials -notcontains $s) { $serials += $s }
+            }
+        }
+    } catch {}
+    return $serials
+}
+
+function Get-RuntimeBoardInfo {
+    $res = @{ Connected = $false; Serial = ""; FwLine = ""; Raw = "" }
+    if (-not (Test-Path $VenvPython)) { return $res }
+    try {
+        $pyArgs = @(Join-Path $ToolsDir "serial_monitor.py")
+        if ($Port) { $pyArgs += @("--port", $Port) }
+        $pyArgs += @("--cmd", "pf ver", "--duration", "2.5", "--no-log", "--no-color")
+        $out = (& $VenvPython @pyArgs 2>&1) -join "`n"
+        $res.Raw = $out
+        if ($out -match 'HW-ID:\s*([0-9A-Fa-f]{16})') {
+            $res.Connected = $true
+            $res.Serial = $Matches[1].ToUpperInvariant()
+        }
+        if ($out -match '(FW\s*:\s*[^\r\n]+)') {
+            $res.FwLine = $Matches[1].Trim()
+        }
+    } catch {}
+    return $res
+}
+
+function Record-FlashHistory([string]$Serial, [string]$Role, [string]$SourceKind, [string]$VerLabel, [string]$Sha256) {
+    try {
+        New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
+        $items = @()
+        if (Test-Path $HistoryFile) {
+            $loaded = Get-Content $HistoryFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($loaded -is [System.Array]) { $items = @($loaded) } elseif ($loaded) { $items = @($loaded) }
+        }
+        $items += [PSCustomObject]@{
+            timestamp = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+            serial    = $Serial
+            role      = $Role
+            source    = $SourceKind
+            version   = $VerLabel
+            sha256    = $Sha256
+        }
+        if ($items.Count -gt 50) { $items = $items[($items.Count - 50)..($items.Count - 1)] }
+        $items | ConvertTo-Json -Depth 4 | Set-Content -Path $HistoryFile -Encoding UTF8
+    } catch {
+        Write-Warn "Could not update flash history: $_"
     }
 }
 
@@ -97,13 +243,14 @@ function Invoke-Setup {
     Write-Ok "Toolchain venv ready at $VenvDir"
 }
 
-function Invoke-Verify {
-    if (-not (Test-Path $Uf2Path)) {
-        Write-Err "UF2 not found: $Uf2Path (run '.\tools\dev.ps1 build' first)"
+function Invoke-Verify([string]$TargetUf2 = "") {
+    $path = if ($TargetUf2) { $TargetUf2 } elseif ($Uf2File) { $Uf2File } else { $Uf2Path }
+    if (-not (Test-Path $path)) {
+        Write-Err "UF2 not found: $path (run '.\tools\dev.ps1 build' first)"
         exit 1
     }
 
-    $bytes = [System.IO.File]::ReadAllBytes($Uf2Path)
+    $bytes = [System.IO.File]::ReadAllBytes($path)
     if ($bytes.Length -eq 0 -or ($bytes.Length % 512) -ne 0) {
         Write-Err "Invalid UF2 file size: $($bytes.Length) bytes (must be multiple of 512)"
         exit 1
@@ -163,9 +310,19 @@ function Invoke-Verify {
     }
 
     $pct = [math]::Round(($span * 100.0) / $maxSlot, 2)
-    $mtime = (Get-Item $Uf2Path).LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss")
+    $mtime = (Get-Item $path).LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss")
     Write-Ok ("UF2 verified: {0} | blocks={1} | base=0x{2:X8} | end=0x{3:X8} | payload={4:N0} B | slot={5}% | built={6}" -f `
-        (Split-Path -Leaf $Uf2Path), $nBlocks, $minAddr, $maxEnd, $payload, $pct, $mtime)
+        (Split-Path -Leaf $path), $nBlocks, $minAddr, $maxEnd, $payload, $pct, $mtime)
+
+    return @{
+        Path    = $path
+        Blocks  = $nBlocks
+        Base    = ("0x{0:X8}" -f $minAddr)
+        End     = ("0x{0:X8}" -f $maxEnd)
+        Payload = $payload
+        SlotPct = $pct
+        Built   = $mtime
+    }
 }
 
 function Invoke-Build {
@@ -174,15 +331,20 @@ function Invoke-Build {
         exit 1
     }
 
+    $ver = Get-RepoVersion
+    $git = Get-GitInfo
+    $dirtyTag = if ($git.Dirty) { "-dirty" } else { "" }
+    Write-Info ("Building PF550_Z v{0} (branch={1}, git={2}{3})" -f $ver, $git.Branch, $git.Sha, $dirtyTag)
+
     $ncsWorkspace = Join-Path $NcsDir $NcsVersion
     $buildDir = Join-Path $RepoRoot "build"
     $westArgs = @("west", "build", "-b", "nice_nano_v2", "--no-sysbuild", "-d", $buildDir, $RepoRoot)
     if ($Pristine) { $westArgs += @("-p", "always") }
     if ($Sim) {
-        Write-Info "Building nice_nano_v2 (SIM mode: boards/sim.conf)..."
+        Write-Info "Mode: SIM (boards/sim.conf)"
         $westArgs += @("--", "-DEXTRA_CONF_FILE=boards/sim.conf")
     } else {
-        Write-Info "Building nice_nano_v2 (REAL rower passthrough mode)..."
+        Write-Info "Mode: REAL rower passthrough"
     }
 
     Push-Location $ncsWorkspace
@@ -192,7 +354,205 @@ function Invoke-Build {
     } finally {
         Pop-Location
     }
-    Invoke-Verify
+    $null = Invoke-Verify
+}
+
+function Get-ArchivedReleases {
+    if (-not (Test-Path $ReleasesDir)) { return @() }
+    $list = @()
+    foreach ($dir in (Get-ChildItem -Path $ReleasesDir -Directory | Sort-Object Name -Descending)) {
+        $mf = Join-Path $dir.FullName "manifest.json"
+        if (Test-Path $mf) {
+            try {
+                $m = Get-Content $mf -Raw -Encoding UTF8 | ConvertFrom-Json
+                $uf2Full = Join-Path $dir.FullName $m.uf2_file
+                if (Test-Path $uf2Full) {
+                    $list += [PSCustomObject]@{
+                        Tag        = $m.tag
+                        Version    = $m.version
+                        GitSha     = $m.git_sha
+                        Branch     = $m.git_branch
+                        CreatedAt  = $m.created_at
+                        SlotPct    = $m.slot_pct
+                        Sha256     = $m.sha256
+                        Uf2Path    = $uf2Full
+                        Dir        = $dir.FullName
+                    }
+                }
+            } catch {}
+        }
+    }
+    return @($list | Sort-Object CreatedAt -Descending)
+}
+
+function Resolve-ReleaseUf2([string]$WantedVersion) {
+    $rels = Get-ArchivedReleases
+    if ($rels.Count -eq 0) {
+        Write-Err "No archived releases found in $ReleasesDir. Run '.\tools\dev.ps1 release' on main first."
+        exit 1
+    }
+    $sel = $null
+    if (-not $WantedVersion -or $WantedVersion -eq "latest") {
+        $sel = $rels[0]
+    } else {
+        $norm = $WantedVersion.TrimStart('v', 'V')
+        $sel = $rels | Where-Object { $_.Version -eq $norm -or $_.Tag -eq "v$norm" } | Select-Object -First 1
+        if (-not $sel) {
+            Write-Err "Release '$WantedVersion' not found in $ReleasesDir. Run '.\tools\dev.ps1 releases' to list available releases."
+            exit 1
+        }
+    }
+    $actualHash = Get-FileSha256 $sel.Uf2Path
+    if ($sel.Sha256 -and ($actualHash -ne $sel.Sha256.ToUpperInvariant())) {
+        Write-Err "SHA256 mismatch for archived release $($sel.Tag)! Expected $($sel.Sha256), got $actualHash"
+        exit 1
+    }
+    return $sel
+}
+
+function Invoke-Releases {
+    $rels = Get-ArchivedReleases
+    if ($rels.Count -eq 0) {
+        Write-Warn "No archived releases in $ReleasesDir yet. Run '.\tools\dev.ps1 release' on branch 'main'."
+        return
+    }
+    Write-Info "Archived local releases ($ReleasesDir):"
+    $rels | Select-Object Tag, GitSha, Branch, SlotPct, CreatedAt, @{Name="SHA256";Expression={$_.Sha256.Substring(0,12)}} | Format-Table -AutoSize
+}
+
+function Invoke-Release {
+    $git = Get-GitInfo
+    if (-not $git.Available) {
+        Write-Err "Git repository not initialized."
+        exit 1
+    }
+    if (-not $AllowDirty -and $git.Branch -ne "main") {
+        Write-Err "Releases must be cut from 'main' branch (current: '$($git.Branch)'). Merge to main first or pass -AllowDirty."
+        exit 1
+    }
+    if (-not $AllowDirty -and $git.Dirty) {
+        Write-Err "Working tree has uncommitted changes. Commit or stash before cutting a release (or pass -AllowDirty)."
+        exit 1
+    }
+
+    $ver = if ($Version) { $Version.TrimStart('v', 'V') } else { Get-RepoVersion }
+    if ($ver -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z\.]+)?$') {
+        Write-Err "Invalid semantic version '$ver' (expected e.g. 3.4.2)."
+        exit 1
+    }
+    $tag = "v$ver"
+    $curFileVer = Get-RepoVersion
+    if ($curFileVer -ne $ver) {
+        Write-Err "VERSION file is '$curFileVer' but requested release is '$ver'. Update VERSION and commit first."
+        exit 1
+    }
+
+    Write-Info "Cutting release $tag (git=$($git.Sha), branch=$($git.Branch))..."
+    Ensure-Venv
+    Write-Info "Step 1/3: Running offline protocol & UF2 unit tests..."
+    & $VenvPytest -v (Join-Path $ToolsDir "test_protocols.py")
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    Write-Info "Step 2/3: Building & verifying firmware..."
+    Invoke-Build
+    $vinfo = Invoke-Verify $Uf2Path
+
+    Write-Info "Step 3/3: Archiving verified UF2 to releases\$tag ..."
+    $relDir = Join-Path $ReleasesDir $tag
+    New-Item -ItemType Directory -Force -Path $relDir | Out-Null
+    $dirtySuffix = if ($git.Dirty) { "-dirty" } else { "" }
+    $uf2Name = "pf550_z-${tag}-$($git.Sha)${dirtySuffix}.uf2"
+    $dstUf2  = Join-Path $relDir $uf2Name
+    Copy-Item -Path $Uf2Path -Destination $dstUf2 -Force
+    $sha256 = Get-FileSha256 $dstUf2
+
+    $manifest = [ordered]@{
+        tag        = $tag
+        version    = $ver
+        git_sha    = "$($git.Sha)${dirtySuffix}"
+        git_branch = $git.Branch
+        created_at = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+        uf2_file   = $uf2Name
+        sha256     = $sha256
+        base_addr  = $vinfo.Base
+        end_addr   = $vinfo.End
+        payload_b  = $vinfo.Payload
+        slot_pct   = $vinfo.SlotPct
+    }
+    $manifest | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $relDir "manifest.json") -Encoding UTF8
+
+    if (-not $NoTag -and -not $git.Dirty) {
+        $existingTag = ((& git -C $RepoRoot tag -l $tag 2>$null) -join "").Trim()
+        if (-not $existingTag) {
+            & git -C $RepoRoot tag -a $tag -m "PF550_Z release $tag ($($git.Sha))"
+            if ($LASTEXITCODE -eq 0) {
+                Write-Ok "Created annotated git tag: $tag"
+            }
+        } else {
+            Write-Info "Git tag $tag already exists (kept existing tag)."
+        }
+    }
+
+    Write-Ok "Release $tag archived: $dstUf2"
+    Write-Ok "SHA256: $sha256"
+    Write-Info "Flash daily PROD board safely with: .\tools\dev.ps1 flash -Target prod -Version $tag"
+}
+
+function Invoke-Board {
+    $reg = Load-BoardRegistry
+    Write-Info "Registered Dual-Board Inventory ($RegistryFile):"
+    foreach ($role in @("dev", "prod")) {
+        $b = $reg.boards.$role
+        $ser = if ($b.serial) { $b.serial } else { "(未登记 / UNREGISTERED)" }
+        Write-Host ("  [{0,-4}] {1} | Serial: {2} | Bootloader: {3}" -f $role.ToUpperInvariant(), $b.label, $ser, $b.bootloader)
+    }
+
+    $detectedSerial = ""
+    $detectedMode   = ""
+    $fwLine         = ""
+
+    $uf2Serials = Get-ConnectedUf2Serials
+    if ($uf2Serials.Count -gt 1) {
+        Write-Warn "Multiple UF2 boards connected simultaneously: $($uf2Serials -join ', '). Connect one board at a time."
+    } elseif ($uf2Serials.Count -eq 1) {
+        $detectedSerial = $uf2Serials[0]
+        $detectedMode   = "UF2 Bootloader"
+    }
+
+    if (-not $detectedSerial) {
+        Write-Info "No UF2 drive detected; probing Zephyr USB serial (pf ver)..."
+        $rt = Get-RuntimeBoardInfo
+        if ($rt.Connected) {
+            $detectedSerial = $rt.Serial
+            $detectedMode   = "Zephyr Runtime (pf ver)"
+            $fwLine         = $rt.FwLine
+        }
+    }
+
+    if (-not $detectedSerial) {
+        Write-Warn "No nRF52840 board detected via UF2 or Zephyr serial."
+        if ($Register) {
+            Write-Err "Cannot register '$Register' without a connected board."
+            exit 1
+        }
+        return
+    }
+
+    $roleEntry = Resolve-BoardRole $detectedSerial
+    $roleText  = if ($roleEntry) { "$($roleEntry.role.ToUpperInvariant()) - $($roleEntry.label)" } else { "UNREGISTERED" }
+    Write-Ok "Connected board: Serial=$detectedSerial | Mode=$detectedMode | Role=$roleText"
+    if ($fwLine) { Write-Host "      $fwLine" -ForegroundColor DarkGray }
+
+    if ($Register) {
+        $otherRole = if ($Register -eq "dev") { "prod" } else { "dev" }
+        if ($reg.boards.$otherRole.serial -and ($reg.boards.$otherRole.serial.ToUpperInvariant() -eq $detectedSerial)) {
+            Write-Err "Serial $detectedSerial is already registered as '$otherRole'! Refusing duplicate binding."
+            exit 1
+        }
+        $reg.boards.$Register.serial = $detectedSerial
+        $reg | ConvertTo-Json -Depth 5 | Set-Content -Path $RegistryFile -Encoding UTF8
+        Write-Ok "Registered Serial $detectedSerial as [$($Register.ToUpperInvariant())] in $RegistryFile"
+    }
 }
 
 function Find-NiceNanoDrive {
@@ -207,9 +567,31 @@ function Find-NiceNanoDrive {
 }
 
 function Invoke-Flash {
-    Invoke-Verify
-    Write-Info "Waiting up to ${WaitSeconds}s for NICENANO UF2 drive (double-tap RST on nice!nano v2)..."
+    $git = Get-GitInfo
+    $selectedUf2  = $Uf2Path
+    $isReleaseImg = $false
+    $verLabel     = "v$(Get-RepoVersion) ($($git.Branch)/$($git.Sha)$(if($git.Dirty){'-dirty'}))"
 
+    if ($Version) {
+        $rel = Resolve-ReleaseUf2 $Version
+        $selectedUf2  = $rel.Uf2Path
+        $isReleaseImg = $true
+        $verLabel     = "$($rel.Tag) ($($rel.GitSha))"
+        Write-Info "Selected archived release: $verLabel -> $selectedUf2"
+    } elseif ($Target -eq "prod" -and -not $Force) {
+        $rel = Resolve-ReleaseUf2 "latest"
+        $selectedUf2  = $rel.Uf2Path
+        $isReleaseImg = $true
+        $verLabel     = "$($rel.Tag) ($($rel.GitSha))"
+        Write-Info "PROD target selected -> automatically using latest verified release: $verLabel"
+    } else {
+        Write-Info "Selected workspace build: $verLabel -> $selectedUf2"
+    }
+
+    $null = Invoke-Verify $selectedUf2
+    $uf2Sha256 = Get-FileSha256 $selectedUf2
+
+    Write-Info "Waiting up to ${WaitSeconds}s for NICENANO UF2 drive (double-tap RST on nice!nano v2)..."
     $deadline = (Get-Date).AddSeconds($WaitSeconds)
     $found = $null
     while ((Get-Date) -lt $deadline) {
@@ -231,10 +613,35 @@ function Invoke-Flash {
         exit 1
     }
 
+    # --- Dual-Board Serial Identification & PROD Safety Guard ---
+    $uf2Serials = Get-ConnectedUf2Serials
+    $boardSerial = if ($uf2Serials.Count -eq 1) { $uf2Serials[0] } else { "" }
+    $roleEntry   = Resolve-BoardRole $boardSerial
+    $boardRole   = if ($roleEntry) { $roleEntry.role } else { "unregistered" }
+
+    if ($roleEntry) {
+        Write-Info ("Identified board: [{0}] {1} (Serial={2})" -f $boardRole.ToUpperInvariant(), $roleEntry.label, $boardSerial)
+    } elseif ($boardSerial) {
+        Write-Warn "Connected board Serial=$boardSerial is NOT registered in boards\boards.json (run '.\tools\dev.ps1 board -Register prod|dev')."
+    }
+
+    if ($Target -ne "auto" -and $roleEntry -and ($roleEntry.role -ne $Target) -and -not $Force) {
+        Write-Err ("TARGET MISMATCH! Requested -Target {0}, but connected board is [{1}] ({2}). Aborting! (Pass -Force to override)" -f $Target, $boardRole.ToUpperInvariant(), $boardSerial)
+        exit 1
+    }
+
+    if ($boardRole -eq "prod" -and -not $isReleaseImg -and -not $Force) {
+        Write-Err "PROD BOARD GUARD: Refusing to flash unarchived dev build onto daily PROD board ($boardSerial)!"
+        Write-Warn "Use '.\tools\dev.ps1 flash -Target prod' (latest stable release) or '.\tools\dev.ps1 flash -Target prod -Version vX.Y.Z', or pass -Force."
+        exit 1
+    }
+
     $dst = Join-Path $found.Root "zephyr.uf2"
-    Write-Info "Copying $Uf2Path -> $dst ..."
-    Copy-Item -Path $Uf2Path -Destination $dst -Force
-    Write-Ok "UF2 copied! Waiting for board to reboot..."
+    Write-Info "Copying $selectedUf2 -> $dst ..."
+    Copy-Item -Path $selectedUf2 -Destination $dst -Force
+    $srcKind = if ($isReleaseImg) { "release" } else { "build" }
+    Record-FlashHistory -Serial $boardSerial -Role $boardRole -SourceKind $srcKind -VerLabel $verLabel -Sha256 $uf2Sha256
+    Write-Ok "UF2 copied ($verLabel -> $boardRole $boardSerial)! Waiting for board to reboot..."
     Start-Sleep -Seconds 2
 
     if (-not $NoMonitor) {
@@ -245,11 +652,11 @@ function Invoke-Flash {
 function Invoke-Monitor {
     Ensure-Venv
     $pyArgs = @(Join-Path $ToolsDir "serial_monitor.py")
-    if ($Port)       { $pyArgs += @("--port", $Port) }
-    if ($Filter)     { $pyArgs += @("--filter", $Filter) }
-    if ($Cmd)        { $pyArgs += @("--cmd", $Cmd) }
-    if ($Duration -gt 0) { $pyArgs += @("--duration", "$Duration") }
-    if ($NoLog)      { $pyArgs += @("--no-log") }
+    if ($Port)          { $pyArgs += @("--port", $Port) }
+    if ($Filter)        { $pyArgs += @("--filter", $Filter) }
+    if ($Cmd)           { $pyArgs += @("--cmd", $Cmd) }
+    if ($Duration -gt 0){ $pyArgs += @("--duration", "$Duration") }
+    if ($NoLog)         { $pyArgs += @("--no-log") }
     & $VenvPython @pyArgs
     exit $LASTEXITCODE
 }
@@ -259,9 +666,9 @@ function Invoke-TestBle {
     New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
     $stamp  = Get-Date -Format "yyyyMMdd_HHmmss"
     $report = Join-Path $LogsDir "ble_verify_${Mode}_${stamp}.json"
-    Write-Info "Running PC BLE verifier (mode=$Mode, target=$Target, seconds=$Seconds)..."
+    Write-Info "Running PC BLE verifier (mode=$Mode, target=$BleTarget, seconds=$Seconds)..."
     & $VenvPython (Join-Path $ToolsDir "ble_verify.py") `
-        --mode $Mode --target $Target --seconds $Seconds --report $report
+        --mode $Mode --target $BleTarget --seconds $Seconds --report $report
     exit $LASTEXITCODE
 }
 
@@ -274,26 +681,37 @@ function Invoke-TestUnit {
 
 function Show-Help {
     Write-Host @"
-PF550_Z Developer & Testing Toolchain (tools\dev.ps1)
+PF550_Z Developer, Release & Dual-Board Toolchain (tools\dev.ps1)
 
-Usage:
-  .\tools\dev.ps1 setup                          Create/update tools\.venv
-  .\tools\dev.ps1 test-unit                      Run offline protocol + UF2 unit tests (pytest)
-  .\tools\dev.ps1 verify                         Verify build\zephyr\zephyr.uf2 (S340 base & familyId)
+Board & Version Management:
+  .\tools\dev.ps1 board                          Show DEV/PROD registry & detect connected board
+  .\tools\dev.ps1 board -Register prod           Register currently connected board as daily PROD board
+  .\tools\dev.ps1 release                        (on main) test + build + archive releases/vX.Y.Z + git tag
+  .\tools\dev.ps1 releases                       List all archived local releases for flash/rollback
+
+Build, Verify & Flash:
   .\tools\dev.ps1 build [-Sim] [-Pristine]       Build firmware via NCS v2.9.3 & auto-verify UF2
-  .\tools\dev.ps1 flash [-WaitSeconds 60] [-NoMonitor]
-                                                 Auto-detect NICENANO drive, flash UF2, open monitor
-  .\tools\dev.ps1 monitor [-Port COM12] [-Filter "STAT|ERR"] [-Duration 30]
-                                                 Smart USB-C serial monitor (auto-reconnect + logs/)
-  .\tools\dev.ps1 test-ble [-Mode all|scan|gatt|data|concurrent] [-Target all|pf550|pm5|ftms] [-Seconds 6]
-                                                 Automated Windows PC BLE tri-identity verification
+  .\tools\dev.ps1 verify                         Verify build\zephyr\zephyr.uf2 (S340 base & familyId)
+  .\tools\dev.ps1 flash                          Flash current build to DEV board (blocks PROD guard!)
+  .\tools\dev.ps1 flash -Target prod             Flash latest archived stable release to daily PROD board
+  .\tools\dev.ps1 flash -Target prod -Version v3.4.2
+                                                 Flash or rollback PROD board to a specific archived release
+
+Debug & Testing:
+  .\tools\dev.ps1 monitor [-Port COM14] [-Cmd "pf ver"] [-Duration 10]
+  .\tools\dev.ps1 test-unit                      Run offline protocol + UF2 unit tests (pytest)
+  .\tools\dev.ps1 test-ble [-Mode all] [-BleTarget all] [-Seconds 6]
+  .\tools\dev.ps1 setup                          Create/update tools\.venv
 "@ -ForegroundColor White
 }
 
 switch ($Command) {
     "setup"     { Invoke-Setup }
     "build"     { Invoke-Build }
-    "verify"    { Invoke-Verify }
+    "verify"    { $null = Invoke-Verify }
+    "board"     { Invoke-Board }
+    "release"   { Invoke-Release }
+    "releases"  { Invoke-Releases }
     "flash"     { Invoke-Flash }
     "monitor"   { Invoke-Monitor }
     "test-ble"  { Invoke-TestBle }

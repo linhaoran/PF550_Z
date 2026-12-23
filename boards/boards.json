@@ -1,0 +1,20 @@
+{
+  "boards": {
+    "dev": {
+      "role": "dev",
+      "label": "开发板 (新 nice!nano v2)",
+      "serial": "0B7464E802311687",
+      "bootloader": "0.11.0-8-g850af97 + S340 6.1.1",
+      "allow_dev_build": true,
+      "notes": "日常开发、dev 分支实验、桌面模拟与新特性验证专用"
+    },
+    "prod": {
+      "role": "prod",
+      "label": "日常用板 (旧 nice!nano v2)",
+      "serial": "",
+      "bootloader": "0.11.0 + S340 6.1.1",
+      "allow_dev_build": false,
+      "notes": "划船机日常使用，仅允许刷入 main 稳定发布包（releases/vX.Y.Z）；首次连接电脑后执行 .\\tools\\dev.ps1 board -Register prod 自动登记芯片序列号"
+    }
+  }
+}

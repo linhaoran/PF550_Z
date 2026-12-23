@@ -1,4 +1,5 @@
 #include "flight_log.h"
+#include "app_config.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -816,8 +817,8 @@ int flight_log_init(void)
 
 	bool abnormal_rst = (boot_reset_cause & (RESET_WATCHDOG | RESET_CPU_LOCKUP | RESET_SOFTWARE)) != 0u;
 	flight_log_event(abnormal_rst ? FL_EV_FAULT : FL_EV_INF,
-			 "BOOT #%u V3.4.1 rst=0x%08x%s",
-			 cur_boot_seq, boot_reset_cause,
+			 "BOOT #%u v%s (%s) rst=0x%08x%s",
+			 cur_boot_seq, PF550_FW_VERSION, PF550_GIT_SHA, boot_reset_cause,
 			 abnormal_rst ? " [FAULT:MCU_RESET]" : "");
 	flight_log_request_flush(false, 2000u);
 
@@ -1228,7 +1229,8 @@ int flight_log_shell_stat(const struct shell *sh)
 	char fstr[80];
 	format_fault_mask(fmask, fstr, sizeof(fstr));
 
-	shell_print(sh, "=== PF550_Z Dual-Zone Flight Recorder (V3.4.1) ===");
+	shell_print(sh, "=== PF550_Z Dual-Zone Flight Recorder (v%s %s) ===",
+		    PF550_FW_VERSION, PF550_GIT_SHA);
 	shell_print(sh, "Boot #%u | NextSess #%u | LastResetCause=0x%08x",
 		    cur_boot_seq, next_session_id, boot_reset_cause);
 	shell_print(sh, "A  Zone (28 KB Events) : cur_pg=%u/%u off=%uB seq=%u | RAM_stage=%uB drops=%u",

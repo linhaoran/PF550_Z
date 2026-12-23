@@ -43,28 +43,35 @@
 
 ---
 
-## 快速编译、烧录与调试
+## 快速编译、烧录与双板版本管理
 
-所有构建、校验、烧录、串口日志和自动化测试均已封装至 [tools/dev.ps1](file:///c:/Users/linha/Codex/PF550_Z/tools/dev.ps1)（支持 Windows + `nice!nano v2` UF2 Bootloader 0.11.0 + S340 6.1.1）：
+所有构建、校验、双板识别/防误刷、发布归档、串口日志和自动化测试均已封装至 [tools/dev.ps1](file:///c:/Users/linha/Codex/PF550_Z/tools/dev.ps1)（支持 Windows + `nice!nano v2` UF2 Bootloader `0.11.0` + `S340 6.1.1`）：
+
+- **分支与双板约定**（台账见 [boards/boards.json](file:///c:/Users/linha/Codex/PF550_Z/boards/boards.json)）：
+  - **`main` 分支 + `vX.Y.Z` 标签** → 归档至 `releases/vX.Y.Z/` → 专供 **PROD 日常用板（旧板）**；
+  - **`dev` 分支** → 日常开发/实验编译 → 专供 **DEV 开发板（新板 `0B7464E802311687`）**；
+  - 两块板使用完全一致的蓝牙/ANT+ 标识，零配置偏差；通过芯片唯一序列号防误刷（拦截未归档的开发版误刷到日常板）。
 
 ```powershell
-# 1. 增量编译（仅改 src/*.c/.h）
-.\tools\dev.ps1 build
+# 1. 查看已登记双板与当前连接的板卡角色 / 首次插上旧板时登记为日常板
+.\tools\dev.ps1 board
+.\tools\dev.ps1 board -Register prod
 
-#    全量重编（修改了 prj.conf 或 Kconfig 时必须使用 -Pristine）
-.\tools\dev.ps1 build -Pristine
+# 2. 开发日常（在 dev 分支改代码 -> 编 -> 刷开发板 -> 串口看 pf ver / pf stat）
+.\tools\dev.ps1 build                     # 增量编译（改 prj.conf/Kconfig 加 -Pristine）
+.\tools\dev.ps1 flash                     # 自动识别 DEV 开发板并刷入 build/zephyr/zephyr.uf2
 
-# 2. 离线协议与 UF2 安全校验（15 项 pytest 单测 + 0x00031000 基址校验）
-.\tools\dev.ps1 test-unit
-.\tools\dev.ps1 verify
+# 3. 验证通过后发版（切回 main 合并 -> 更新 VERSION 与 CHANGELOG -> 提交 -> 一键归档+打 Tag）
+.\tools\dev.ps1 release                   # 单测 + 编译 + UF2 校验 + 归档 releases/vX.Y.Z + 打 tag
+.\tools\dev.ps1 releases                  # 查看所有本地可回滚的稳定版本
 
-# 3. 一键 UF2 刷机并自动开启串口日志监视（双击 nice!nano RST 键即可）
-.\tools\dev.ps1 flash
+# 4. 安全升级或一键回滚日常用板（PROD）
+.\tools\dev.ps1 flash -Target prod                    # 刷最新稳定归档版
+.\tools\dev.ps1 flash -Target prod -Version v3.4.2    # 刷入或回滚到指定版本
 
-# 4. 单独打开串口日志与交互 Shell（自动重连，干净日志自动保存至 logs/）
+# 5. 单独打开串口日志、单测与 PC 蓝牙自动化测试
 .\tools\dev.ps1 monitor
-
-# 5. Windows PC 蓝牙三路自动化测试（需先在串口执行 pf sim on）
+.\tools\dev.ps1 test-unit
 .\tools\dev.ps1 test-ble -Seconds 8
 ```
 
@@ -76,7 +83,8 @@
 
 | 命令 | 说明 |
 | --- | --- |
-| `pf stat` | 打印物理表头状态（`SCAN/DIAL/DISC/UP/WAIT_OFF`）、电量、休眠倒计时、三路 BLE、ANT+ 与灯效 |
+| `pf ver` | 打印固件版本号、Git SHA、分支、编译时间、16 位芯片硬件序列号（`HW-ID`）及射频标识 |
+| `pf stat` | 打印版本/HW-ID、物理表头状态（`SCAN/DIAL/DISC/UP/WAIT_OFF`）、电量、休眠倒计时、三路 BLE、ANT+ 与灯效 |
 | `pf sim on\|off\|stop` | 动态开启/关闭桌面模拟划桨，或注入一次四路同步停机事件 |
 | `pf timeout <秒>` | 动态调整无拉桨真休眠时长（默认 `900` 秒 = 15 分钟，`0` 为禁用，调试可设 `15`） |
 | `pf wake` | 立即退出 `WAIT_OFF` 休眠状态，恢复主动扫描物理表头 |

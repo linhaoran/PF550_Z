@@ -1,6 +1,6 @@
 # PF550_Z 交接文档（Handoff）
 
-更新时间：2026-12-22（**V3.4.1：ANT+ FE-C 完全独立于划船机/App 启停、消除 `0x3e` 假报错 + V3.4 全仓 9 项加固**）
+更新时间：2026-12-23（**V3.4.2：双板（DEV/PROD）版本管理、固件版本/Git SHA/芯片 HW-ID 自报、`dev.ps1` 归档发版与日常板防误刷**）
 
 ---
 
@@ -125,11 +125,16 @@
   1. [src/ant_fec.c](file:///c:/Users/linha/Codex/PF550_Z/src/ant_fec.c) / [src/main.c](file:///c:/Users/linha/Codex/PF550_Z/src/main.c)：解除 `trigger_global_stop` 对 ANT+ 的联动，彻底移除 `FE_STATE_FINISHED (0x40)`；引入 `session_in_use` 起划后全程保持 `FE_STATE_IN_USE (0x30)`，跨课程归零时 `total_m/total_s` 单调递增无缝续接且保留首桨 3~15m 增量，解决 Garmin F255 完训多拉一桨距离清零 Bug；FTMS 保持现状。
   2. [src/rower_central.c](file:///c:/Users/linha/Codex/PF550_Z/src/rower_central.c)：在 `disc_cb` 与 `subscribe_all` 中校验 `cinfo.state == BT_CONN_STATE_CONNECTED`，消除 `reason 0x3e` 建链失败时误报的 `<err> Rower missing 0x2AD1`。
 
+- **V3.4.2（双板版本管理与固件版本自报）**：
+  1. **Git 双分支 + 标签管理**：仓库初始化为 `main`（稳定发布分支，带 `v3.4.1`/`v3.4.2` 注释标签）与 `dev`（日常开发分支），推送至 GitHub 私有仓库备份；`src/ant_key_local.h`、`modules/`、`releases/` 严格 `.gitignore`。
+  2. **固件编译期版本注入 + 硬件序列号自报**（[VERSION](file:///c:/Users/linha/Codex/PF550_Z/VERSION) / [CMakeLists.txt](file:///c:/Users/linha/Codex/PF550_Z/CMakeLists.txt) / [src/main.c](file:///c:/Users/linha/Codex/PF550_Z/src/main.c) / [src/flight_log.c](file:///c:/Users/linha/Codex/PF550_Z/src/flight_log.c)）：自动生成 `pf550_version.h`，新增 `pf ver` 命令并在启动日志、`pf stat` 与黑匣子 A 区 `BOOT` 记录中输出版本号、Git SHA、分支与 16 位芯片 `HW-ID`。
+  3. **双板台账与防误刷发版工具**（[boards/boards.json](file:///c:/Users/linha/Codex/PF550_Z/boards/boards.json) / [tools/dev.ps1](file:///c:/Users/linha/Codex/PF550_Z/tools/dev.ps1)）：新板 `0B7464E802311687` 已升级至 `0.11.0 + S340 6.1.1` 并登记为 **DEV 开发板**，旧板为 **PROD 日常用板**（首次连电脑后运行 `.\tools\dev.ps1 board -Register prod` 登记序列号）；新增 `board`、`release`、`releases` 命令，`flash` 对 PROD 板默认强制只刷 `releases/` 归档稳定包。
+
 ---
 
 ## 5. 当前状态、实测记录与已知细节备忘
 
-- **待刷机固件**：`build/zephyr/zephyr.uf2`（V3.4.1，`base=0x00031000`，`20/20` 单元测试全过）。
+- **当前稳定版本**：`v3.4.2`（`releases/v3.4.2/`，`base=0x00031000`，`20/20` 单元测试全过），已刷入 **DEV 开发板（`0B7464E802311687`）** 验证通过。
 - **2520m 实测结果**（[logs/pf550_20261222_193320.log](file:///c:/Users/linha/Codex/PF550_Z/logs/pf550_20261222_193320.log)，10m44s，230 桨，12,466 帧）：
   - **0 Errors / 0 Warnings / 0 Disconnects / `drop=0/0`**；
   - 划桨期 126 个 5s 窗口收包率 `min=78 / p10=84 / med=92 / max=102`，230 桨到达间隔 `med=2.77s / p95=3.13s / max=3.29s`，主循环抖动 ≤8ms，**彻底消除 V3.1 的 100s 周期性堵死与表头重启**；

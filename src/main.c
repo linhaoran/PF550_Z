@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <zephyr/kernel.h>
@@ -9,6 +10,9 @@
 #endif
 #if IS_ENABLED(CONFIG_WATCHDOG)
 #include <zephyr/drivers/watchdog.h>
+#endif
+#if IS_ENABLED(CONFIG_HWINFO)
+#include <zephyr/drivers/hwinfo.h>
 #endif
 
 #include "app_config.h"
@@ -627,16 +631,47 @@ static enum status_led_mode compute_led_mode(uint32_t now, bool rower_live)
 	return LED_MODE_SEARCH;
 }
 
+static void format_hw_id(char out[17])
+{
+	strcpy(out, "UNKNOWN");
+#if IS_ENABLED(CONFIG_HWINFO)
+	uint8_t id[8];
+	ssize_t n = hwinfo_get_device_id(id, sizeof(id));
+	if (n == (ssize_t)sizeof(id)) {
+		snprintf(out, 17, "%02X%02X%02X%02X%02X%02X%02X%02X",
+			 id[0], id[1], id[2], id[3], id[4], id[5], id[6], id[7]);
+	}
+#endif
+}
+
 /* ---------- USB Serial Test Shell (`pf` commands) ---------- */
 #if IS_ENABLED(CONFIG_SHELL)
+static int cmd_pf_ver(const struct shell *sh, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc); ARG_UNUSED(argv);
+	char hw_id[17];
+	format_hw_id(hw_id);
+	shell_print(sh, "FW   : PF550_Z v%s (git=%s, branch=%s, built=%s)",
+		    PF550_FW_VERSION, PF550_GIT_SHA, PF550_GIT_BRANCH, PF550_BUILD_TIME);
+	shell_print(sh, "HW-ID: %s (nRF52840 / S340 0x00031000)", hw_id);
+	shell_print(sh, "Radio: PF550=\"%s\" | PM5=\"%s\" | FTMS=\"%s\" | ANT+=%u",
+		    CONFIG_PF550_ADV_NAME, CONFIG_PM5_ADV_NAME, CONFIG_FTMS_ADV_NAME,
+		    CONFIG_PF550_ANT_DEVICE_NUM);
+	return 0;
+}
+
 static int cmd_pf_stat(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc); ARG_UNUSED(argv);
 	uint32_t now = k_uptime_get_32();
 	bool live = (last_rx_ms != 0) && ((now - last_rx_ms) < 4000u);
 	enum status_led_mode lm = compute_led_mode(now, live);
+	char hw_id[17];
+	format_hw_id(hw_id);
 
 	uint32_t idle_sec = last_activity_ms ? ((now - last_activity_ms) / 1000u) : 0u;
+	shell_print(sh, "FW   : PF550_Z v%s (git=%s, branch=%s) | HW-ID=%s",
+		    PF550_FW_VERSION, PF550_GIT_SHA, PF550_GIT_BRANCH, hw_id);
 	shell_print(sh, "Rower: %s (live=%d bat=%u%% hr=%u rx=%u drop=%u/%u scan_r=%u grace=%d standby=%d idle=%u/%us) | Sim=%s (paused=%d)",
 		    rower_central_state_str(),
 		    live ? 1 : 0, (rower_battery_pct <= 100u) ? rower_battery_pct : 0u,
@@ -805,6 +840,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(sub_pf_log,
 );
 
 SHELL_STATIC_SUBCMD_SET_CREATE(sub_pf,
+	SHELL_CMD(ver,     NULL, "Show firmware version, git SHA, build time & chip HW-ID", cmd_pf_ver),
 	SHELL_CMD(stat,    NULL, "Show live bridge & radio status", cmd_pf_stat),
 	SHELL_CMD(sim,     NULL, "Control desk simulator: on | off | stop", cmd_pf_sim),
 	SHELL_CMD(led,     NULL, "Test onboard LED: 0..10 | auto", cmd_pf_led),
@@ -823,7 +859,10 @@ int main(void)
 	(void)status_led_init();
 	(void)flight_log_init();
 
-	LOG_INF("=== PF550_Z V3.4.1 Starting (Tri-BLE 2M/21.25ms/lat0/SDC-RX10/+8dBm + HR + FlightLog + 10s WDT + Indep ANT+ %u + 15m Sleep) ===",
+	char hw_id[17];
+	format_hw_id(hw_id);
+	LOG_INF("=== PF550_Z v%s (git=%s branch=%s built=%s) HW=%s | Tri-BLE 2M/21.25ms/lat0/SDC-RX10/+8dBm + HR + FlightLog + 10s WDT + Indep ANT+ %u + 15m Sleep ===",
+		PF550_FW_VERSION, PF550_GIT_SHA, PF550_GIT_BRANCH, PF550_BUILD_TIME, hw_id,
 		CONFIG_PF550_ANT_DEVICE_NUM);
 
 	/* Initialize ANT+ stack before bt_enable() for clean MPSL radio coexistence */

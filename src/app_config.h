@@ -7,6 +7,23 @@
 #include <zephyr/bluetooth/gatt.h>
 #include <zephyr/bluetooth/uuid.h>
 
+#if __has_include("pf550_version.h")
+#include "pf550_version.h"
+#endif
+
+#ifndef PF550_FW_VERSION
+#define PF550_FW_VERSION "dev"
+#endif
+#ifndef PF550_GIT_SHA
+#define PF550_GIT_SHA "unknown"
+#endif
+#ifndef PF550_GIT_BRANCH
+#define PF550_GIT_BRANCH "unknown"
+#endif
+#ifndef PF550_BUILD_TIME
+#define PF550_BUILD_TIME "unknown"
+#endif
+
 /**
  * Strictly find a characteristic value attribute inside a specific static GATT service.
  * Avoids Zephyr's bt_gatt_find_by_uuid(svc.attrs, ...) trap where passing attrs[0]

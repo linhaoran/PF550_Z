@@ -52,9 +52,9 @@
 .\tools\dev.ps1 test-ble -Mode gatt
 
 # 仅检查某一路的实时数据帧与控制指令响应（监听 10 秒）
-.\tools\dev.ps1 test-ble -Mode data -Target pm5 -Seconds 10
-.\tools\dev.ps1 test-ble -Mode data -Target pf550 -Seconds 10
-.\tools\dev.ps1 test-ble -Mode data -Target ftms -Seconds 10
+.\tools\dev.ps1 test-ble -Mode data -BleTarget pm5 -Seconds 10
+.\tools\dev.ps1 test-ble -Mode data -BleTarget pf550 -Seconds 10
+.\tools\dev.ps1 test-ble -Mode data -BleTarget ftms -Seconds 10
 
 # 仅跑三路并发连接稳定性测试（持续 15 秒）
 .\tools\dev.ps1 test-ble -Mode concurrent -Seconds 15
@@ -66,23 +66,29 @@
 .\tools\dev.ps1 test-unit
 ```
 
-### 4. 编译、UF2 安全校验与一键刷机
+### 4. 编译、UF2 安全校验、双板防误刷与发布归档
 
 ```powershell
-# 校验当前 build/zephyr/zephyr.uf2 是否匹配 S340 (0x00031000 / 0xADA52840 / <=752KB)
+# 查看双板登记状态（boards/boards.json）并识别当前插着的板卡（支持 UF2 模式或运行态 pf ver）
+.\tools\dev.ps1 board
+.\tools\dev.ps1 board -Register prod   # 首次插上旧板时登记为日常用板
+
+# 校验当前 build/zephyr/zephyr.uf2 是否匹配 S340 (0x00031000 / 0xADA52840 / <=624KB)
 .\tools\dev.ps1 verify
 
-# 编译真机透传版（编译后自动执行 verify）
+# 编译真机透传版 / 桌面模拟版（编译后自动执行 verify）
 .\tools\dev.ps1 build
-
-# 编译桌面模拟版（boards/sim.conf，带 -Pristine 可全量重编）
 .\tools\dev.ps1 build -Sim -Pristine
 
-# 一键刷机：等待双击 RST 出现 NICENANO 盘 -> 校验 INFO_UF2.TXT 含 S340 -> 复制 zephyr.uf2 -> 自动开启串口日志监视
-.\tools\dev.ps1 flash
+# 在 main 分支打包归档稳定版（单测 + 编译 + SHA256 归档到 releases/vX.Y.Z/ + 打 Git Tag）
+.\tools\dev.ps1 release
+.\tools\dev.ps1 releases
 
-# 仅刷机，不自动打开串口监视
-.\tools\dev.ps1 flash -NoMonitor
+# 一键刷机（带双板序列号防误刷保护）
+.\tools\dev.ps1 flash                                # 刷当前 build 到开发板（若插的是日常板会自动拦截）
+.\tools\dev.ps1 flash -Target prod                   # 给日常用板刷最新稳定归档版
+.\tools\dev.ps1 flash -Target prod -Version v3.4.2   # 给日常用板刷入/回滚到指定历史归档版
+.\tools\dev.ps1 flash -NoMonitor                     # 仅刷机，不自动打开串口监视
 ```
 
 ---
