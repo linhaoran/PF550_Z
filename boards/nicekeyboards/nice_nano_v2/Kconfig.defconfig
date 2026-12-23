@@ -1,0 +1,9 @@
+# Copyright (c) 2026 PF550_Z
+# SPDX-License-Identifier: Apache-2.0
+
+if BOARD_NICE_NANO_V2
+
+config BT_CTLR
+	default BT
+
+endif # BOARD_NICE_NANO_V2

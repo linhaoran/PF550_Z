@@ -1,0 +1,75 @@
+source "Kconfig.zephyr"
+
+menu "PF550_Z Tri-BLE + ANT+ Configuration"
+
+config PF550_ADV_NAME
+	string "PF-R550 Peripheral Advertising Name"
+	default "PF-R550-0200012"
+	help
+	  BLE local name advertised by Identity 0 for the Chuandao (PF-R550) app.
+
+config PM5_ADV_NAME
+	string "Concept2 PM5 Peripheral Advertising Name"
+	default "PM5 430550012 Row"
+	help
+	  BLE local name advertised by Identity 1 for the ErgData (Concept2 PM5) app.
+
+config FTMS_ADV_NAME
+	string "Standard FTMS Rower Peripheral Advertising Name"
+	default "PF550-FTMS-Row"
+	help
+	  BLE local name advertised by Identity 2 for standard FTMS rowing apps (e.g. MyWhoosh).
+
+config PF550_ALWAYS_ADVERTISE
+	bool "Advertise all BLE identities and ANT+ immediately on boot"
+	default n
+	help
+	  When disabled (production default), BLE advertising and ANT+ FE-C start only
+	  after connecting to the physical PF-R550 rower (with a 10s disconnect grace).
+	  Enable in boards/sim.conf for desk testing without a physical rower.
+
+config PF550_ENABLE_CENTRAL
+	bool "Enable BLE Central client to connect to real PF-R550 rower"
+	default y
+	help
+	  Scans for a real PF-R550 rower (name prefix "PF-R550", excluding our own
+	  relay name) and mirrors all services and telemetry to peripheral identities.
+
+config PF550_ENABLE_PM5
+	bool "Enable Concept2 PM5 secondary BLE identity and GATT services"
+	default y
+	help
+	  Enables the PM5 BLE advertising signal (Identity 1) and Concept2 PM5 GATT services.
+
+config PF550_ENABLE_ANT
+	bool "Enable ANT+ FE-C Rower broadcast channel"
+	default y
+	help
+	  Broadcasts ANT+ Fitness Equipment Control (FE-C) Rower pages (16/22/80/81)
+	  concurrently with Tri-BLE via Garmin sdk-ant and Nordic MPSL.
+
+config PF550_ANT_DEVICE_NUM
+	int "ANT+ FE-C Device Number"
+	default 55000
+	range 1 65535
+	help
+	  ANT+ FE-C channel device number (55000 matches legacy PF550Light for zero re-pairing).
+
+config PF550_IDLE_TIMEOUT_SEC
+	int "No-stroke idle auto-standby timeout in seconds (0 = disabled)"
+	default 900
+	range 0 3600
+	help
+	  When no rowing activity (strokes, watts, spm, or force curve) is received
+	  for this duration, BLE advertising and ANT+ FE-C shut down and the physical
+	  PF-R550 console is disconnected so it can auto-power-off (WAIT_OFF until
+	  >=20s advertising silence, then silent SCAN ready for next power-on).
+
+config PF550_SIM_MODE
+	bool "Enable simulated rowing telemetry on boot when no real rower is connected"
+	default n
+	help
+	  Generates synthetic PF-R550 0x00FE main frames and 0x0140 force curve frames
+	  at boot. Can also be toggled dynamically at runtime via USB shell `pf sim on|off|stop`.
+
+endmenu

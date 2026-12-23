@@ -1,0 +1,655 @@
+#!/usr/bin/env python3
+"""
+PF550_Z Offline Protocol & Artifact Unit Tests (pytest)
+
+Tests:
+  1. PF-R550 0x00FE main frame & 0x0140 force curve decoding + smoothing/scaling math
+  2. Concept2 PM5 0x0080 Multiplexed frames (0x31/32/33/35/36) exact byte layouts & MTU<=20B
+  3. CSAFE framing, 0xF0..0xF3 byte-stuffing & XOR checksum round-trip
+  4. Standard Bluetooth SIG FTMS Rower Data (0x2AD1, flags=0x08FC, 20B) & 0x2ACC bitmask
+  5. UF2 binary header/familyId/S340 targetAddr (0x00031000) & flash budget verification
+  6. Serial monitor ANSI stripping & highlighting helpers
+"""
+
+from __future__ import annotations
+
+import struct
+import sys
+from pathlib import Path
+
+import pytest
+
+TOOLS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = TOOLS_DIR.parent
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+import ble_verify  # noqa: E402
+import serial_monitor  # noqa: E402
+
+UF2_MAGIC0 = 0x0A324655
+UF2_MAGIC1 = 0x9E5D5157
+UF2_MAGIC_END = 0x0AB16F30
+UF2_FLAG_FAMILY_ID = 0x00002000
+NRF52840_FAMILY_ID = 0xADA52840
+S340_APP_BASE_ADDR = 0x00031000
+MAX_APP_FLASH_BYTES = 0x0009C000  # 624 KB (reserves 128 KB B1+B2 flight log + 28 KB A storage)
+
+
+def put_u24_le(val: int) -> bytes:
+    return bytes((val & 0xFF, (val >> 8) & 0xFF, (val >> 16) & 0xFF))
+
+
+def csafe_encode(body: bytes) -> bytes:
+    """Encode raw CSAFE payload (status + commands) with XOR checksum and 0xF0..0xF3 stuffing."""
+    csum = 0
+    for b in body:
+        csum ^= b
+    raw = body + bytes([csum])
+    out = bytearray([0xF1])
+    for b in raw:
+        if 0xF0 <= b <= 0xF3:
+            out.append(0xF3)
+            out.append(b - 0xF0)
+        else:
+            out.append(b)
+    out.append(0xF2)
+    return bytes(out)
+
+
+def csafe_decode(frame: bytes) -> tuple[bytes, bool]:
+    """Unstuff CSAFE frame and verify XOR checksum. Returns (payload_without_csum, valid)."""
+    if len(frame) < 4 or frame[0] != 0xF1 or frame[-1] != 0xF2:
+        return b"", False
+    raw = bytearray()
+    escaped = False
+    for b in frame[1:-1]:
+        if b == 0xF3 and not escaped:
+            escaped = True
+            continue
+        if escaped:
+            raw.append(0xF0 + b)
+            escaped = False
+        else:
+            raw.append(b)
+    if escaped or len(raw) < 2:
+        return b"", False
+    csum = 0
+    for b in raw[:-1]:
+        csum ^= b
+    return bytes(raw[:-1]), (csum == raw[-1])
+
+
+def validate_uf2_bytes(data: bytes) -> dict[str, int]:
+    """Validate UF2 firmware image for nice!nano v2 + Adafruit Bootloader 0.11.0 + S340 6.1.1."""
+    assert len(data) > 0 and len(data) % 512 == 0, f"UF2 size {len(data)} not a positive multiple of 512"
+    n_blocks = len(data) // 512
+    min_addr = None
+    max_end = 0
+    total_payload = 0
+
+    for idx in range(n_blocks):
+        blk = data[idx * 512 : (idx + 1) * 512]
+        m0, m1, flags, target_addr, payload_size, blk_no, num_blocks, family_id = struct.unpack_from(
+            "<8I", blk, 0
+        )
+        m_end = struct.unpack_from("<I", blk, 508)[0]
+        assert m0 == UF2_MAGIC0, f"Block {idx} bad magic0: 0x{m0:08X}"
+        assert m1 == UF2_MAGIC1, f"Block {idx} bad magic1: 0x{m1:08X}"
+        assert m_end == UF2_MAGIC_END, f"Block {idx} bad magicEnd: 0x{m_end:08X}"
+        assert flags & UF2_FLAG_FAMILY_ID, f"Block {idx} missing FAMILY_ID flag"
+        assert family_id == NRF52840_FAMILY_ID, f"Block {idx} wrong familyId: 0x{family_id:08X}"
+        assert blk_no == idx, f"Block {idx} out-of-order blockNo={blk_no}"
+        assert num_blocks == n_blocks, f"Block {idx} numBlocks={num_blocks} != {n_blocks}"
+        assert 0 < payload_size <= 476, f"Block {idx} invalid payload_size={payload_size}"
+
+        if min_addr is None or target_addr < min_addr:
+            min_addr = target_addr
+        end_addr = target_addr + payload_size
+        if end_addr > max_end:
+            max_end = end_addr
+        total_payload += payload_size
+
+    assert min_addr == S340_APP_BASE_ADDR, (
+        f"UF2 base targetAddr=0x{min_addr:08X}, expected S340 base 0x{S340_APP_BASE_ADDR:08X}"
+    )
+    span = max_end - min_addr
+    assert span <= MAX_APP_FLASH_BYTES, f"UF2 span {span} exceeds 624 KB app slot ({MAX_APP_FLASH_BYTES})"
+    return {
+        "blocks": n_blocks,
+        "base_addr": min_addr,
+        "end_addr": max_end,
+        "payload_bytes": total_payload,
+        "span_bytes": span,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 1. PF-R550 0x00FE & 0x0140 Tests
+# ---------------------------------------------------------------------------
+def test_pf550_00fe_decode():
+    pkt = bytearray(20)
+    pkt[0] = 0xFE
+    pkt[1] = 0x00
+    pkt[2] = 26  # spm
+    struct.pack_into("<H", pkt, 3, 42)  # strokes
+    pkt[6:9] = put_u24_le(512)  # meters
+    struct.pack_into("<H", pkt, 9, 125)  # pace 2:05 / 500m
+    struct.pack_into("<h", pkt, 13, 185)  # watts
+    struct.pack_into("<H", pkt, 17, 118)  # drag factor
+
+    decoded = ble_verify.decode_pf550_2ad1(bytes(pkt))
+    assert decoded["type"] == "0x00FE"
+    assert decoded["spm"] == 26
+    assert decoded["strokes"] == 42
+    assert decoded["meters"] == 512
+    assert decoded["pace_s"] == 125
+    assert decoded["watts"] == 185
+    assert decoded["drag"] == 118
+
+
+def test_pf550_0140_force_curve_decode_and_scaling():
+    raw_pts = [10, 45, 90, 120, 80, 30, 0]
+    blen = len(raw_pts) * 2
+    pkt = bytearray([0x01, 0x40, blen, 0])
+    for v in raw_pts:
+        pkt.extend(struct.pack("<H", v))
+
+    decoded = ble_verify.decode_pf550_2ad1(bytes(pkt))
+    assert decoded["type"] == "0x0140_curve"
+    assert decoded["blen"] == blen
+    assert decoded["off"] == 0
+    assert decoded["pts"] == len(raw_pts)
+
+    # Verify pm5_service.c scale_force: round(raw * 2.248) -> 0.1 lbf
+    scale = lambda r: int(r * 2.248 + 0.5)
+    assert scale(100) == 225
+    assert scale(120) == 270
+    assert scale(0) == 0
+
+
+# ---------------------------------------------------------------------------
+# 2. Concept2 PM5 0x0080 Multiplexed Frame Tests
+# ---------------------------------------------------------------------------
+def test_pm5_mux_0x31_gen_status():
+    s31 = bytearray(19)
+    s31[0:3] = put_u24_le(12345)  # 123.45s
+    s31[3:6] = put_u24_le(4560)  # 456.0m
+    s31[6] = 0x00  # JustRow
+    s31[7] = 0xFF
+    s31[8] = 0x01  # WorkoutRow
+    s31[9] = 0x01  # rower_active
+    s31[10] = 0x02  # driving
+    s31[18] = 120  # drag
+    mux = bytes([0x31]) + bytes(s31)
+    assert len(mux) == 20
+
+    d = ble_verify.decode_pm5_mux(mux)
+    assert d["mux"] == "0x31_GenStatus"
+    assert d["elapsed_s"] == 123.45
+    assert d["dist_m"] == 456.0
+    assert d["wstate"] == 1
+    assert d["ractive"] == 1
+    assert d["sstate"] == 2
+    assert d["drag"] == 120
+
+
+def test_pm5_mux_0x32_add_status1():
+    s32 = bytearray(19)
+    s32[0:3] = put_u24_le(6000)  # 60.0s
+    struct.pack_into("<H", s32, 3, 4000)  # 4.000 m/s (2:05/500m)
+    s32[5] = 24  # spm
+    s32[6] = 255  # HR invalid
+    struct.pack_into("<H", s32, 7, 12500)  # 125.00 s/500m
+    struct.pack_into("<H", s32, 9, 12650)  # 126.50 s/500m
+    struct.pack_into("<H", s32, 16, 178)  # total avg power (W)
+    s32[18] = 0x00  # RowErg
+    mux = bytes([0x32]) + bytes(s32)
+    assert len(mux) == 20
+
+    d = ble_verify.decode_pm5_mux(mux)
+    assert d["mux"] == "0x32_AddStatus1"
+    assert d["elapsed_s"] == 60.0
+    assert d["speed_ms"] == 4.0
+    assert d["spm"] == 24
+    assert d["hr"] == 255
+    assert d["pace_s"] == 125.0
+    assert d["avg_pace_s"] == 126.5
+    assert d["avg_watts"] == 178
+    assert d["erg_type"] == 0
+
+
+def test_pm5_mux_0x33_add_status2_omits_avg_power():
+    # Firmware builds 20B s33, then mux 0x0080 omits bytes [4..5] -> 19B total
+    s33 = bytearray(20)
+    s33[0:3] = put_u24_le(9000)  # 90.0s
+    s33[3] = 1  # interval_count
+    struct.pack_into("<H", s33, 4, 180)  # omitted in mux
+    struct.pack_into("<H", s33, 6, 35)  # total cal
+    struct.pack_into("<H", s33, 8, 12400)  # avg pace 124.0s
+    struct.pack_into("<H", s33, 10, 185)  # split avg power
+
+    mux = bytes([0x33]) + bytes(s33[:4]) + bytes(s33[6:20])
+    assert len(mux) == 19
+
+    d = ble_verify.decode_pm5_mux(mux)
+    assert d["mux"] == "0x33_AddStatus2"
+    assert d["elapsed_s"] == 90.0
+    assert d["cal"] == 35
+    assert d["avg_pace_s"] == 124.0
+    assert d["split_watts"] == 185
+
+
+def test_pm5_mux_0x35_and_0x36_stroke_data():
+    # Firmware builds 20B s35, then mux 0x0080 omits bytes [16..17] -> 19B total
+    s35 = bytearray(20)
+    s35[0:3] = put_u24_le(4500)
+    s35[6] = 132  # drive_len_cm
+    s35[7] = 85  # 850ms
+    struct.pack_into("<H", s35, 12, 650)  # peak 65.0 lbf
+    struct.pack_into("<H", s35, 18, 19)  # stroke_count
+    mux35 = bytes([0x35]) + bytes(s35[:16]) + bytes(s35[18:20])
+    assert len(mux35) == 19
+
+    d35 = ble_verify.decode_pm5_mux(mux35)
+    assert d35["mux"] == "0x35_StrokeData"
+    assert d35["drive_cm"] == 132
+    assert d35["drive_ms"] == 850
+    assert d35["peak_tlbf"] == 650
+    assert d35["strokes"] == 19
+
+    s36 = bytearray(15)
+    s36[0:3] = put_u24_le(4500)
+    struct.pack_into("<H", s36, 3, 210)  # watts
+    struct.pack_into("<H", s36, 5, 1022)  # kcal/hr
+    struct.pack_into("<H", s36, 7, 19)  # strokes
+    mux36 = bytes([0x36]) + bytes(s36)
+    assert len(mux36) == 16
+
+    d36 = ble_verify.decode_pm5_mux(mux36)
+    assert d36["mux"] == "0x36_AddStroke"
+    assert d36["watts"] == 210
+    assert d36["kcal_hr"] == 1022
+    assert d36["strokes"] == 19
+
+
+def test_pm5_end_summary_0x3a_mux_and_0x3f_offsets():
+    # Firmware builds 19B s3a, then 0x0080 mux omits byte 4 (Split/Interval Type) -> 19B total
+    s3a = bytearray(19)
+    struct.pack_into("<H", s3a, 0, (26 << 9) | (21 << 4) | 12)  # date
+    struct.pack_into("<H", s3a, 2, (19 << 8) | 15)  # time
+    s3a[4] = 0x00  # Split/Interval Type (omitted in 0x0080 mux)
+    struct.pack_into("<H", s3a, 5, 500)  # Split/Interval Size
+    s3a[7] = 1  # Split/Interval Count
+    struct.pack_into("<H", s3a, 8, 285)  # Total Calories
+    struct.pack_into("<H", s3a, 10, 165)  # Avg Watts
+    struct.pack_into("<H", s3a, 17, 868)  # Avg Cal/hr
+
+    mux3a = bytes([0x3A]) + bytes(s3a[:4]) + bytes(s3a[5:19])
+    assert len(mux3a) == 19
+    p = mux3a[1:]
+    assert struct.unpack_from("<H", p, 4)[0] == 500  # Split Size
+    assert p[6] == 1  # Split Count
+    assert struct.unpack_from("<H", p, 7)[0] == 285  # Total Calories
+    assert struct.unpack_from("<H", p, 9)[0] == 165  # Avg Watts
+    assert struct.unpack_from("<H", p, 16)[0] == 868  # Avg Cal/hr
+
+    # 0x003F Logged Workout (15B): bytes 0..7 hash, 8..12 5B log addr, 13..14 2B size
+    s3f = bytearray(15)
+    s3f[9] = 0x10
+    struct.pack_into("<H", s3f, 13, 64)
+    assert struct.unpack_from("<H", s3f, 13)[0] == 64
+
+
+def test_pm5_avg_pace_0_1s_precision():
+    # Matches pm5_service.c V3.0 exact 0.1s average pace calculation
+    def calc_avg_pace(elapsed_cs: int, meters: int) -> tuple[int, int]:
+        tenths = (elapsed_cs * 50 + meters // 2) // meters
+        tenths = min(tenths, 65535)
+        ap_cs = min(tenths * 10, 65535)
+        return tenths, ap_cs
+
+    # 518m in 149.74s -> 144.537s/500m -> 2:24.5 (1445 tenths, 14450 cs)
+    t1, cs1 = calc_avg_pace(14974, 518)
+    assert t1 == 1445 and cs1 == 14450
+
+    # 500m in 153.79s -> 153.79s/500m -> 2:33.8 (1538 tenths, 15380 cs)
+    t2, cs2 = calc_avg_pace(15379, 500)
+    assert t2 == 1538 and cs2 == 15380
+
+    # 5000m in 1205.40s (20:05.4) -> 120.54s/500m -> 2:00.5 (1205 tenths, 12050 cs)
+    t3, cs3 = calc_avg_pace(120540, 5000)
+    assert t3 == 1205 and cs3 == 12050
+
+
+def test_pf550_stop_frame_matcher_all_courses_no_timesync_false_positive():
+    def is_stop_frame(pkt: bytes) -> bool:
+        return (
+            len(pkt) >= 10
+            and 0x20 <= pkt[0] <= 0x2F
+            and pkt[0] != 0x23
+            and pkt[1] in (0x00, 0x0B)
+            and pkt[2] == 0x02
+        )
+
+    # Free row STOP (App 0x0B and console-local 0x00)
+    assert is_stop_frame(bytes.fromhex("25 0B 02 B9 0D 27 6B 00 00 F4 01"))
+    assert is_stop_frame(bytes.fromhex("25 00 02 70 84 29 6B 00 00 00 00"))
+    # Distance course STOP (App 0x0B and console-local 0x00)
+    assert is_stop_frame(bytes.fromhex("21 0B 02 A1 0E 29 6B F4 01 64 00"))
+    assert is_stop_frame(bytes.fromhex("21 00 02 3C 84 29 6B C8 00 64 00"))
+    # Distance course START (0x21 0x0B 0x00 / 0x21 0x00 0x00) -> NOT stop
+    assert not is_stop_frame(bytes.fromhex("21 0B 00 A1 0E 29 6B F4 01 64 00"))
+    assert not is_stop_frame(bytes.fromhex("21 00 00 3C 84 29 6B C8 00 64 00"))
+    # Handle position frames (40 00 / 40 0B) -> NOT stop
+    assert not is_stop_frame(bytes.fromhex("40 00 00 94 02"))
+    # 7B Time-sync (0x23) whose ts LSB happens to be 0x02 -> NOT stop
+    assert not is_stop_frame(bytes.fromhex("23 0B 02 82 26 6B 00"))
+    assert not is_stop_frame(bytes.fromhex("23 00 02 82 26 6B 00"))
+
+
+# ---------------------------------------------------------------------------
+# 3. CSAFE Framing & Byte-Stuffing Tests
+# ---------------------------------------------------------------------------
+def test_csafe_getstatus_and_byte_stuffing():
+    # Standard GETSTATUS command: F1 80 80 F2
+    getstatus = csafe_encode(bytes([0x80]))
+    assert getstatus == bytes([0xF1, 0x80, 0x80, 0xF2])
+    body, ok = csafe_decode(getstatus)
+    assert ok and body == bytes([0x80])
+
+    # Payload containing all special bytes 0xF0, 0xF1, 0xF2, 0xF3
+    tricky = bytes([0x05, 0xF0, 0xF1, 0xF2, 0xF3, 0x7F])
+    framed = csafe_encode(tricky)
+    assert framed[0] == 0xF1 and framed[-1] == 0xF2
+    # Inside start/stop delimiters, raw 0xF0/0xF1/0xF2 must never appear
+    inner = framed[1:-1]
+    assert 0xF0 not in inner and 0xF1 not in inner and 0xF2 not in inner
+    decoded, ok = csafe_decode(framed)
+    assert ok and decoded == tricky
+
+    # Corrupted checksum must fail
+    bad = bytearray(framed)
+    bad[2] ^= 0x01
+    _, ok_bad = csafe_decode(bytes(bad))
+    assert not ok_bad
+
+
+# ---------------------------------------------------------------------------
+# 4. Standard SIG FTMS Rower Data (0x2AD1) & Feature (0x2ACC) Tests
+# ---------------------------------------------------------------------------
+def test_std_ftms_2ad1_exact_20_bytes():
+    # Matches ftms_service.c push_standard_rower_data (flags=0x08FC)
+    pkt = bytearray(20)
+    struct.pack_into("<H", pkt, 0, 0x08FC)
+    pkt[2] = 25 * 2  # 25.0 SPM (0.5 SPM resolution)
+    struct.pack_into("<H", pkt, 3, 60)  # strokes
+    pkt[5:8] = put_u24_le(1000)  # 1000m
+    struct.pack_into("<H", pkt, 8, 120)  # instant pace 2:00/500m
+    struct.pack_into("<H", pkt, 10, 122)  # avg pace 2:02/500m
+    struct.pack_into("<h", pkt, 12, 203)  # instant watts
+    struct.pack_into("<h", pkt, 14, 195)  # avg watts
+    struct.pack_into("<h", pkt, 16, 10)  # resistance level
+    struct.pack_into("<H", pkt, 18, 244)  # elapsed_sec
+
+    assert len(pkt) == 20
+    d = ble_verify.decode_std_ftms_2ad1(bytes(pkt))
+    assert d["flags"] == "0x08FC"
+    assert d["spm"] == 25.0
+    assert d["strokes"] == 60
+    assert d["meters"] == 1000
+    assert d["pace_s"] == 120
+    assert d["avg_pace_s"] == 122
+    assert d["watts"] == 203
+    assert d["avg_watts"] == 195
+    assert d["resist"] == 10
+    assert d["elapsed_s"] == 244
+
+
+def test_std_ftms_2ad1_with_heart_rate_21b_and_mtu23_fallback():
+    # MTU >= 24 with HR: 21B, Flags = 0x0AFC (Bit 7 Resist + Bit 9 HR + Bit 11 Elapsed)
+    pkt21 = bytearray(21)
+    struct.pack_into("<H", pkt21, 0, 0x0AFC)
+    pkt21[2] = 24 * 2
+    struct.pack_into("<H", pkt21, 3, 50)
+    pkt21[5:8] = put_u24_le(800)
+    struct.pack_into("<H", pkt21, 8, 125)
+    struct.pack_into("<H", pkt21, 10, 126)
+    struct.pack_into("<h", pkt21, 12, 180)
+    struct.pack_into("<h", pkt21, 14, 175)
+    struct.pack_into("<h", pkt21, 16, 12)
+    pkt21[18] = 132  # HR bpm
+    struct.pack_into("<H", pkt21, 19, 200)
+
+    d21 = ble_verify.decode_std_ftms_2ad1(bytes(pkt21))
+    assert d21["flags"] == "0x0AFC"
+    assert d21["resist"] == 12
+    assert d21["hr"] == 132
+    assert d21["elapsed_s"] == 200
+
+    # MTU = 23 fallback with HR: 19B, Flags = 0x0A7C (drops Bit 7 Resist to stay <= 20B)
+    pkt19 = bytearray(19)
+    struct.pack_into("<H", pkt19, 0, 0x0A7C)
+    pkt19[2] = 24 * 2
+    struct.pack_into("<H", pkt19, 3, 50)
+    pkt19[5:8] = put_u24_le(800)
+    struct.pack_into("<H", pkt19, 8, 125)
+    struct.pack_into("<H", pkt19, 10, 126)
+    struct.pack_into("<h", pkt19, 12, 180)
+    struct.pack_into("<h", pkt19, 14, 175)
+    pkt19[16] = 132
+    struct.pack_into("<H", pkt19, 17, 200)
+
+    d19 = ble_verify.decode_std_ftms_2ad1(bytes(pkt19))
+    assert d19["flags"] == "0x0A7C"
+    assert "resist" not in d19
+    assert d19["hr"] == 132
+    assert d19["elapsed_s"] == 200
+
+
+def test_pf550_fec2_410b_heart_rate_and_pm5_summary_hr():
+    # Real captured FEC2 41 0B frame from logs/pf550_20261221_211018.log (0x78 = 120 bpm)
+    fec2_hr = bytes.fromhex("41 0B 00 00 7C 05 CA 00 78 F3 01")
+    assert len(fec2_hr) == 11
+    assert fec2_hr[0] == 0x41 and fec2_hr[1] == 0x0B
+    assert fec2_hr[8] == 120
+
+    # No-HR capture from logs/pf550_20261221_204646.log
+    fec2_no_hr = bytes.fromhex("41 0B 00 00 D9 08 77 00 00 0C 00")
+    assert fec2_no_hr[8] == 0
+
+    # PM5 0x0039 End Summary (20B -> 19B in 0x0080 mux preserving bytes 0..17 including HR 11..14)
+    s39 = bytearray(20)
+    s39[10] = 19   # avg spm
+    s39[11] = 142  # ending HR
+    s39[12] = 130  # avg HR
+    s39[13] = 86   # min HR
+    s39[14] = 145  # max HR
+    s39[15] = 126  # avg drag
+    mux39 = bytes([0x39]) + bytes(s39[:18])
+    assert len(mux39) == 19
+    assert mux39[1 + 11] == 142
+    assert mux39[1 + 12] == 130
+    assert mux39[1 + 13] == 86
+    assert mux39[1 + 14] == 145
+
+
+def test_std_ftms_2acc_feature_bitmask():
+    # bits: 1(cadence) + 2(distance) + 7(resistance) + 9(energy) + 10(heart rate) + 11(elapsed) + 14(power)
+    expected = (1 << 1) | (1 << 2) | (1 << 7) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 14)
+    assert expected == 0x00004E86
+    raw = struct.pack("<II", expected, 0)
+    assert raw == bytes([0x86, 0x4E, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+
+
+# ---------------------------------------------------------------------------
+# 5. UF2 Firmware Validation Tests
+# ---------------------------------------------------------------------------
+def _make_uf2_block(addr: int, blk_no: int, num_blocks: int, family_id: int = NRF52840_FAMILY_ID) -> bytes:
+    blk = bytearray(512)
+    struct.pack_into(
+        "<8I",
+        blk,
+        0,
+        UF2_MAGIC0,
+        UF2_MAGIC1,
+        UF2_FLAG_FAMILY_ID,
+        addr,
+        256,
+        blk_no,
+        num_blocks,
+        family_id,
+    )
+    struct.pack_into("<I", blk, 508, UF2_MAGIC_END)
+    return bytes(blk)
+
+
+def test_uf2_validator_accepts_valid_s340_and_rejects_wrong_base():
+    good = _make_uf2_block(S340_APP_BASE_ADDR, 0, 2) + _make_uf2_block(S340_APP_BASE_ADDR + 256, 1, 2)
+    info = validate_uf2_bytes(good)
+    assert info["base_addr"] == S340_APP_BASE_ADDR
+    assert info["blocks"] == 2
+    assert info["payload_bytes"] == 512
+
+    wrong_base_s140 = _make_uf2_block(0x00026000, 0, 1)
+    with pytest.raises(AssertionError, match="S340 base"):
+        validate_uf2_bytes(wrong_base_s140)
+
+    wrong_family = _make_uf2_block(S340_APP_BASE_ADDR, 0, 1, family_id=0xE48BFF56)
+    with pytest.raises(AssertionError, match="wrong familyId"):
+        validate_uf2_bytes(wrong_family)
+
+
+def test_built_uf2_artifact_if_present():
+    uf2_path = REPO_ROOT / "build" / "zephyr" / "zephyr.uf2"
+    if not uf2_path.exists():
+        pytest.skip("build/zephyr/zephyr.uf2 not built yet")
+    info = validate_uf2_bytes(uf2_path.read_bytes())
+    assert info["base_addr"] == S340_APP_BASE_ADDR
+    assert info["payload_bytes"] > 16_000
+
+
+# ---------------------------------------------------------------------------
+# 6. Serial Monitor Helpers Tests
+# ---------------------------------------------------------------------------
+def test_serial_monitor_ansi_strip_and_highlight():
+    raw = "\x1b[1;32m[00:00:12.345] <inf> app: STAT PF550=1\x1b[0m"
+    clean = serial_monitor.ANSI_RE.sub("", raw)
+    assert clean == "[00:00:12.345] <inf> app: STAT PF550=1"
+    colored = serial_monitor.colorize_line(clean)
+    assert serial_monitor.C_GREEN in colored
+    assert serial_monitor.C_RED in serial_monitor.colorize_line("<err> bt_gatt: fail")
+
+
+# ---------------------------------------------------------------------------
+# 7. V3.3 Dual-Zone Flight Recorder Binary Format & Fault Detector Tests
+# ---------------------------------------------------------------------------
+def test_flight_log_binary_sizes_and_ring_capacity():
+    # Matches src/flight_log.c structs: fl_sample=16B, fl_sess_hdr=64B
+    sample_fmt = "<HBBHHHBBBBH"
+    assert struct.calcsize(sample_fmt) == 16
+    raw_sample = struct.pack(sample_fmt, 315, 92, 92, 958, 157, 131, 21, 131, 31, 0, 0x001F)
+    assert len(raw_sample) == 16
+
+    # 22 KB RAM ring = 1408 ticks @ 5s = 117.3 minutes, fits within 6 x 4 KB pages
+    max_samples = 1408
+    assert max_samples * 16 == 22528
+    pages_needed = (64 + max_samples * 16 + 4095) // 4096
+    assert pages_needed == 6
+    # Partition geometry sums cleanly to 1024 KB (0x100000)
+    assert 0x31000 + 0x9C000 == 0xCD000  # code_partition end
+    assert 0xCD000 + 0x14000 == 0xE1000  # B1 flight_norm (80 KB)
+    assert 0xE1000 + 0x0C000 == 0xED000  # B2 flight_fault (48 KB)
+    assert 0xED000 + 0x07000 == 0xF4000  # A storage (28 KB)
+    assert 0xF4000 + 0x0C000 == 0x100000 # UF2 bootloader (48 KB)
+
+
+def test_flight_log_fault_detector_anti_false_positive():
+    # Verify LINK_STALL (2 consecutive active 5s windows with drx < 65)
+    def eval_link_stall(windows: list[tuple[bool, int]]) -> bool:
+        consec = 0
+        for rowing_now, drx in windows:
+            if rowing_now and drx < 65:
+                consec += 1
+                if consec >= 2:
+                    return True
+            else:
+                consec = 0
+        return False
+
+    # Resting/idle (rowing_now=False, drx=60) must NEVER trigger LINK_STALL
+    assert not eval_link_stall([(False, 60), (False, 60), (False, 58)])
+    # Single brief dip while rowing does not trigger
+    assert not eval_link_stall([(True, 92), (True, 55), (True, 88)])
+    # V3.1 15s choke pattern (47, 54 while rowing) MUST trigger
+    assert eval_link_stall([(True, 98), (True, 47), (True, 54)])
+
+    # Verify STROKE_LAG (2 consecutive strokes dt > 4.2s while spm >= 16)
+    def eval_stroke_lag(strokes: list[tuple[int, int]]) -> bool:
+        consec = 0
+        for dt_ms, spm in strokes:
+            if dt_ms > 4200 and spm >= 16:
+                consec += 1
+                if consec >= 2:
+                    return True
+            else:
+                consec = 0
+        return False
+
+    # Taking a drink / slowing down (spm drops below 16) must NOT trigger
+    assert not eval_stroke_lag([(5500, 10), (6000, 8)])
+    # V3.1 backlog stall (4.74s, 4.62s while spm=20) MUST trigger
+    assert eval_stroke_lag([(2900, 20), (4740, 20), (4620, 21)])
+
+
+def test_ant_fec_independent_state_and_monotonic_course_rollover():
+    # Mirrors src/ant_fec.c V3.4.1 independent state machine (never emits FINISHED 0x40)
+    FE_READY, FE_IN_USE = 0x20, 0x30
+    have_base = False
+    moving = False
+    session_in_use = False
+    peak_m = 0
+    prev_s = 0
+    total_m = 0
+    total_s = 0
+
+    def feed(meters: int, strokes: int, spm: int, watts: int) -> int:
+        nonlocal have_base, moving, session_in_use, peak_m, prev_s, total_m, total_s
+        if not have_base or strokes < prev_s or meters + 5 < peak_m:
+            have_base = True
+            if meters <= 15 and strokes <= 2 and (spm > 0 or watts > 0):
+                peak_m = 0
+                prev_s = 0
+            else:
+                peak_m = meters
+                prev_s = strokes
+                moving = False
+                return FE_IN_USE if session_in_use else FE_READY
+        if meters > peak_m or strokes > prev_s:
+            if meters > peak_m:
+                total_m += meters - peak_m
+                peak_m = meters
+            if strokes > prev_s:
+                total_s += strokes - prev_s
+                prev_s = strokes
+            moving = True
+            session_in_use = True
+        return FE_IN_USE if session_in_use else FE_READY
+
+    # 1. Idle before first stroke -> READY
+    assert feed(0, 0, 0, 0) == FE_READY
+    # 2. 1000m course -> IN_USE, 1000m / 94 strokes
+    assert feed(4, 1, 20, 120) == FE_IN_USE
+    assert feed(1000, 94, 20, 160) == FE_IN_USE
+    assert total_m == 1000 and total_s == 94
+    # 3. Course finishes & console resets to 0m -> stays IN_USE, total_m preserved
+    assert feed(0, 0, 0, 0) == FE_IN_USE
+    assert total_m == 1000 and total_s == 94
+    # 4. Extra stroke / 2nd course (500m, 45 strokes) -> adds monotonically, still IN_USE
+    assert feed(6, 1, 18, 110) == FE_IN_USE
+    assert total_m == 1006 and total_s == 95
+    assert feed(500, 45, 20, 150) == FE_IN_USE
+    assert total_m == 1500 and total_s == 139
+    # 5. Direct course reset jump 500 -> 5m without intervening 0 frame -> still adds +5m / +1 stroke
+    assert feed(5, 1, 20, 130) == FE_IN_USE
+    assert total_m == 1505 and total_s == 140

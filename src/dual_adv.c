@@ -1,0 +1,427 @@
+#include "dual_adv.h"
+#include "flight_log.h"
+
+#include <string.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/bluetooth/bluetooth.h>
+#include <zephyr/bluetooth/hci.h>
+
+LOG_MODULE_REGISTER(dual_adv, LOG_LEVEL_INF);
+
+static struct bt_le_ext_adv *adv_sets[BLE_ID_COUNT];
+static struct bt_conn *periph_conns[BLE_ID_COUNT];
+static struct k_spinlock conn_lock;
+static bool adv_running[BLE_ID_COUNT];
+static bool adv_enabled;
+static dual_adv_conn_cb_t user_cb;
+
+static struct k_work_delayable adv_restart_work;
+static struct k_work_delayable periph_param_work[BLE_ID_COUNT];
+
+static const char *id_label(enum pf550_ble_id id)
+{
+	switch (id) {
+	case BLE_ID_PF550: return "PF-R550";
+	case BLE_ID_PM5:   return "PM5";
+	case BLE_ID_FTMS:  return "FTMS";
+	default:           return "?";
+	}
+}
+
+static void periph_param_handler(struct k_work *work)
+{
+	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+	enum pf550_ble_id id = (enum pf550_ble_id)(dwork - periph_param_work);
+	if (id != BLE_ID_PM5 && id != BLE_ID_FTMS) {
+		return;
+	}
+	struct bt_conn *c = dual_adv_ref_conn(id);
+	if (!c) {
+		return;
+	}
+	/*
+	 * PM5 (ErgData) & FTMS (MyWhoosh) only need 2-4 Hz updates. Requesting 45..60ms
+	 * (iOS-compliant 15ms span) keeps MPSL radio headroom clear for Central (21.25ms)
+	 * and Chuandao passthrough.
+	 */
+	static const struct bt_le_conn_param low_rate_param = BT_LE_CONN_PARAM_INIT(36, 48, 0, 500);
+	int err = bt_conn_le_param_update(c, &low_rate_param);
+	if (err && err != -EALREADY) {
+		LOG_WRN("Peripheral id=%d (%s) param update err=%d", id, id_label(id), err);
+	}
+	bt_conn_unref(c);
+}
+
+static const char *id_adv_name(enum pf550_ble_id id)
+{
+	switch (id) {
+	case BLE_ID_PF550: return CONFIG_PF550_ADV_NAME;
+	case BLE_ID_PM5:   return CONFIG_PM5_ADV_NAME;
+	case BLE_ID_FTMS:  return CONFIG_FTMS_ADV_NAME;
+	default:           return "?";
+	}
+}
+
+/*
+ * Identity 0: PF-R550-0200012 (Legacy ADV_IND = 31 bytes exact)
+ *   Flags (3B) + UUID16 0x1826 (4B) + Service Data 0x16 {26 18 01 10 00} (7B) + Name (17B) = 31B
+ */
+static const uint8_t ftms_rower_svc_data[] = { 0x26, 0x18, 0x01, 0x10, 0x00 };
+
+static const struct bt_data pf550_ad[] = {
+	BT_DATA_BYTES(BT_DATA_FLAGS, (BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR)),
+	BT_DATA_BYTES(BT_DATA_UUID16_ALL, BT_UUID_16_ENCODE(0x1826)),
+	BT_DATA(BT_DATA_SVC_DATA16, ftms_rower_svc_data, sizeof(ftms_rower_svc_data)),
+	BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_PF550_ADV_NAME, sizeof(CONFIG_PF550_ADV_NAME) - 1),
+};
+
+/*
+ * Identity 1: PM5 430550012 Row
+ *   AD: Flags (3B) + Concept2 Discovery 128-bit UUID ce060000-... (18B) = 21B
+ *   SD: Complete Local Name "PM5 430550012 Row" (19B)
+ */
+static const struct bt_data pm5_ad[] = {
+	BT_DATA_BYTES(BT_DATA_FLAGS, (BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR)),
+	BT_DATA_BYTES(BT_DATA_UUID128_ALL, C2_UUID_VAL(0x0000)),
+};
+
+static const struct bt_data pm5_sd[] = {
+	BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_PM5_ADV_NAME, sizeof(CONFIG_PM5_ADV_NAME) - 1),
+};
+
+/*
+ * Identity 2: PF550-FTMS-Row (Standard Bluetooth SIG FTMS Rower for MyWhoosh / EXR / Kinomap)
+ *   AD: Flags (3B) + UUID16 0x1826 (4B) + Service Data 0x16 {26 18 01 10 00} (7B) + Name (16B) = 30B
+ */
+static const struct bt_data ftms_ad[] = {
+	BT_DATA_BYTES(BT_DATA_FLAGS, (BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR)),
+	BT_DATA_BYTES(BT_DATA_UUID16_ALL, BT_UUID_16_ENCODE(0x1826)),
+	BT_DATA(BT_DATA_SVC_DATA16, ftms_rower_svc_data, sizeof(ftms_rower_svc_data)),
+	BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_FTMS_ADV_NAME, sizeof(CONFIG_FTMS_ADV_NAME) - 1),
+};
+
+static void start_adv_for(enum pf550_ble_id id)
+{
+	k_spinlock_key_t key = k_spin_lock(&conn_lock);
+	bool connected = (periph_conns[id] != NULL);
+	k_spin_unlock(&conn_lock, key);
+
+	if (!adv_enabled || !adv_sets[id] || connected || adv_running[id]) {
+		return;
+	}
+
+	int err = bt_le_ext_adv_start(adv_sets[id], BT_LE_EXT_ADV_START_DEFAULT);
+	if (err) {
+		LOG_ERR("Adv start failed for id=%d (err %d)", id, err);
+		k_work_reschedule(&adv_restart_work, K_MSEC(500));
+		return;
+	}
+
+	adv_running[id] = true;
+	LOG_INF("Advertising started: id=%d (%s)", id, id_adv_name(id));
+}
+
+static void stop_adv_for(enum pf550_ble_id id)
+{
+	if (!adv_sets[id] || !adv_running[id]) {
+		return;
+	}
+
+	int err = bt_le_ext_adv_stop(adv_sets[id]);
+	if (err) {
+		LOG_WRN("Adv stop failed for id=%d (err %d)", id, err);
+	}
+	adv_running[id] = false;
+}
+
+static void adv_restart_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	if (!adv_enabled) {
+		return;
+	}
+	for (int i = 0; i < BLE_ID_COUNT; i++) {
+		start_adv_for((enum pf550_ble_id)i);
+	}
+}
+
+static void on_adv_connected(struct bt_le_ext_adv *adv,
+			     struct bt_le_ext_adv_connected_info *info)
+{
+	enum pf550_ble_id id = BLE_ID_PF550;
+	for (int i = 0; i < BLE_ID_COUNT; i++) {
+		if (adv == adv_sets[i]) {
+			id = (enum pf550_ble_id)i;
+			break;
+		}
+	}
+
+	char addr_str[BT_ADDR_LE_STR_LEN];
+
+	adv_running[id] = false;
+	k_spinlock_key_t key = k_spin_lock(&conn_lock);
+	struct bt_conn *old = periph_conns[id];
+	periph_conns[id] = bt_conn_ref(info->conn);
+	k_spin_unlock(&conn_lock, key);
+	if (old) {
+		bt_conn_unref(old);
+	}
+
+	bt_addr_le_to_str(bt_conn_get_dst(info->conn), addr_str, sizeof(addr_str));
+	struct bt_conn_info cinfo;
+	if (bt_conn_get_info(info->conn, &cinfo) == 0) {
+		LOG_INF("Peripheral CONNECTED on id=%d (%s) from %s (int=%u.%02ums lat=%u to=%ums)",
+			id, id_label(id), addr_str,
+			(cinfo.le.interval * 125u) / 100u, (cinfo.le.interval * 125u) % 100u,
+			cinfo.le.latency, cinfo.le.timeout * 10u);
+		flight_log_event(FL_EV_INF, "PERIPH id=%d(%s) CONN int=%u.%02u to=%u",
+				 id, id_label(id),
+				 (cinfo.le.interval * 125u) / 100u,
+				 (cinfo.le.interval * 125u) % 100u,
+				 cinfo.le.timeout * 10u);
+	} else {
+		LOG_INF("Peripheral CONNECTED on id=%d (%s) from %s", id, id_label(id), addr_str);
+	}
+
+	if (id == BLE_ID_PM5 || id == BLE_ID_FTMS) {
+		k_work_reschedule(&periph_param_work[id], K_SECONDS(5));
+	}
+
+	if (user_cb) {
+		user_cb(id, info->conn, true);
+	}
+}
+
+static const struct bt_le_ext_adv_cb adv_cb = {
+	.connected = on_adv_connected,
+};
+
+static void on_bt_disconnected(struct bt_conn *conn, uint8_t reason)
+{
+	for (int i = 0; i < BLE_ID_COUNT; i++) {
+		k_spinlock_key_t key = k_spin_lock(&conn_lock);
+		struct bt_conn *old = NULL;
+		if (periph_conns[i] == conn) {
+			old = periph_conns[i];
+			periph_conns[i] = NULL;
+		}
+		k_spin_unlock(&conn_lock, key);
+
+		if (old) {
+			k_work_cancel_delayable(&periph_param_work[i]);
+			LOG_INF("Peripheral DISCONNECTED on id=%d (%s), reason=0x%02x",
+				i, id_label((enum pf550_ble_id)i), reason);
+			flight_log_on_periph_disc((uint8_t)i, reason, k_uptime_get_32());
+			if (user_cb) {
+				user_cb((enum pf550_ble_id)i, old, false);
+			}
+			bt_conn_unref(old);
+			if (adv_enabled) {
+				k_work_reschedule(&adv_restart_work, K_MSEC(200));
+			}
+			return;
+		}
+	}
+}
+
+static void on_bt_le_param_updated(struct bt_conn *conn, uint16_t interval,
+				   uint16_t latency, uint16_t timeout)
+{
+	enum pf550_ble_id id;
+	if (!dual_adv_is_peripheral(conn, &id)) {
+		return;
+	}
+	LOG_INF("Peripheral id=%d (%s) conn params: int=%u.%02ums lat=%u to=%ums",
+		id, id_label(id),
+		(interval * 125u) / 100u, (interval * 125u) % 100u,
+		latency, timeout * 10u);
+	flight_log_event(FL_EV_INF, "PERIPH id=%d(%s) param=%u.%02u lat=%u to=%u",
+			 id, id_label(id),
+			 (interval * 125u) / 100u, (interval * 125u) % 100u,
+			 latency, timeout * 10u);
+}
+
+#if IS_ENABLED(CONFIG_BT_USER_PHY_UPDATE)
+static void on_bt_le_phy_updated(struct bt_conn *conn, struct bt_conn_le_phy_info *param)
+{
+	enum pf550_ble_id id;
+	if (!param || !dual_adv_is_peripheral(conn, &id)) {
+		return;
+	}
+	LOG_INF("Peripheral id=%d (%s) PHY updated: tx=%u rx=%u",
+		id, id_label(id), param->tx_phy, param->rx_phy);
+}
+#endif
+
+BT_CONN_CB_DEFINE(dual_adv_conn_cb) = {
+	.disconnected = on_bt_disconnected,
+	.le_param_updated = on_bt_le_param_updated,
+#if IS_ENABLED(CONFIG_BT_USER_PHY_UPDATE)
+	.le_phy_updated = on_bt_le_phy_updated,
+#endif
+};
+
+static int create_adv_set(enum pf550_ble_id id,
+			  const struct bt_data *ad, size_t ad_len,
+			  const struct bt_data *sd, size_t sd_len)
+{
+	/*
+	 * Crucial: Do NOT set BT_LE_ADV_OPT_EXT_ADV!
+	 * Using Legacy connectable PDUs on three independent identities guarantees
+	 * iOS/Android/PC apps (Chuandao, ErgData, MyWhoosh) see three standard BLE devices.
+	 */
+	struct bt_le_adv_param param = {
+		.id = (uint8_t)id,
+		.sid = (uint8_t)id,
+		.secondary_max_skip = 0,
+		.options = PF550_ADV_OPT_CONN | BT_LE_ADV_OPT_SCANNABLE,
+		.interval_min = BT_GAP_ADV_FAST_INT_MIN_2, /* 100 ms */
+		.interval_max = BT_GAP_ADV_FAST_INT_MAX_2, /* 150 ms */
+		.peer = NULL,
+	};
+
+	int err = bt_le_ext_adv_create(&param, &adv_cb, &adv_sets[id]);
+	if (err) {
+		LOG_ERR("bt_le_ext_adv_create failed for id=%d (err %d)", id, err);
+		return err;
+	}
+
+	err = bt_le_ext_adv_set_data(adv_sets[id], ad, ad_len, sd, sd_len);
+	if (err) {
+		LOG_ERR("bt_le_ext_adv_set_data failed for id=%d (err %d)", id, err);
+		return err;
+	}
+
+	return 0;
+}
+
+int dual_adv_init(dual_adv_conn_cb_t cb)
+{
+	user_cb = cb;
+	k_work_init_delayable(&adv_restart_work, adv_restart_handler);
+	for (int i = 0; i < BLE_ID_COUNT; i++) {
+		k_work_init_delayable(&periph_param_work[i], periph_param_handler);
+	}
+
+	/*
+	 * Derive three deterministic, distinct static random MAC addresses from
+	 * the board's base identity (also ensures fresh MACs with zero stale phone
+	 * GATT cache from earlier shared-GATT builds).
+	 */
+	bt_addr_le_t addrs[CONFIG_BT_ID_MAX];
+	size_t count = CONFIG_BT_ID_MAX;
+	bt_id_get(addrs, &count);
+
+	bt_addr_le_t base = addrs[0];
+	base.type = BT_ADDR_LE_RANDOM;
+	base.a.val[5] |= 0xC0;
+
+	/* Reset ID 0 to a fresh deterministic MAC */
+	bt_addr_le_t addr0 = base;
+	addr0.a.val[0] ^= 0x11;
+	int err = bt_id_reset(BT_ID_DEFAULT, &addr0, NULL);
+	if (err < 0) {
+		LOG_WRN("bt_id_reset(0) failed (err %d), keeping default ID 0", err);
+	}
+
+	/* Create ID 1 (PM5) and ID 2 (Standard FTMS Rower) */
+	static const uint8_t xor_mask[BLE_ID_COUNT] = { 0x11, 0x22, 0x33 };
+	for (int i = 1; i < BLE_ID_COUNT; i++) {
+		bt_addr_le_t a = base;
+		a.a.val[0] ^= xor_mask[i];
+		int id = bt_id_create(&a, NULL);
+		if (id < 0) {
+			LOG_ERR("bt_id_create failed for slot %d (err %d)", i, id);
+			return id;
+		}
+		LOG_INF("Created BLE identity id=%d", id);
+	}
+
+	/* Print all identities so user can verify distinct MAC addresses */
+	count = CONFIG_BT_ID_MAX;
+	bt_id_get(addrs, &count);
+	for (size_t i = 0; i < count && i < BLE_ID_COUNT; i++) {
+		char str[BT_ADDR_LE_STR_LEN];
+		bt_addr_le_to_str(&addrs[i], str, sizeof(str));
+		LOG_INF("BLE Identity %u (%s): %s",
+			(unsigned)i, id_adv_name((enum pf550_ble_id)i), str);
+	}
+
+	err = create_adv_set(BLE_ID_PF550, pf550_ad, ARRAY_SIZE(pf550_ad), NULL, 0);
+	if (err) {
+		return err;
+	}
+
+#if IS_ENABLED(CONFIG_PF550_ENABLE_PM5)
+	err = create_adv_set(BLE_ID_PM5, pm5_ad, ARRAY_SIZE(pm5_ad), pm5_sd, ARRAY_SIZE(pm5_sd));
+	if (err) {
+		return err;
+	}
+#else
+	LOG_INF("PM5 advertising & GATT disabled (CONFIG_PF550_ENABLE_PM5=n)");
+#endif
+
+	err = create_adv_set(BLE_ID_FTMS, ftms_ad, ARRAY_SIZE(ftms_ad), NULL, 0);
+	if (err) {
+		return err;
+	}
+
+	return 0;
+}
+
+void dual_adv_set_enabled(bool enable)
+{
+	adv_enabled = enable;
+	if (enable) {
+		k_work_reschedule(&adv_restart_work, K_NO_WAIT);
+	} else {
+		k_work_cancel_delayable(&adv_restart_work);
+		for (int i = 0; i < BLE_ID_COUNT; i++) {
+			stop_adv_for((enum pf550_ble_id)i);
+		}
+	}
+}
+
+struct bt_conn *dual_adv_get_conn(enum pf550_ble_id id)
+{
+	if (id >= BLE_ID_COUNT) {
+		return NULL;
+	}
+	return periph_conns[id];
+}
+
+struct bt_conn *dual_adv_ref_conn(enum pf550_ble_id id)
+{
+	if (id >= BLE_ID_COUNT) {
+		return NULL;
+	}
+	k_spinlock_key_t key = k_spin_lock(&conn_lock);
+	struct bt_conn *c = periph_conns[id] ? bt_conn_ref(periph_conns[id]) : NULL;
+	k_spin_unlock(&conn_lock, key);
+	return c;
+}
+
+bool dual_adv_is_peripheral(struct bt_conn *conn, enum pf550_ble_id *out_id)
+{
+	for (int i = 0; i < BLE_ID_COUNT; i++) {
+		if (periph_conns[i] == conn) {
+			if (out_id) {
+				*out_id = (enum pf550_ble_id)i;
+			}
+			return true;
+		}
+	}
+	return false;
+}
+
+void dual_adv_disconnect_all(void)
+{
+	for (int i = 0; i < BLE_ID_COUNT; i++) {
+		struct bt_conn *c = dual_adv_ref_conn((enum pf550_ble_id)i);
+		if (c) {
+			bt_conn_disconnect(c, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+			bt_conn_unref(c);
+		}
+	}
+}

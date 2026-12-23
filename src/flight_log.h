@@ -1,0 +1,107 @@
+#pragma once
+
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <zephyr/sys/util.h>
+
+#if IS_ENABLED(CONFIG_SHELL)
+#include <zephyr/shell/shell.h>
+#endif
+
+/* ---------- 9-Condition Fault Vault Bitmask (B2 Protection Triggers) ---------- */
+#define FL_FAULT_ROWER_DISC   BIT(0) /* Mid-workout / recent-activity rower disconnect (non-sleep) */
+#define FL_FAULT_ROWER_SILENT BIT(1) /* 12s 2AD1 silence watchdog triggered */
+#define FL_FAULT_LINK_STALL   BIT(2) /* Active rowing: >=2 consecutive 5s windows with drx < 65 */
+#define FL_FAULT_STROKE_LAG   BIT(3) /* >=2 consecutive strokes dt > 4.2s while spm >= 16 */
+#define FL_FAULT_Q_OVERFLOW   BIT(4) /* row_drops/aux_drops > 0 or pf550_skips >= 50 */
+#define FL_FAULT_MAIN_JITTER  BIT(5) /* Main loop 5s tick actual dt > 5.30s */
+#define FL_FAULT_PERIPH_0X08  BIT(6) /* Mid-workout peripheral 0x08 timeout / GATT disc error */
+#define FL_FAULT_HR_FROZEN    BIT(7) /* >=3min & avgW>=80W: HR present & unchanged >=60 strokes */
+#define FL_FAULT_MCU_RESET    BIT(8) /* Hardware reset cause = WDT / CPU lockup / SW reset */
+
+/* Per-sample 16-bit flags */
+#define FL_SFLAG_ACTIVE       BIT(0)
+#define FL_SFLAG_PF550_CONN   BIT(1)
+#define FL_SFLAG_PM5_CONN     BIT(2)
+#define FL_SFLAG_FTMS_CONN    BIT(3)
+#define FL_SFLAG_ANT_OPEN     BIT(4)
+#define FL_SFLAG_JITTER       BIT(5)
+#define FL_SFLAG_LOW_DRX      BIT(6)
+#define FL_SFLAG_STROKE_LAG   BIT(7)
+#define FL_SFLAG_PF_SKIP      BIT(8)
+#define FL_SFLAG_HR_FROZEN    BIT(9)
+
+/* A-zone event severity levels */
+enum fl_ev_level {
+	FL_EV_INF   = 0,
+	FL_EV_WRN   = 1,
+	FL_EV_ERR   = 2,
+	FL_EV_FAULT = 3,
+};
+
+/* Snapshot passed every 5s from main loop */
+struct fl_tick_input {
+	uint32_t now_ms;
+	uint32_t rx_total;
+	uint32_t tx_pf550_total;
+	uint32_t row_drops_total;
+	uint32_t aux_drops_total;
+	uint32_t pf550_skips_total;
+	uint8_t  live_hr;
+	bool     rower_up;
+	bool     pf550_conn;
+	bool     pm5_conn;
+	bool     ftms_conn;
+	bool     ant_open;
+};
+
+/**
+ * Initialize A/B1/B2 flash partitions, read hardware reset cause, and start
+ * low-priority flash flush workqueue. Safe to call early in main().
+ */
+int flight_log_init(void);
+
+/**
+ * Append a compact lifecycle event into A-zone RAM staging buffer (non-blocking).
+ */
+void flight_log_event(enum fl_ev_level level, const char *fmt, ...) __printf_like(2, 3);
+
+/**
+ * Feed decoded 0x00FE rower telemetry frame (lightweight RAM tracking only).
+ */
+void flight_log_on_row_frame(const uint8_t *data, uint8_t len, uint32_t now_ms);
+
+/**
+ * Feed decoded FEC2 stroke summary frame (41 00 / 41 0B) for stroke-interval & HR-freeze detection.
+ */
+void flight_log_on_fec2_stroke(uint32_t meters, uint8_t hr, uint32_t now_ms);
+
+/**
+ * Called every ~5s from main loop to record a 16-byte B-zone sample and run fault checks.
+ */
+void flight_log_on_5s_tick(const struct fl_tick_input *in);
+
+/**
+ * Lifecycle hooks for fault classification & safe Flash flushing (never erases while rowing).
+ */
+void flight_log_on_rower_disc(uint8_t reason, bool expected_idle_sleep, uint32_t now_ms);
+void flight_log_on_rower_silence_wd(uint32_t now_ms);
+void flight_log_on_rower_disc_error(const char *what);
+void flight_log_on_periph_disc(uint8_t ble_id, uint8_t reason, uint32_t now_ms);
+void flight_log_on_workout_stop(const char *origin, uint32_t now_ms);
+void flight_log_on_idle_sleep(uint32_t now_ms);
+
+/**
+ * Request an asynchronous flush of staged A-zone events (and B-zone session if force_session).
+ */
+void flight_log_request_flush(bool flush_session, uint32_t delay_ms);
+
+#if IS_ENABLED(CONFIG_SHELL)
+int flight_log_shell_stat(const struct shell *sh);
+int flight_log_shell_events(const struct shell *sh, size_t max_count);
+int flight_log_shell_list(const struct shell *sh);
+int flight_log_shell_dump(const struct shell *sh, const char *arg1, const char *arg2);
+int flight_log_shell_flush(const struct shell *sh);
+int flight_log_shell_clear(const struct shell *sh, const char *target);
+#endif

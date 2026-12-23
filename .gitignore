@@ -1,0 +1,14 @@
+build/
+build_*/
+logs/
+modules/
+releases/
+src/ant_key_local.h
+tools/.venv/
+tools/__pycache__/
+.pytest_cache/
+*.uf2
+*.hex
+*.bin
+*.log
+.DS_Store
