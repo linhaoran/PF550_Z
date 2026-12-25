@@ -10,6 +10,7 @@
 | --- | --- |
 | `dev.ps1` | 统一 PowerShell 入口（编译 / UF2 校验 / 自动刷机 / 串口监视 / PC 蓝牙自动化测试 / 协议单测） |
 | `serial_monitor.py` | 智能 USB-C 串口日志监视器（自动识别 `VID=0x2FE3`、掉线/重启/重刷自动重连、毫秒时间戳、彩色分级、正则过滤、自动保存纯净 UTF-8 日志到 `logs/`、退出时输出诊断汇总） |
+| `force_curve_lab.html` | PC 端单页力曲线诊断实验室（通过 `.\tools\dev.ps1 lab` 本地启动）：支持 **Web Serial 直连串口（方案 3）**、**Web Bluetooth 直连 PF-R550 / PM5（方案 1 & 2）**、**离线导入 `.json`/`.csv`/`.log`**，实时叠加对比表头原始点 / ErgData `0x003D` / 可调强平滑 / 手柄位移轴与分片完整性体检 |
 | `ble_verify.py` | Windows PC 端蓝牙三路自动化验证器（基于 `bleak`）：扫描三路 MAC 唯一性、断言三路 GATT 严格隔离、逐字节解析实时报文（`0x00FE` / `0x0140` / PM5 `0x0080` + `0x003D` + CSAFE / 标准 SIG FTMS `0x2AD1` + `0x2AD9`）、三路并发压力测试，输出 JSON 报告 |
 | `test_protocols.py` | 离线 `pytest` 单元测试（15 项）：校验 PF-R550 / PM5 Mux & 0.1s 平均配速 / 完训帧匹配 / CSAFE 转义与异或校验 / SIG FTMS `0x2AD1`（严格 20B）与 `0x2ACC` / UF2 固件基址（`0x00031000`）与 FamilyID（`0xADA52840`） |
 | `requirements.txt` | 锁定的 Python 依赖（`pyserial` / `bleak` / `pytest`），运行于隔离虚拟环境 `tools/.venv/` |
@@ -110,3 +111,4 @@
 - `pf wake` — 立即退出 `WAIT_OFF` 休眠状态并恢复主动扫描
 - `pf led <0..10|auto>` — 手动遍历测试 11 态 PWM 柔光蓝灯效果
 - `pf dump on|off` — 动态开关原始 HEX 报文抓包（平时静默，排障时秒开）
+- `pf curve on|off` — 动态开关力曲线诊断流（每桨输出 `FC_FRAG` 原始分片、`FC_POS` 50Hz 手柄位移轨迹与 `FC_PM5_HDR/DAT` 实发 `0x003D` 点阵，配合 `.\tools\dev.ps1 lab` 实时画图分析）

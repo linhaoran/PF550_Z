@@ -1,0 +1,2070 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PF550_Z 力曲线诊断实验室 (Force Curve Lab)</title>
+<style>
+  :root {
+    --bg: #0b0f17;
+    --panel: #131a26;
+    --panel2: #182131;
+    --border: #263248;
+    --text: #e6edf7;
+    --muted: #8b9bb4;
+    --raw: #ff5c72;
+    --pm5: #38bdf8;
+    --smooth: #34d399;
+    --ghost: #a78bfa;
+    --warn: #fbbf24;
+    --err: #f87171;
+    --ok: #22c55e;
+    --accent: #3b82f6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    position: sticky;
+    top: 0;
+    z-index: 20;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+  }
+  .badge {
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #1e293b;
+    color: var(--muted);
+    border: 1px solid var(--border);
+  }
+  .badge.ok { background: rgba(34,197,94,0.14); color: #4ade80; border-color: rgba(34,197,94,0.35); }
+  .badge.warn { background: rgba(251,191,36,0.14); color: #fcd34d; border-color: rgba(251,191,36,0.35); }
+  .badge.err { background: rgba(248,113,113,0.14); color: #fca5a5; border-color: rgba(248,113,113,0.35); }
+
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  button, select, input[type="text"] {
+    background: var(--panel2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  button:hover { background: #223047; border-color: #3b4f73; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: #1d4ed8; border-color: #2563eb; color: #fff; font-weight: 600; }
+  button.primary:hover { background: #2563eb; }
+  button.connected { background: rgba(34,197,94,0.18); border-color: #22c55e; color: #4ade80; }
+  button.danger { background: rgba(239,68,68,0.15); border-color: rgba(239,68,68,0.45); color: #fca5a5; }
+  button.active-pill { background: rgba(56,189,248,0.2); border-color: #38bdf8; color: #7dd3fc; }
+
+  .layout {
+    display: grid;
+    grid-template-columns: 280px 1fr;
+    gap: 12px;
+    padding: 12px 14px;
+    min-height: calc(100vh - 54px);
+  }
+  @media (max-width: 1020px) {
+    .layout { grid-template-columns: 1fr; }
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 11px 12px;
+  }
+  .card-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 0 0 8px 0;
+    font-size: 12px;
+    font-weight: 700;
+    color: #cbd5e1;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .main-col {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .stroke-list {
+    max-height: 430px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding-right: 2px;
+  }
+  .stroke-item {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 7px 9px;
+    border-radius: 7px;
+    background: var(--panel2);
+    border: 1px solid transparent;
+    cursor: pointer;
+  }
+  .stroke-item:hover { border-color: #3a4d6d; }
+  .stroke-item.selected { border-color: var(--pm5); background: rgba(56,189,248,0.1); }
+  .stroke-item.pinned { box-shadow: inset 3px 0 0 var(--ghost); }
+  .stroke-item .row1 {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-weight: 600;
+    font-size: 12px;
+  }
+  .stroke-item .row2 {
+    display: flex;
+    justify-content: space-between;
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .tag-chip {
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(148,163,184,0.16);
+    color: #cbd5e1;
+  }
+  .tag-chip.double { background: rgba(251,191,36,0.18); color: #fde68a; }
+  .tag-chip.smooth-tag { background: rgba(52,211,153,0.16); color: #6ee7b7; }
+  .tag-chip.anom { background: rgba(248,113,113,0.2); color: #fca5a5; }
+
+  .controls-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+    padding: 8px 10px;
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    margin-bottom: 8px;
+  }
+  .ctrl-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .ctrl-group label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; color: var(--text); }
+  .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+  .canvas-wrap {
+    position: relative;
+    width: 100%;
+    background: #090d14;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  canvas { display: block; width: 100%; }
+  #mainCanvas { height: 340px; }
+  #subCanvas { height: 170px; }
+
+  .metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+    gap: 8px;
+  }
+  .metric {
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 7px 9px;
+  }
+  .metric .k { font-size: 11px; color: var(--muted); }
+  .metric .v { font-size: 16px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .metric .s { font-size: 10px; color: var(--muted); margin-top: 1px; }
+
+  .verdict-box {
+    margin-top: 8px;
+    padding: 9px 11px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: rgba(56,189,248,0.06);
+    font-size: 12px;
+  }
+  .verdict-box.ok { border-color: rgba(34,197,94,0.4); background: rgba(34,197,94,0.07); }
+  .verdict-box.warn { border-color: rgba(251,191,36,0.45); background: rgba(251,191,36,0.08); }
+  .verdict-box.err { border-color: rgba(248,113,113,0.45); background: rgba(248,113,113,0.09); }
+
+  .split-2 {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    gap: 10px;
+  }
+  @media (max-width: 1150px) {
+    .split-2 { grid-template-columns: 1fr; }
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  th, td {
+    text-align: left;
+    padding: 4px 6px;
+    border-bottom: 1px solid #1e293b;
+  }
+  th { color: var(--muted); font-weight: 600; background: rgba(15,23,42,0.5); }
+  .table-wrap { max-height: 210px; overflow: auto; }
+
+  .term {
+    background: #070a10;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 8px;
+    height: 170px;
+    overflow-y: auto;
+    font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+    font-size: 11.5px;
+    white-space: pre-wrap;
+    word-break: break-all;
+    color: #9fb0c8;
+  }
+  .term .ln-fc { color: #38bdf8; }
+  .term .ln-pm5 { color: #34d399; }
+  .term .ln-err { color: #f87171; }
+  .term .ln-tx { color: #fbbf24; }
+  .cmd-row {
+    display: flex;
+    gap: 6px;
+    margin-top: 6px;
+    flex-wrap: wrap;
+  }
+  .cmd-row input[type="text"] { flex: 1; min-width: 140px; cursor: text; font-family: monospace; }
+  .note-banner {
+    padding: 7px 12px;
+    background: rgba(251,191,36,0.1);
+    border-bottom: 1px solid rgba(251,191,36,0.3);
+    color: #fde68a;
+    font-size: 12px;
+    display: none;
+  }
+  .hover-tip {
+    position: absolute;
+    pointer-events: none;
+    background: rgba(11,15,23,0.92);
+    border: 1px solid #3b4f73;
+    border-radius: 6px;
+    padding: 5px 8px;
+    font-size: 11px;
+    color: var(--text);
+    display: none;
+    white-space: nowrap;
+    z-index: 5;
+  }
+  .muted { color: var(--muted); }
+  input[type="range"] { vertical-align: middle; accent-color: var(--smooth); }
+  .drop-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.85);
+    border: 3px dashed var(--pm5);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--pm5);
+    z-index: 99;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+
+<div class="drop-overlay" id="dropOverlay">松开鼠标导入 .json / .csv / .log 文件</div>
+
+<div class="note-banner" id="envBanner"></div>
+
+<header>
+  <div class="brand">
+    <h1>PF550_Z 力曲线诊断实验室</h1>
+    <span class="badge" id="serialBadge">串口: 未连接</span>
+    <span class="badge" id="blePfBadge">BLE PF-R550: 未连</span>
+    <span class="badge" id="blePm5Badge">BLE PM5: 未连</span>
+  </div>
+  <div class="toolbar">
+    <button class="primary" id="btnSerial" title="主推方案3：通过 Web Serial 直连 nRF52840 USB 串口，不占手机蓝牙">🔌 连接串口 (方案3)</button>
+    <button id="btnBlePf" title="补充方案1：Web Bluetooth 直连 PF-R550-0200012 / 0200011 抓取原始 0x0140 + 手柄位移">📡 BLE PF-R550</button>
+    <button id="btnBlePm5" title="补充方案2：Web Bluetooth 直连 PM5 430550012 抓取实发 0x003D 力曲线">📡 BLE PM5</button>
+    <button id="btnDemo" title="加载3条内置对照样例曲线体验界面功能">🧪 加载样例</button>
+    <button id="btnImport">📂 导入 JSON/LOG</button>
+    <input type="file" id="fileInput" accept=".json,.log,.txt,.csv" style="display:none">
+    <button id="btnExportJson">💾 导出 JSON</button>
+    <button id="btnExportCsv">📊 导出 CSV</button>
+    <button class="danger" id="btnClear">🗑 清空</button>
+  </div>
+</header>
+
+<div class="layout">
+  <!-- Left Sidebar: Experiment Tag + Stroke History -->
+  <aside class="sidebar">
+    <div class="card">
+      <div class="card-title">
+        <span>实验动作标签（自动贴给新桨）</span>
+      </div>
+      <div style="display:flex; flex-wrap:wrap; gap:5px;" id="tagPicker">
+        <button class="active-pill" data-tag="正常拉桨">正常拉桨</button>
+        <button data-tag="刻意平顺">刻意平顺</button>
+        <button data-tag="刻意两段停顿">刻意两段停顿</button>
+        <button data-tag="高桨频">高桨频</button>
+        <button data-tag="低桨频重拉">低桨频重拉</button>
+        <button data-tag="异常待查">异常待查</button>
+      </div>
+      <div class="muted" style="font-size:11px; margin-top:7px;">
+        判案建议：连续拉 5 桨「刻意平顺」再拉 5 桨「刻意两段停顿」，对比表头屏幕、ErgData 与本页原始采样点。
+      </div>
+    </div>
+
+    <div class="card" style="flex:1; display:flex; flex-direction:column;">
+      <div class="card-title">
+        <span>已捕获桨次 (<span id="strokeCount">0</span>)</span>
+        <label style="font-weight:400; font-size:11px; text-transform:none; cursor:pointer;">
+          <input type="checkbox" id="chkAutoFollow" checked> 跟随最新
+        </label>
+      </div>
+      <div class="stroke-list" id="strokeList">
+        <div class="muted" style="padding:18px 8px; text-align:center;">
+          尚无力曲线数据。<br><br>
+          点击顶部 <b>🔌 连接串口</b>（连上后点 <code>pf curve on</code>）<br>
+          或点击 <b>📡 BLE PF-R550</b> 直接抓表头原始点，<br>
+          或拖入 <code>logs/*.log</code> / 点 <b>🧪 加载样例</b>。
+        </div>
+      </div>
+      <div style="display:flex; gap:6px; margin-top:8px;">
+        <button id="btnPinGhost" style="flex:1;" title="把当前选中的桨设为紫色参考线，与其他桨叠加对比">📌 钉为参考对比桨</button>
+        <button id="btnUnpinGhost" title="取消参考对比桨">取消钉住</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Main Workspace -->
+  <main class="main-col">
+    <!-- Main Curve Chart Card -->
+    <div class="card">
+      <div class="card-title">
+        <span id="chartHeader">力曲线对比视图 — 未选择桨次</span>
+        <span id="chartSourceBadge" class="badge">等待数据</span>
+      </div>
+
+      <div class="controls-bar">
+        <div class="ctrl-group">
+          <label><input type="checkbox" id="chkShowRaw" checked><span class="dot" style="background:var(--raw)"></span>表头原始点 0x0140</label>
+          <label><input type="checkbox" id="chkShowDots" checked>显示采样圆点</label>
+          <label><input type="checkbox" id="chkShowPm5" checked><span class="dot" style="background:var(--pm5)"></span>ErgData/PM5 0x003D</label>
+          <label><input type="checkbox" id="chkShowSmooth" checked><span class="dot" style="background:var(--smooth)"></span>模拟表头强平滑</label>
+        </div>
+        <div class="ctrl-group">
+          <span>单位:</span>
+          <select id="selUnit">
+            <option value="raw">表头原始值 (raw ≈ N)</option>
+            <option value="lbf">磅力 (lbf, ErgData同源)</option>
+            <option value="tlbf">0.1 lbf (0x003D 原码)</option>
+          </select>
+        </div>
+        <div class="ctrl-group">
+          <span>横轴:</span>
+          <select id="selXAxis">
+            <option value="index">采样点序号 (ErgData同源)</option>
+            <option value="pct">归一化进度 (0~100%)</option>
+            <option value="pos">手柄行程位移 (FEC2 40xx)</option>
+          </select>
+        </div>
+        <div class="ctrl-group">
+          <span>模拟表头滤波:</span>
+          <select id="selSmoothAlgo">
+            <option value="binomial">多次 [1,2,1]/4 平滑</option>
+            <option value="ma">滑动平均 (Boxcar)</option>
+            <option value="quad">二次抛物线拟合 (假态对照)</option>
+          </select>
+          <input type="range" id="rngSmooth" min="1" max="15" value="6" style="width:82px;">
+          <span id="lblSmoothVal" style="min-width:26px; color:var(--smooth); font-weight:700;">6</span>
+        </div>
+      </div>
+
+      <div class="canvas-wrap">
+        <canvas id="mainCanvas"></canvas>
+        <div class="hover-tip" id="hoverTip"></div>
+      </div>
+
+      <!-- Sub diagnostic chart -->
+      <div style="display:flex; align-items:center; justify-content:space-between; margin:8px 0 5px 0;">
+        <div class="ctrl-group">
+          <span style="font-weight:700; color:#cbd5e1;">辅助诊断图:</span>
+          <button class="active-pill sub-mode-btn" data-sub="residual">中段波动残差 (原始 − 强平滑)</button>
+          <button class="sub-mode-btn" data-sub="diff">一阶变化率 dF/di</button>
+          <button class="sub-mode-btn" data-sub="pos">手柄行程轨迹 (FEC2 40xx)</button>
+        </div>
+        <span class="muted" id="subSummary" style="font-size:11px;"></span>
+      </div>
+      <div class="canvas-wrap">
+        <canvas id="subCanvas"></canvas>
+      </div>
+    </div>
+
+    <!-- Metrics + Verdict -->
+    <div class="card">
+      <div class="card-title">
+        <span>当前桨定量分析 & 判案结论</span>
+        <div style="display:flex; gap:5px; align-items:center;">
+          <span class="muted" style="font-weight:400; text-transform:none;">修改本桨标签:</span>
+          <select id="selCurTag">
+            <option value="正常拉桨">正常拉桨</option>
+            <option value="刻意平顺">刻意平顺</option>
+            <option value="刻意两段停顿">刻意两段停顿</option>
+            <option value="高桨频">高桨频</option>
+            <option value="低桨频重拉">低桨频重拉</option>
+            <option value="异常待查">异常待查</option>
+          </select>
+        </div>
+      </div>
+      <div class="metrics-grid" id="metricsGrid">
+        <div class="metric"><div class="k">采样点数 / 分片</div><div class="v">—</div><div class="s">原始 / PM5</div></div>
+        <div class="metric"><div class="k">峰值 / 平均力</div><div class="v">—</div><div class="s">峰均比</div></div>
+        <div class="metric"><div class="k">中段波动 RMS</div><div class="v">—</div><div class="s">20%~80% 相对强平滑</div></div>
+        <div class="metric"><div class="k">主峰数量 / 反转</div><div class="v">—</div><div class="s">局部极值 / 震荡次数</div></div>
+        <div class="metric"><div class="k">原始↔PM5 一致性</div><div class="v">—</div><div class="s">固件转换误差校验</div></div>
+        <div class="metric"><div class="k">拉桨遥测</div><div class="v">—</div><div class="s">SPM / 瓦数 / 阻力</div></div>
+      </div>
+      <div class="verdict-box" id="verdictBox">
+        等待捕获力曲线后自动给出诊断结论。
+      </div>
+    </div>
+
+    <!-- Bottom Split: Fragment Audit Table + Serial Console -->
+    <div class="split-2">
+      <div class="card">
+        <div class="card-title">
+          <span>0x01 0x40 分片完整性体检表（排查丢片/跳空/残留）</span>
+          <span class="badge" id="fragAuditBadge">—</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Δt(ms)</th>
+                <th>off(B)</th>
+                <th>blen</th>
+                <th>点数</th>
+                <th>手柄pos</th>
+                <th>首 → 尾值</th>
+                <th>状态</th>
+              </tr>
+            </thead>
+            <tbody id="fragTableBody">
+              <tr><td colspan="8" class="muted" style="text-align:center; padding:14px;">无分片记录</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>nRF52840 串口交互终端（方案 3）</span>
+          <div style="display:flex; flex-wrap:wrap; gap:5px;">
+            <button id="btnCmdCurveOn" class="primary" style="padding:2px 8px; font-size:11px;">pf curve on</button>
+            <button id="btnCmdCurveOff" style="padding:2px 8px; font-size:11px;">pf curve off</button>
+            <button id="btnCmdSimOn" style="padding:2px 8px; font-size:11px;">pf sim on</button>
+            <button id="btnCmdSimOff" style="padding:2px 8px; font-size:11px;">pf sim off</button>
+            <button id="btnCmdStat" style="padding:2px 8px; font-size:11px;">pf stat</button>
+            <button id="btnCmdEvents" style="padding:2px 8px; font-size:11px;">pf log events</button>
+            <button id="btnExportLog" style="padding:2px 8px; font-size:11px;" title="导出完整原始串口日志（不限 400 行显示上限，可直接拖回本页重放）">⬇ 导出日志 .log</button>
+            <button id="btnTermClear" style="padding:2px 8px; font-size:11px;">清屏</button>
+          </div>
+        </div>
+        <div class="term" id="serialTerm"></div>
+        <div class="cmd-row">
+          <input type="text" id="cmdInput" placeholder="输入 Shell 命令回车发送，例如 pf ver / pf curve on / pf stat">
+          <button id="btnSendCmd">发送</button>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  // --- Constants matching src/pm5_service.c ---
+  const PM5_FORCE_SCALE = 2.248; // raw -> 0.1 lbf
+  const PM5_MAX_PTS = 80;
+
+  // --- BLE UUIDs ---
+  const UUID_FTMS_SVC   = 0x1826;
+  const UUID_2AD1       = 0x2AD1;
+  const UUID_PF_SVC     = '7bc4fec0-034b-469e-9150-241de1ec037d';
+  const UUID_PF_FEC2    = '7bc4fec2-034b-469e-9150-241de1ec037d';
+  const UUID_C2_ROW     = 'ce060030-43e5-11e4-916c-0800200c9a66';
+  const UUID_C2_3D      = 'ce06003d-43e5-11e4-916c-0800200c9a66';
+  const UUID_C2_80      = 'ce060080-43e5-11e4-916c-0800200c9a66';
+
+  // --- App State ---
+  const state = {
+    strokes: [],
+    selectedId: null,
+    pinnedId: null,
+    activeTag: '正常拉桨',
+    subMode: 'residual',
+    nextId: 1,
+
+    // Live assembly buffers for Serial FC_FRAG / FC_POS / FC_PM5
+    serRaw: null,
+    serPm5: null,
+    serPos: [],
+    serPosT0: 0,
+
+    // Live assembly for BLE PF-R550
+    blePfRaw: null,
+    blePfMeta: { spm: 0, watts: 0, pace: 0, drag: 120, meters: 0, strokes: 0, pos: 0 },
+    blePfPosTrace: [],
+    blePfDriveT0: 0,
+
+    // Live assembly for BLE PM5 0x003D
+    blePm5Chunks: null,
+
+    // Active connections
+    serialPort: null,
+    serialReader: null,
+    serialWriter: null,
+    serialKeepReading: false,
+    blePfDev: null,
+    blePm5Dev: null,
+
+    // Hover geometry cache
+    lastPlotGeo: null,
+  };
+
+  // --- DOM Helpers ---
+  const $ = id => document.getElementById(id);
+  const envBanner = $('envBanner');
+
+  // Check secure context / browser capabilities
+  const hasSerial = 'serial' in navigator;
+  const hasBle = 'bluetooth' in navigator;
+  if (!hasSerial || !hasBle) {
+    const missing = [];
+    if (!hasSerial) missing.push('Web Serial');
+    if (!hasBle) missing.push('Web Bluetooth');
+    const isFile = location.protocol === 'file:';
+    envBanner.style.display = 'block';
+    envBanner.innerHTML = isFile
+      ? `⚠️ 当前以 <code>file://</code> 打开，浏览器会禁用 ${missing.join(' / ')}。请运行 <code>.\\tools\\dev.ps1 lab</code> 通过 <code>http://localhost</code> 在 Chrome 或 Edge 中打开（离线导入 JSON/LOG 仍可直接使用）。`
+      : `⚠️ 当前浏览器不支持 ${missing.join(' / ')}，请使用桌面版 Chrome 或 Edge 访问。`;
+  }
+
+  // --- Signal Processing Math (Exact firmware match + diagnostic smoothers) ---
+  function scaleForce(raw) {
+    const s = raw * PM5_FORCE_SCALE;
+    return Math.max(0, Math.min(65535, Math.floor(s + 0.5)));
+  }
+
+  function simulatePm5Firmware(rawPts) {
+    const n = Math.min(rawPts.length, PM5_MAX_PTS);
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      let v = rawPts[i];
+      if (i > 0 && i + 1 < n) {
+        v = Math.floor((rawPts[i - 1] + 2 * rawPts[i] + rawPts[i + 1] + 2) / 4);
+      }
+      out.push(scaleForce(v));
+    }
+    return out;
+  }
+
+  function smoothBinomial(arr, passes) {
+    let cur = arr.slice();
+    const n = cur.length;
+    if (n < 3) return cur;
+    for (let p = 0; p < passes; p++) {
+      const nxt = cur.slice();
+      for (let i = 1; i < n - 1; i++) {
+        nxt[i] = (cur[i - 1] + 2 * cur[i] + cur[i + 1]) / 4;
+      }
+      cur = nxt;
+    }
+    return cur;
+  }
+
+  function smoothMovingAvg(arr, strength) {
+    const n = arr.length;
+    if (n < 3) return arr.slice();
+    const rad = Math.max(1, Math.min(Math.floor(n / 3), Math.round(strength / 2)));
+    const out = new Array(n);
+    for (let i = 0; i < n; i++) {
+      let s = 0, c = 0;
+      for (let k = -rad; k <= rad; k++) {
+        const j = i + k;
+        if (j >= 0 && j < n) { s += arr[j]; c++; }
+      }
+      out[i] = s / c;
+    }
+    return out;
+  }
+
+  function fitQuadratic(arr) {
+    // Least-squares y = a*x^2 + b*x + c on x in [0, 1]
+    const n = arr.length;
+    if (n < 3) return arr.slice();
+    let s0 = n, s1 = 0, s2 = 0, s3 = 0, s4 = 0;
+    let sy = 0, sxy = 0, sx2y = 0;
+    for (let i = 0; i < n; i++) {
+      const x = i / (n - 1);
+      const x2 = x * x;
+      const y = arr[i];
+      s1 += x; s2 += x2; s3 += x2 * x; s4 += x2 * x2;
+      sy += y; sxy += x * y; sx2y += x2 * y;
+    }
+    // Solve 3x3 symmetric linear system via Gaussian elimination
+    const M = [
+      [s4, s3, s2, sx2y],
+      [s3, s2, s1, sxy],
+      [s2, s1, s0, sy],
+    ];
+    for (let col = 0; col < 3; col++) {
+      let piv = col;
+      for (let r = col + 1; r < 3; r++) {
+        if (Math.abs(M[r][col]) > Math.abs(M[piv][col])) piv = r;
+      }
+      [M[col], M[piv]] = [M[piv], M[col]];
+      const div = M[col][col] || 1e-12;
+      for (let c = col; c < 4; c++) M[col][c] /= div;
+      for (let r = 0; r < 3; r++) {
+        if (r === col) continue;
+        const f = M[r][col];
+        for (let c = col; c < 4; c++) M[r][c] -= f * M[col][c];
+      }
+    }
+    const a = M[0][3], b = M[1][3], c = M[2][3];
+    return arr.map((_, i) => {
+      const x = i / (n - 1);
+      return Math.max(0, a * x * x + b * x + c);
+    });
+  }
+
+  function computeSmoothCurve(arr) {
+    const algo = $('selSmoothAlgo').value;
+    const strength = parseInt($('rngSmooth').value, 10) || 6;
+    if (algo === 'ma') return smoothMovingAvg(arr, strength);
+    if (algo === 'quad') return fitQuadratic(arr);
+    return smoothBinomial(arr, strength);
+  }
+
+  function convertSeries(arr, fromKind, unit) {
+    // fromKind: 'raw' or 'tlbf'
+    if (!arr) return null;
+    return arr.map(v => {
+      if (fromKind === 'raw') {
+        if (unit === 'raw') return v;
+        if (unit === 'tlbf') return v * PM5_FORCE_SCALE;
+        return (v * PM5_FORCE_SCALE) / 10; // lbf
+      } else { // tlbf (0.1 lbf)
+        if (unit === 'tlbf') return v;
+        if (unit === 'lbf') return v / 10;
+        return v / PM5_FORCE_SCALE; // approx raw
+      }
+    });
+  }
+
+  function unitLabel(unit) {
+    if (unit === 'lbf') return 'lbf';
+    if (unit === 'tlbf') return '0.1 lbf';
+    return 'raw';
+  }
+
+  // --- Stroke Diagnostics & Analysis ---
+  function analyzeStroke(st) {
+    const base = (st.rawPts && st.rawPts.length >= 2)
+      ? st.rawPts
+      : (st.pm5Pts ? st.pm5Pts.map(v => v / PM5_FORCE_SCALE) : []);
+    const n = base.length;
+    if (n < 2) {
+      return {
+        n: 0, peak: 0, avg: 0, ratio: 0, midRmsPct: 0, localPeaks: 0,
+        midFlips: 0, pm5MaxDiff: null, fragAnoms: 0, verdictLevel: 'warn',
+        verdict: '点数过少，无法分析。'
+      };
+    }
+
+    let peak = 0, sum = 0;
+    for (const v of base) { if (v > peak) peak = v; sum += v; }
+    const avg = sum / n;
+    const ratio = avg > 0 ? peak / avg : 0;
+
+    // Reference smooth envelope (8-pass binomial) for objective roughness scoring
+    const env = smoothBinomial(base, 8);
+    const i0 = Math.max(1, Math.floor(n * 0.2));
+    const i1 = Math.min(n - 2, Math.ceil(n * 0.8));
+    let sqSum = 0, cnt = 0, flips = 0, prevSign = 0;
+    for (let i = i0; i <= i1; i++) {
+      const diff = base[i] - env[i];
+      sqSum += diff * diff;
+      cnt++;
+      const d = base[i] - base[i - 1];
+      const sgn = d > peak * 0.008 ? 1 : (d < -peak * 0.008 ? -1 : 0);
+      if (sgn !== 0) {
+        if (prevSign !== 0 && sgn !== prevSign) flips++;
+        prevSign = sgn;
+      }
+    }
+    const midRms = cnt ? Math.sqrt(sqSum / cnt) : 0;
+    const midRmsPct = peak > 0 ? (midRms / peak) * 100 : 0;
+
+    // Prominent local peaks (prominence >= 6% of peak, spaced by >=2 pts)
+    const promThr = peak * 0.06;
+    const peakIdxs = [];
+    for (let i = 1; i < n - 1; i++) {
+      if (base[i] >= base[i - 1] && base[i] > base[i + 1] && base[i] > peak * 0.25) {
+        // Check dip between previous peak and this peak
+        if (peakIdxs.length === 0) {
+          peakIdxs.push(i);
+        } else {
+          const prev = peakIdxs[peakIdxs.length - 1];
+          let minBetween = Infinity;
+          for (let k = prev; k <= i; k++) if (base[k] < minBetween) minBetween = base[k];
+          if (Math.min(base[prev], base[i]) - minBetween >= promThr) {
+            peakIdxs.push(i);
+          } else if (base[i] > base[prev]) {
+            peakIdxs[peakIdxs.length - 1] = i;
+          }
+        }
+      }
+    }
+
+    // Verify firmware conversion consistency if BOTH rawPts and actual pm5Pts exist
+    let pm5MaxDiff = null;
+    if (st.rawPts && st.rawPts.length >= 2 && st.pm5Pts && st.pm5Pts.length >= 2) {
+      const sim = simulatePm5Firmware(st.rawPts);
+      const m = Math.min(sim.length, st.pm5Pts.length);
+      let maxD = 0;
+      for (let i = 0; i < m; i++) {
+        maxD = Math.max(maxD, Math.abs(sim[i] - st.pm5Pts[i]));
+      }
+      if (sim.length !== st.pm5Pts.length) maxD = Math.max(maxD, 999);
+      pm5MaxDiff = maxD;
+    }
+
+    // Fragment anomalies
+    const fragAnoms = (st.frags || []).filter(f => f.status !== 'OK').length + (st.pm5Gap || 0) + (st.pm5Err || 0);
+
+    // Build verdict
+    let verdictLevel = 'ok';
+    const notes = [];
+    if (fragAnoms > 0) {
+      verdictLevel = (st.pm5Interp > 0 && !(st.pm5Err > 0)) ? 'warn' : 'err';
+      if (st.pm5Interp > 0) {
+        notes.push(`🩹 检测到分片丢包（gap=${st.pm5Gap || 0}），固件已清空旧缓存并对缺失的 ${st.pm5Interp} 点完成线性插值补全（无前桨串扰）。`);
+      } else {
+        notes.push(`⚠️ 检测到 ${fragAnoms} 处分片/发送异常（跳空/重叠/中途零值/TX错误），曲线中段波动可能受传输拼接异常影响！`);
+      }
+    } else if (pm5MaxDiff !== null && pm5MaxDiff > 2) {
+      verdictLevel = 'err';
+      notes.push(`⚠️ 实发 PM5 0x003D 与原始点转换结果存在差异（最大偏差 ${pm5MaxDiff}），请检查固件分片状态。`);
+    } else {
+      if (pm5MaxDiff !== null) {
+        notes.push(`✅ 固件 0x0140 → 0x003D 转换逐点吻合（最大误差 ${pm5MaxDiff}），无丢片、无拼接错位。`);
+      } else if (st.frags && st.frags.length > 0) {
+        notes.push(`✅ 0x0140 分片连续完整（${st.frags.length} 片，${n} 点），无跳空无丢片。`);
+      }
+
+      if (peakIdxs.length >= 2) {
+        verdictLevel = 'warn';
+        notes.push(`🔍 原始传感器数据本身呈明显 ${peakIdxs.length} 峰结构（中段波动 RMS=${midRmsPct.toFixed(1)}%，反转 ${flips} 次）。如果表头此刻仍显示光滑单峰抛物线，则可确认表头屏幕做了强平滑/抛物线拟合，ErgData 显示的波动源自真实表头原始采样。`);
+      } else if (midRmsPct >= 2.2 || flips >= 3) {
+        verdictLevel = 'warn';
+        notes.push(`🔍 原始 0x0140 采样点中段本身存在明显纹波/锯齿（RMS=${midRmsPct.toFixed(1)}%，中段反转 ${flips} 次）。当前固件仅做 1 遍 3 点 [1,2,1]/4 平滑，几乎保留了全部中段波纹，因此 ErgData 高分屏会清楚呈现；表头小屏若看着很光滑，属于表头显示层强平滑/低分掩盖。`);
+      } else {
+        verdictLevel = 'ok';
+        notes.push(`🟢 本桨原始 0x0140 采样点本身较光滑（中段 RMS=${midRmsPct.toFixed(1)}%，单峰，反转 ${flips} 次）。`);
+      }
+    }
+
+    return {
+      n, peak, avg, ratio, midRmsPct, localPeaks: peakIdxs.length,
+      midFlips: flips, pm5MaxDiff, fragAnoms, verdictLevel,
+      verdict: notes.join(' ')
+    };
+  }
+
+  // --- Commit Completed Stroke ---
+  function addStroke(st) {
+    st.id = state.nextId++;
+    st.tag = st.tag || state.activeTag;
+    st.capturedAt = st.capturedAt || new Date().toLocaleTimeString('zh-CN', { hour12: false });
+    st.analysis = analyzeStroke(st);
+    state.strokes.push(st);
+    if (state.strokes.length > 200) state.strokes.shift();
+
+    if ($('chkAutoFollow').checked || state.selectedId === null) {
+      state.selectedId = st.id;
+    }
+    renderStrokeList();
+    renderSelected();
+  }
+
+  function tryAttachPm5ToLatestStroke(pm5Obj) {
+    // If firmware finalized via 2500ms timeout (missed 0-terminator), close pending serRaw first so they pair cleanly
+    if (state.serRaw && state.serRaw.bytesLen >= 4) {
+      finalizeRawBuffer('serRaw', 'pm5_timeout');
+    }
+    // Try to merge with most recent serial/BLE stroke captured within 2.5s without pm5Pts
+    const now = Date.now();
+    for (let i = state.strokes.length - 1; i >= Math.max(0, state.strokes.length - 3); i--) {
+      const st = state.strokes[i];
+      if (!st.pm5Pts && Math.abs(now - (st.wallMs || 0)) < 3500) {
+        st.pm5Pts = pm5Obj.pts;
+        st.pm5Source = pm5Obj.source;
+        st.pm5DriveMs = pm5Obj.driveMs;
+        st.pm5MaxPos = pm5Obj.maxPos;
+        st.pm5Gap = pm5Obj.gap || 0;
+        st.pm5Interp = pm5Obj.interp || 0;
+        st.pm5Err = pm5Obj.err || 0;
+        st.pm5Sub = pm5Obj.sub || '';
+        st.analysis = analyzeStroke(st);
+        renderStrokeList();
+        if (state.selectedId === st.id) renderSelected();
+        return true;
+      }
+    }
+    // Standalone PM5-only stroke
+    addStroke({
+      source: pm5Obj.source || 'PM5 BLE',
+      wallMs: now,
+      rawPts: null,
+      pm5Pts: pm5Obj.pts,
+      pm5Source: pm5Obj.source || 'PM5 BLE',
+      pm5DriveMs: pm5Obj.driveMs || 0,
+      pm5MaxPos: pm5Obj.maxPos || 0,
+      pm5Gap: pm5Obj.gap || 0,
+      pm5Interp: pm5Obj.interp || 0,
+      pm5Err: pm5Obj.err || 0,
+      pm5Sub: pm5Obj.sub || '',
+      frags: [],
+      posTrace: [],
+      meta: pm5Obj.meta || {},
+    });
+    return false;
+  }
+
+  // --- Raw 0x01 0x40 Fragment Reassembler (Shared by Serial & BLE PF-R550) ---
+  function feedRawFragment(ctxKey, frag) {
+    // frag: { t, len, foff, fblen, off, pos, pts[], meta }
+    const startNew = (frag.foff === 0 && frag.off === 0);
+    if (startNew && state[ctxKey] && state[ctxKey].bytesLen >= 4) {
+      finalizeRawBuffer(ctxKey, 'next_off0');
+    }
+    if (!state[ctxKey] || startNew) {
+      state[ctxKey] = {
+        source: ctxKey === 'serRaw' ? 'USB串口 (0x0140)' : 'BLE PF-R550 (0x0140)',
+        wallMs: Date.now(),
+        t0: frag.t,
+        lastT: frag.t,
+        buf: new Array(PM5_MAX_PTS).fill(null),
+        bytesLen: 0,
+        frags: [],
+        posTrace: [],
+        meta: frag.meta || {},
+      };
+    }
+    const cur = state[ctxKey];
+    const dt = frag.t - cur.lastT;
+    cur.lastT = frag.t;
+    cur.meta = { ...cur.meta, ...(frag.meta || {}) };
+
+    // Audit fragment offset continuity
+    let status = 'OK';
+    if (frag.off > cur.bytesLen) {
+      status = `GAP(+${frag.off - cur.bytesLen}B)`;
+    } else if (frag.off < cur.bytesLen) {
+      status = `OVERLAP(${frag.off}<${cur.bytesLen})`;
+    }
+    const zeroInside = frag.pts.slice(0, -1).some(v => v === 0);
+    if (zeroInside) {
+      status = status === 'OK' ? 'MID-ZERO' : `${status}+MID-ZERO`;
+    }
+
+    const baseIdx = Math.floor(frag.off / 2);
+    for (let i = 0; i < frag.pts.length; i++) {
+      const idx = baseIdx + i;
+      if (idx < PM5_MAX_PTS) cur.buf[idx] = frag.pts[i];
+    }
+    const endBytes = frag.off + frag.pts.length * 2;
+    if (endBytes > cur.bytesLen) cur.bytesLen = endBytes;
+
+    cur.frags.push({
+      dt,
+      off: frag.off,
+      foff: frag.foff,
+      blen: frag.fblen,
+      npts: frag.pts.length,
+      pos: frag.pos,
+      first: frag.pts[0],
+      last: frag.pts[frag.pts.length - 1],
+      status,
+    });
+
+    const lastVal = frag.pts[frag.pts.length - 1];
+    if (lastVal === 0 && cur.bytesLen >= 4) {
+      finalizeRawBuffer(ctxKey, 'zero_term');
+    }
+  }
+
+  function finalizeRawBuffer(ctxKey, reason) {
+    const cur = state[ctxKey];
+    if (!cur) return;
+    state[ctxKey] = null;
+
+    let cnt = Math.min(PM5_MAX_PTS, Math.floor(cur.bytesLen / 2));
+    // Fill any gap nulls with 0 (flag already recorded in frags)
+    const pts = [];
+    for (let i = 0; i < cnt; i++) pts.push(cur.buf[i] === null ? 0 : cur.buf[i]);
+    while (pts.length > 1 && pts[pts.length - 1] === 0) pts.pop();
+    if (pts.length < 2) return;
+
+    const posTrace = ctxKey === 'blePfRaw' ? state.blePfPosTrace.slice() : [];
+    if (ctxKey === 'blePfRaw') state.blePfPosTrace = [];
+
+    addStroke({
+      source: cur.source,
+      wallMs: cur.wallMs,
+      t0: cur.t0,
+      driveMs: Math.max(0, cur.lastT - cur.t0),
+      reason,
+      rawPts: pts,
+      pm5Pts: null,
+      pm5Source: null,
+      frags: cur.frags,
+      posTrace,
+      meta: cur.meta,
+    });
+  }
+
+  // --- Serial Log Line Parser (Live Web Serial + Offline .log Import) ---
+  function stripAnsi(s) {
+    return s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').replace(/\r/g, '');
+  }
+
+  function parseKV(str) {
+    const out = {};
+    const re = /(\w+)=([^\s]+)/g;
+    let m;
+    while ((m = re.exec(str)) !== null) out[m[1]] = m[2];
+    return out;
+  }
+
+  function processSerialLine(rawLine, isImport = false) {
+    const line = stripAnsi(rawLine).trim();
+    if (!line) return;
+
+    if (!isImport) appendTerminal(line);
+
+    // 1. FC_FRAG
+    let idx = line.indexOf('FC_FRAG ');
+    if (idx >= 0) {
+      const kv = parseKV(line.slice(idx + 8));
+      const pts = (kv.pts || '').split(',').filter(Boolean).map(Number).filter(Number.isFinite);
+      if (pts.length > 0) {
+        feedRawFragment('serRaw', {
+          t: Number(kv.t) || 0,
+          len: Number(kv.len) || 0,
+          foff: Number(kv.foff) || 0,
+          fblen: Number(kv.fblen) || pts.length * 2,
+          off: Number(kv.off) || 0,
+          pos: Number(kv.pos) || 0,
+          pts,
+          meta: {
+            spm: Number(kv.spm) || 0,
+            watts: Number(kv.w) || 0,
+            pace: Number(kv.pace) || 0,
+            drag: Number(kv.drag) || 0,
+            meters: Number(kv.m) || 0,
+            strokes: Number(kv.s) || 0,
+          }
+        });
+      }
+      return;
+    }
+
+    // 2. FC_POS
+    idx = line.indexOf('FC_POS ');
+    if (idx >= 0) {
+      const kv = parseKV(line.slice(idx + 7));
+      const t0 = Number(kv.t0) || 0;
+      const startIdx = Number(kv.idx) || 0;
+      if (startIdx === 0) { state.serPos = []; state.serPosT0 = t0; }
+      const pairs = (kv.pairs || '').split(',').filter(Boolean);
+      for (const pr of pairs) {
+        const [dtS, vS] = pr.split(':');
+        const dt = Number(dtS), v = Number(vS);
+        if (Number.isFinite(dt) && Number.isFinite(v)) state.serPos.push({ dt, pos: v });
+      }
+      // Attach to latest stroke matching t0 (or most recent stroke)
+      for (let i = state.strokes.length - 1; i >= Math.max(0, state.strokes.length - 3); i--) {
+        const st = state.strokes[i];
+        if (st.t0 === t0 || Math.abs((st.t0 || 0) - t0) < 50) {
+          st.posTrace = state.serPos.slice();
+          if (state.selectedId === st.id && !isImport) renderSelected();
+          break;
+        }
+      }
+      return;
+    }
+
+    // 3. FC_PM5_HDR
+    idx = line.indexOf('FC_PM5_HDR ');
+    if (idx >= 0) {
+      const kv = parseKV(line.slice(idx + 11));
+      state.serPm5 = {
+        source: 'USB串口实发 (0x003D)',
+        t: Number(kv.t) || 0,
+        stroke: Number(kv.stroke) || 0,
+        expectedPts: Number(kv.pts) || 0,
+        driveMs: Number(kv.drive) || 0,
+        maxPos: Number(kv.pos) || 0,
+        peak: Number(kv.peak) || 0,
+        avg: Number(kv.avg) || 0,
+        gap: Number(kv.gap) || 0,
+        interp: Number(kv.interp) || 0,
+        err: Number(kv.err) || 0,
+        sub: kv.sub || '',
+        pts: [],
+      };
+      return;
+    }
+
+    // 4. FC_PM5_DAT
+    idx = line.indexOf('FC_PM5_DAT ');
+    if (idx >= 0 && state.serPm5) {
+      const kv = parseKV(line.slice(idx + 11));
+      const start = Number(kv.idx) || 0;
+      const pts = (kv.pts || '').split(',').filter(Boolean).map(Number).filter(Number.isFinite);
+      for (let i = 0; i < pts.length; i++) state.serPm5.pts[start + i] = pts[i];
+      if (state.serPm5.pts.length >= state.serPm5.expectedPts) {
+        const done = state.serPm5;
+        state.serPm5 = null;
+        tryAttachPm5ToLatestStroke(done);
+      }
+    }
+  }
+
+  // --- Terminal Output ---
+  const termEl = $('serialTerm');
+  let termLines = 0;
+  const rawLogLines = [];
+  const MAX_RAW_LOG_LINES = 50000;
+  function appendTerminal(line, cls = '') {
+    rawLogLines.push(line);
+    if (rawLogLines.length > MAX_RAW_LOG_LINES) rawLogLines.shift();
+
+    const div = document.createElement('div');
+    if (!cls) {
+      if (line.includes('FC_FRAG') || line.includes('FC_POS')) cls = 'ln-fc';
+      else if (line.includes('FC_PM5')) cls = 'ln-pm5';
+      else if (line.includes('<err>') || line.includes('<wrn>')) cls = 'ln-err';
+    }
+    if (cls) div.className = cls;
+    div.textContent = line;
+    termEl.appendChild(div);
+    termLines++;
+    if (termLines > 400) {
+      termEl.removeChild(termEl.firstChild);
+      termLines--;
+    }
+    termEl.scrollTop = termEl.scrollHeight;
+  }
+
+  function exportTerminalLog() {
+    if (!rawLogLines.length) return alert('当前串口终端没有可导出的日志。');
+    const blob = new Blob([rawLogLines.join('\n') + '\n'], { type: 'text/plain;charset=utf-8' });
+    downloadBlob(blob, `pf550_serial_${tsStamp()}.log`);
+  }
+
+  // --- Web Serial Connection (Mode 3 - Primary) ---
+  async function sendSerialCmd(cmd) {
+    if (!state.serialWriter) {
+      appendTerminal(`[本地提示] 串口未连接，无法发送: ${cmd}`, 'ln-err');
+      return;
+    }
+    const enc = new TextEncoder();
+    await state.serialWriter.write(enc.encode(cmd + '\r\n'));
+    appendTerminal(`>>> ${cmd}`, 'ln-tx');
+  }
+
+  async function toggleSerial() {
+    if (state.serialPort) {
+      state.serialKeepReading = false;
+      try { if (state.serialReader) await state.serialReader.cancel(); } catch {}
+      try { if (state.serialWriter) state.serialWriter.releaseLock(); } catch {}
+      try { await state.serialPort.close(); } catch {}
+      state.serialPort = null;
+      state.serialReader = null;
+      state.serialWriter = null;
+      updateConnBadges();
+      appendTerminal('[串口] 已断开', 'ln-tx');
+      return;
+    }
+    if (!hasSerial) {
+      alert('当前浏览器不支持 Web Serial，请用 Chrome / Edge 通过 http://localhost 打开。');
+      return;
+    }
+    try {
+      const port = await navigator.serial.requestPort({
+        filters: [{ usbVendorId: 0x2FE3 }, { usbVendorId: 0x239A }]
+      }).catch(() => navigator.serial.requestPort());
+      await port.open({ baudRate: 115200 });
+      state.serialPort = port;
+      state.serialWriter = port.writable.getWriter();
+      state.serialKeepReading = true;
+      updateConnBadges();
+      appendTerminal('[串口] 已连接 (115200 8N1)，自动开启 pf curve on ...', 'ln-pm5');
+
+      // Start reader loop
+      readSerialLoop(port);
+
+      // Gently enable force-curve trace after short settle
+      setTimeout(() => { sendSerialCmd('pf curve on'); }, 350);
+    } catch (e) {
+      if (e.name !== 'NotFoundError') {
+        appendTerminal(`[串口错误] ${e.message}`, 'ln-err');
+      }
+    }
+  }
+
+  async function readSerialLoop(port) {
+    const decoder = new TextDecoder();
+    let carry = '';
+    try {
+      while (port.readable && state.serialKeepReading) {
+        const reader = port.readable.getReader();
+        state.serialReader = reader;
+        try {
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            carry += decoder.decode(value, { stream: true });
+            const lines = carry.split('\n');
+            carry = lines.pop();
+            for (const ln of lines) processSerialLine(ln, false);
+          }
+        } finally {
+          reader.releaseLock();
+          state.serialReader = null;
+        }
+      }
+    } catch (e) {
+      if (state.serialKeepReading) {
+        appendTerminal(`[串口断开] ${e.message}`, 'ln-err');
+      }
+    } finally {
+      if (state.serialPort === port) {
+        try { if (state.serialWriter) state.serialWriter.releaseLock(); } catch {}
+        try { await port.close(); } catch {}
+        state.serialPort = null;
+        state.serialWriter = null;
+        updateConnBadges();
+      }
+    }
+  }
+
+  // --- Web Bluetooth: PF-R550 (Mode 1 - Zero Firmware Change) ---
+  async function toggleBlePf() {
+    if (state.blePfDev && state.blePfDev.gatt.connected) {
+      state.blePfDev.gatt.disconnect();
+      state.blePfDev = null;
+      updateConnBadges();
+      return;
+    }
+    if (!hasBle) {
+      alert('当前浏览器不支持 Web Bluetooth，请用 Chrome / Edge 通过 http://localhost 打开。');
+      return;
+    }
+    try {
+      const dev = await navigator.bluetooth.requestDevice({
+        filters: [{ namePrefix: 'PF-R550' }],
+        optionalServices: [UUID_FTMS_SVC, UUID_PF_SVC]
+      });
+      dev.addEventListener('gattserverdisconnected', () => {
+        state.blePfDev = null;
+        updateConnBadges();
+        appendTerminal('[BLE PF-R550] 已断开', 'ln-tx');
+      });
+      const server = await dev.gatt.connect();
+      const ftms = await server.getPrimaryService(UUID_FTMS_SVC);
+      const ch2ad1 = await ftms.getCharacteristic(UUID_2AD1);
+      await ch2ad1.startNotifications();
+      ch2ad1.addEventListener('characteristicvaluechanged', ev => {
+        const dv = ev.target.value;
+        const len = dv.byteLength;
+        if (len >= 19 && dv.getUint8(0) === 0xFE && (dv.getUint8(1) === 0x00 || dv.getUint8(1) === 0x02)) {
+          state.blePfMeta.spm = dv.getUint8(2);
+          state.blePfMeta.strokes = dv.getUint16(3, true);
+          state.blePfMeta.meters = dv.getUint8(6) | (dv.getUint8(7) << 8) | (dv.getUint8(8) << 16);
+          state.blePfMeta.pace = dv.getUint16(9, true);
+          state.blePfMeta.watts = Math.max(0, dv.getInt16(13, true));
+          state.blePfMeta.drag = dv.getUint16(17, true);
+        } else if (len >= 6 && dv.getUint8(0) === 0x01 && dv.getUint8(1) === 0x40) {
+          const blen = dv.getUint8(2);
+          const off = dv.getUint8(3);
+          if (blen < 2 || 4 + blen > len) return;
+          const pts = [];
+          for (let i = 0; i < Math.floor(blen / 2); i++) pts.push(dv.getUint16(4 + i * 2, true));
+          const nowMs = Math.round(performance.now());
+          if (off === 0) { state.blePfDriveT0 = nowMs; state.blePfPosTrace = []; }
+          feedRawFragment('blePfRaw', {
+            t: nowMs, len, foff: off, fblen: blen, off,
+            pos: state.blePfMeta.pos,
+            pts,
+            meta: { ...state.blePfMeta }
+          });
+        }
+      });
+
+      // Optional FEC2 handle position (~50Hz)
+      try {
+        const pfSvc = await server.getPrimaryService(UUID_PF_SVC);
+        const chFec2 = await pfSvc.getCharacteristic(UUID_PF_FEC2);
+        await chFec2.startNotifications();
+        chFec2.addEventListener('characteristicvaluechanged', ev => {
+          const dv = ev.target.value;
+          if (dv.byteLength === 5 && dv.getUint8(0) === 0x40) {
+            const pos = dv.getUint16(3, true);
+            state.blePfMeta.pos = pos;
+            if (state.blePfRaw && state.blePfPosTrace.length < 120) {
+              state.blePfPosTrace.push({
+                dt: Math.max(0, Math.round(performance.now()) - state.blePfDriveT0),
+                pos
+              });
+            }
+          }
+        });
+      } catch (e) {
+        appendTerminal(`[BLE PF-R550] FEC2 位移订阅跳过: ${e.message}`, 'ln-tx');
+      }
+
+      state.blePfDev = dev;
+      updateConnBadges();
+      appendTerminal(`[BLE PF-R550] 已连接 ${dev.name}（手机仍可同时连 PM5 ErgData）`, 'ln-pm5');
+    } catch (e) {
+      if (e.name !== 'NotFoundError') appendTerminal(`[BLE PF-R550 错误] ${e.message}`, 'ln-err');
+    }
+  }
+
+  // --- Web Bluetooth: Concept2 PM5 (Mode 2 - Actual 0x003D) ---
+  async function toggleBlePm5() {
+    if (state.blePm5Dev && state.blePm5Dev.gatt.connected) {
+      state.blePm5Dev.gatt.disconnect();
+      state.blePm5Dev = null;
+      updateConnBadges();
+      return;
+    }
+    if (!hasBle) {
+      alert('当前浏览器不支持 Web Bluetooth，请用 Chrome / Edge 通过 http://localhost 打开。');
+      return;
+    }
+    try {
+      const dev = await navigator.bluetooth.requestDevice({
+        filters: [{ namePrefix: 'PM5' }],
+        optionalServices: [UUID_C2_ROW]
+      });
+      dev.addEventListener('gattserverdisconnected', () => {
+        state.blePm5Dev = null;
+        updateConnBadges();
+        appendTerminal('[BLE PM5] 已断开', 'ln-tx');
+      });
+      const server = await dev.gatt.connect();
+      const rowSvc = await server.getPrimaryService(UUID_C2_ROW);
+      const ch3d = await rowSvc.getCharacteristic(UUID_C2_3D);
+      await ch3d.startNotifications();
+      ch3d.addEventListener('characteristicvaluechanged', ev => {
+        const dv = ev.target.value;
+        if (dv.byteLength < 4) return;
+        const hdr = dv.getUint8(0);
+        const totalPkts = (hdr >> 4) & 0x0F;
+        const cnt = hdr & 0x0F;
+        const seq = dv.getUint8(1);
+        const vals = [];
+        for (let j = 0; j < cnt && 2 + j * 2 + 1 < dv.byteLength; j++) {
+          vals.push(dv.getUint16(2 + j * 2, true));
+        }
+        if (seq === 0 || !state.blePm5Chunks || state.blePm5Chunks.total !== totalPkts) {
+          state.blePm5Chunks = { total: totalPkts, map: new Map() };
+        }
+        state.blePm5Chunks.map.set(seq, vals);
+        if (state.blePm5Chunks.map.size >= totalPkts) {
+          const allPts = [];
+          for (let s = 0; s < totalPkts; s++) {
+            const c = state.blePm5Chunks.map.get(s) || [];
+            allPts.push(...c);
+          }
+          state.blePm5Chunks = null;
+          tryAttachPm5ToLatestStroke({
+            source: 'BLE PM5实收 (0x003D)',
+            pts: allPts,
+            driveMs: 0,
+            maxPos: 0,
+          });
+        }
+      });
+      // Also subscribe 0x0080 so pm5_service recognizes ErgData-like client as subscribed
+      try {
+        const ch80 = await rowSvc.getCharacteristic(UUID_C2_80);
+        await ch80.startNotifications();
+      } catch {}
+
+      state.blePm5Dev = dev;
+      updateConnBadges();
+      appendTerminal(`[BLE PM5] 已连接 ${dev.name}（实时接收 0x003D 力曲线）`, 'ln-pm5');
+    } catch (e) {
+      if (e.name !== 'NotFoundError') appendTerminal(`[BLE PM5 错误] ${e.message}`, 'ln-err');
+    }
+  }
+
+  function updateConnBadges() {
+    const sb = $('serialBadge'), bSer = $('btnSerial');
+    if (state.serialPort) {
+      sb.textContent = '串口: 已连接'; sb.className = 'badge ok';
+      bSer.textContent = '🔌 断开串口'; bSer.className = 'connected';
+    } else {
+      sb.textContent = '串口: 未连接'; sb.className = 'badge';
+      bSer.textContent = '🔌 连接串口 (方案3)'; bSer.className = 'primary';
+    }
+
+    const pb = $('blePfBadge'), bPf = $('btnBlePf');
+    if (state.blePfDev && state.blePfDev.gatt.connected) {
+      pb.textContent = `BLE PF-R550: ${state.blePfDev.name}`; pb.className = 'badge ok';
+      bPf.textContent = '📡 断开 PF-R550'; bPf.className = 'connected';
+    } else {
+      pb.textContent = 'BLE PF-R550: 未连'; pb.className = 'badge';
+      bPf.textContent = '📡 BLE PF-R550'; bPf.className = '';
+    }
+
+    const mb = $('blePm5Badge'), bPm = $('btnBlePm5');
+    if (state.blePm5Dev && state.blePm5Dev.gatt.connected) {
+      mb.textContent = `BLE PM5: ${state.blePm5Dev.name}`; mb.className = 'badge ok';
+      bPm.textContent = '📡 断开 PM5'; bPm.className = 'connected';
+    } else {
+      mb.textContent = 'BLE PM5: 未连'; mb.className = 'badge';
+      bPm.textContent = '📡 BLE PM5'; bPm.className = '';
+    }
+  }
+
+  // --- Demo Data Generator ---
+  function loadDemoStrokes() {
+    const mk = (tag, fn, spm, watts) => {
+      const N = 36;
+      const rawPts = [];
+      const posTrace = [];
+      for (let i = 0; i < N; i++) {
+        const x = i / (N - 1);
+        rawPts.push(Math.max(1, Math.round(fn(x))));
+        posTrace.push({ dt: i * 25, pos: Math.round(680 * (0.5 - 0.5 * Math.cos(Math.PI * x))) });
+      }
+      const pm5Pts = simulatePm5Firmware(rawPts);
+      const frags = [];
+      for (let off = 0; off < N * 2; off += 16) {
+        const sl = rawPts.slice(off / 2, off / 2 + 8);
+        frags.push({ dt: off === 0 ? 0 : 180, off, foff: off, blen: sl.length * 2, npts: sl.length, pos: posTrace[Math.min(N - 1, off / 2)].pos, first: sl[0], last: sl[sl.length - 1], status: 'OK' });
+      }
+      addStroke({
+        source: '内置样例 (模拟串口双轨)',
+        tag,
+        wallMs: Date.now(),
+        driveMs: 880,
+        rawPts,
+        pm5Pts,
+        pm5Source: '样例实发 0x003D',
+        frags,
+        posTrace,
+        meta: { spm, watts, drag: 120, meters: 120 + state.strokes.length * 10, strokes: state.strokes.length + 1 }
+      });
+    };
+
+    mk('刻意平顺', x => 320 * Math.sin(Math.PI * x) ** 1.15, 22, 185);
+    mk('正常拉桨', x => 330 * Math.sin(Math.PI * x) ** 1.1 + 26 * Math.sin(10 * Math.PI * x) * Math.sin(Math.PI * x), 24, 195);
+    mk('刻意两段停顿', x => {
+      const base = 310 * Math.sin(Math.PI * x);
+      const dip = 115 * Math.exp(-(((x - 0.52) / 0.11) ** 2));
+      return Math.max(15, base - dip);
+    }, 20, 162);
+    appendTerminal('[样例] 已加载 3 条对照曲线：刻意平顺 / 中段纹波 / 刻意两段停顿（可拖动“模拟表头滤波”滑块观察变化）', 'ln-pm5');
+  }
+
+  // --- UI Rendering: Stroke List ---
+  function renderStrokeList() {
+    $('strokeCount').textContent = state.strokes.length;
+    const list = $('strokeList');
+    if (state.strokes.length === 0) {
+      list.innerHTML = `<div class="muted" style="padding:18px 8px; text-align:center;">尚无力曲线数据。</div>`;
+      return;
+    }
+    list.innerHTML = '';
+    for (let i = state.strokes.length - 1; i >= 0; i--) {
+      const st = state.strokes[i];
+      const a = st.analysis;
+      const div = document.createElement('div');
+      div.className = 'stroke-item'
+        + (st.id === state.selectedId ? ' selected' : '')
+        + (st.id === state.pinnedId ? ' pinned' : '');
+      let chipCls = 'tag-chip';
+      if (a.fragAnoms > 0) chipCls += ' anom';
+      else if (st.tag.includes('停顿') || a.localPeaks >= 2) chipCls += ' double';
+      else if (st.tag.includes('平顺')) chipCls += ' smooth-tag';
+
+      div.innerHTML = `
+        <div class="row1">
+          <span>#${st.id} ${st.id === state.pinnedId ? '📌' : ''} ${st.capturedAt}</span>
+          <span class="${chipCls}">${st.tag}</span>
+        </div>
+        <div class="row2">
+          <span>${a.n}点 | 峰${Math.round(a.peak)} | RMS ${a.midRmsPct.toFixed(1)}%</span>
+          <span>${a.localPeaks}峰 ${st.pm5Pts ? '• 3D实测' : ''}</span>
+        </div>`;
+      div.onclick = () => {
+        state.selectedId = st.id;
+        $('chkAutoFollow').checked = false;
+        renderStrokeList();
+        renderSelected();
+      };
+      list.appendChild(div);
+    }
+  }
+
+  function getSelectedStroke() {
+    return state.strokes.find(s => s.id === state.selectedId) || null;
+  }
+
+  function getPinnedStroke() {
+    return state.strokes.find(s => s.id === state.pinnedId) || null;
+  }
+
+  // --- UI Rendering: Metrics, Table & Canvas ---
+  function renderSelected() {
+    const st = getSelectedStroke();
+    if (!st) {
+      $('chartHeader').textContent = '力曲线对比视图 — 未选择桨次';
+      $('chartSourceBadge').textContent = '等待数据';
+      $('chartSourceBadge').className = 'badge';
+      drawEmptyCanvas($('mainCanvas'), '连接串口 / BLE 或点击「加载样例」开始记录力曲线');
+      drawEmptyCanvas($('subCanvas'), '辅助诊断视图');
+      return;
+    }
+    const a = st.analysis;
+    $('chartHeader').textContent = `桨次 #${st.id} [${st.tag}] — ${st.capturedAt}`;
+    $('chartSourceBadge').textContent = st.pm5Pts ? `${st.source} + ${st.pm5Source}` : `${st.source} (PM5本地仿真)`;
+    $('chartSourceBadge').className = 'badge ' + (a.verdictLevel === 'err' ? 'err' : (a.verdictLevel === 'warn' ? 'warn' : 'ok'));
+    $('selCurTag').value = st.tag;
+
+    // Metrics
+    const u = $('selUnit').value;
+    const peakU = convertSeries([a.peak], 'raw', u)[0];
+    const avgU = convertSeries([a.avg], 'raw', u)[0];
+    const uStr = unitLabel(u);
+    const pm5PtsCnt = st.pm5Pts ? st.pm5Pts.length : (st.rawPts ? Math.min(st.rawPts.length, PM5_MAX_PTS) : 0);
+    const diffStr = a.pm5MaxDiff === null ? '本地仿真' : (a.pm5MaxDiff === 0 ? '0 (完全一致)' : `±${a.pm5MaxDiff}`);
+    const m = st.meta || {};
+
+    $('metricsGrid').innerHTML = `
+      <div class="metric">
+        <div class="k">采样点数 / 分片</div>
+        <div class="v">${a.n} / ${(st.frags || []).length}片</div>
+        <div class="s">PM5 ${pm5PtsCnt}点 • 时长 ${st.driveMs || st.pm5DriveMs || '—'}ms</div>
+      </div>
+      <div class="metric">
+        <div class="k">峰值 / 平均力</div>
+        <div class="v">${peakU.toFixed(u === 'lbf' ? 1 : 0)} / ${avgU.toFixed(u === 'lbf' ? 1 : 0)} <span style="font-size:11px;font-weight:400">${uStr}</span></div>
+        <div class="s">峰均比 ${a.ratio.toFixed(2)}</div>
+      </div>
+      <div class="metric">
+        <div class="k">中段波动 RMS</div>
+        <div class="v" style="color:${a.midRmsPct >= 2.2 ? 'var(--warn)' : 'var(--smooth)'}">${a.midRmsPct.toFixed(2)}%</div>
+        <div class="s">20%~80% 相对强平滑</div>
+      </div>
+      <div class="metric">
+        <div class="k">主峰数 / 方向反转</div>
+        <div class="v" style="color:${a.localPeaks >= 2 ? 'var(--warn)' : 'var(--text)'}">${a.localPeaks} 峰 / ${a.midFlips} 次</div>
+        <div class="s">局部极大值 / 中段震荡</div>
+      </div>
+      <div class="metric">
+        <div class="k">原始↔PM5 一致性</div>
+        <div class="v" style="color:${a.pm5MaxDiff > 2 ? 'var(--err)' : 'var(--ok)'}">${diffStr}</div>
+        <div class="s">${st.pm5Pts ? '实测 0x003D 核验' : '未连 ErgData 时仿真'}</div>
+      </div>
+      <div class="metric">
+        <div class="k">拉桨遥测</div>
+        <div class="v">${m.spm || '—'} <span style="font-size:11px;font-weight:400">spm</span> / ${m.watts || '—'} <span style="font-size:11px;font-weight:400">W</span></div>
+        <div class="s">阻力 ${m.drag || '—'} • ${m.meters || 0}m</div>
+      </div>`;
+
+    const vb = $('verdictBox');
+    vb.className = 'verdict-box ' + a.verdictLevel;
+    vb.textContent = a.verdict;
+
+    // Fragment table
+    const tbody = $('fragTableBody');
+    const frags = st.frags || [];
+    const fab = $('fragAuditBadge');
+    if (frags.length === 0) {
+      fab.textContent = '仅 PM5 曲线';
+      fab.className = 'badge';
+      tbody.innerHTML = `<tr><td colspan="8" class="muted" style="text-align:center; padding:14px;">本桨仅捕获到 PM5 0x003D，无 0x0140 原始分片</td></tr>`;
+    } else {
+      fab.textContent = a.fragAnoms === 0 ? `正常 (${frags.length}片)` : `异常 ${a.fragAnoms} 处`;
+      fab.className = 'badge ' + (a.fragAnoms === 0 ? 'ok' : 'err');
+      tbody.innerHTML = frags.map((f, i) => `
+        <tr>
+          <td>${i + 1}</td>
+          <td>${f.dt}</td>
+          <td>${f.off}</td>
+          <td>${f.blen}</td>
+          <td>${f.npts}</td>
+          <td>${f.pos || '—'}</td>
+          <td>${f.first} → ${f.last}</td>
+          <td style="color:${f.status === 'OK' ? 'var(--ok)' : 'var(--err)'}; font-weight:600">${f.status}</td>
+        </tr>`).join('');
+    }
+
+    drawMainChart(st);
+    drawSubChart(st);
+  }
+
+  // --- HiDPI Canvas Helper ---
+  function prepCanvas(canvas) {
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(300, Math.floor(rect.width));
+    const h = Math.max(120, Math.floor(rect.height));
+    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+
+  function drawEmptyCanvas(canvas, msg) {
+    const { ctx, w, h } = prepCanvas(canvas);
+    ctx.fillStyle = '#64748b';
+    ctx.font = '13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(msg, w / 2, h / 2);
+  }
+
+  function buildXCoords(n, xMode, posTrace) {
+    if (n <= 1) return [0];
+    if (xMode === 'pct') {
+      return Array.from({ length: n }, (_, i) => (i / (n - 1)) * 100);
+    }
+    if (xMode === 'pos' && posTrace && posTrace.length >= 2) {
+      // Interpolate handle position linearly across stroke progress
+      const maxPos = Math.max(...posTrace.map(p => p.pos), 1);
+      const tMax = Math.max(posTrace[posTrace.length - 1].dt, 1);
+      return Array.from({ length: n }, (_, i) => {
+        const targetT = (i / (n - 1)) * tMax;
+        let k = 0;
+        while (k < posTrace.length - 2 && posTrace[k + 1].dt < targetT) k++;
+        const p0 = posTrace[k], p1 = posTrace[k + 1];
+        const span = Math.max(1, p1.dt - p0.dt);
+        const frac = Math.max(0, Math.min(1, (targetT - p0.dt) / span));
+        return ((p0.pos + frac * (p1.pos - p0.pos)) / maxPos) * 100;
+      });
+    }
+    return Array.from({ length: n }, (_, i) => i);
+  }
+
+  function drawMainChart(st) {
+    const canvas = $('mainCanvas');
+    const { ctx, w, h } = prepCanvas(canvas);
+    const pad = { l: 54, r: 20, t: 18, b: 30 };
+    const pw = w - pad.l - pad.r;
+    const ph = h - pad.t - pad.b;
+
+    const unit = $('selUnit').value;
+    const xMode = $('selXAxis').value;
+
+    const rawY = st.rawPts ? convertSeries(st.rawPts, 'raw', unit) : null;
+    const pm5Src = st.pm5Pts ? st.pm5Pts : (st.rawPts ? simulatePm5Firmware(st.rawPts) : null);
+    const pm5Y = pm5Src ? convertSeries(pm5Src, 'tlbf', unit) : null;
+    const baseY = rawY || pm5Y;
+    if (!baseY || baseY.length < 2) return;
+
+    const smoothY = computeSmoothCurve(baseY);
+    const ghostSt = getPinnedStroke();
+    const ghostRaw = (ghostSt && ghostSt.id !== st.id)
+      ? convertSeries(ghostSt.rawPts || ghostSt.pm5Pts, ghostSt.rawPts ? 'raw' : 'tlbf', unit)
+      : null;
+
+    const xVals = buildXCoords(baseY.length, xMode, st.posTrace);
+    const xMin = Math.min(...xVals);
+    const xMax = Math.max(...xVals, xMin + 1);
+
+    let yMax = 10;
+    for (const s of [rawY, pm5Y, smoothY, ghostRaw]) {
+      if (!s) continue;
+      for (const v of s) if (v > yMax) yMax = v;
+    }
+    yMax *= 1.12;
+
+    const sx = x => pad.l + ((x - xMin) / (xMax - xMin)) * pw;
+    const sy = y => pad.t + ph - (y / yMax) * ph;
+
+    // Grid
+    ctx.strokeStyle = '#1b2434';
+    ctx.lineWidth = 1;
+    ctx.fillStyle = '#64748b';
+    ctx.font = '11px ui-monospace, monospace';
+    for (let g = 0; g <= 5; g++) {
+      const y = pad.t + (ph * g) / 5;
+      ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+      const val = yMax * (1 - g / 5);
+      ctx.textAlign = 'right';
+      ctx.fillText(val.toFixed(unit === 'lbf' ? 1 : 0), pad.l - 7, y + 4);
+    }
+    for (let g = 0; g <= 5; g++) {
+      const x = pad.l + (pw * g) / 5;
+      ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, pad.t + ph); ctx.stroke();
+      const xv = xMin + ((xMax - xMin) * g) / 5;
+      ctx.textAlign = 'center';
+      const lbl = xMode === 'index' ? Math.round(xv) : `${Math.round(xv)}%`;
+      ctx.fillText(lbl, x, h - 10);
+    }
+
+    // Highlight mid-stroke zone (20%..80%)
+    ctx.fillStyle = 'rgba(251,191,36,0.04)';
+    ctx.fillRect(pad.l + pw * 0.2, pad.t, pw * 0.6, ph);
+
+    const drawLine = (ys, xs, color, width, dash = []) => {
+      if (!ys || ys.length < 2) return;
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      for (let i = 0; i < ys.length; i++) {
+        const px = sx(xs[Math.min(i, xs.length - 1)]);
+        const py = sy(ys[i]);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    // Ghost pinned stroke (normalized to xMin..xMax)
+    if (ghostRaw && ghostRaw.length >= 2) {
+      const gx = ghostRaw.map((_, i) => xMin + (i / (ghostRaw.length - 1)) * (xMax - xMin));
+      drawLine(ghostRaw, gx, '#a78bfa', 1.6, [5, 4]);
+    }
+
+    // Smooth simulated console curve
+    if ($('chkShowSmooth').checked) {
+      drawLine(smoothY, xVals, '#34d399', 2.2, [6, 3]);
+    }
+
+    // PM5 0x003D curve
+    if ($('chkShowPm5').checked && pm5Y) {
+      const px = pm5Y.length === xVals.length
+        ? xVals
+        : pm5Y.map((_, i) => xMin + (i / Math.max(1, pm5Y.length - 1)) * (xMax - xMin));
+      drawLine(pm5Y, px, '#38bdf8', 2.2, st.pm5Pts ? [] : [3, 2]);
+    }
+
+    // Raw 0x0140 curve + sample dots
+    if ($('chkShowRaw').checked && rawY) {
+      drawLine(rawY, xVals, '#ff5c72', 2.2);
+      if ($('chkShowDots').checked) {
+        ctx.fillStyle = '#ff5c72';
+        for (let i = 0; i < rawY.length; i++) {
+          ctx.beginPath();
+          ctx.arc(sx(xVals[i]), sy(rawY[i]), 3.1, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    // Axis title
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = 'left';
+    const xTitle = xMode === 'pos'
+      ? (st.posTrace && st.posTrace.length >= 2 ? '横轴: 手柄行程归一化 (%)' : '横轴: 无 FEC2 位移数据，已回退点序')
+      : (xMode === 'pct' ? '横轴: 拉桨进度 (%)' : `横轴: 采样点序号 (0..${baseY.length - 1})`);
+    ctx.fillText(`${xTitle}  |  纵轴: ${unitLabel(unit)}  |  浅黄区=中段20%~80%`, pad.l + 4, pad.t + 12);
+
+    state.lastPlotGeo = { pad, pw, ph, xMin, xMax, yMax, xVals, rawY, pm5Y, smoothY, unit, xMode };
+  }
+
+  function drawSubChart(st) {
+    const canvas = $('subCanvas');
+    const { ctx, w, h } = prepCanvas(canvas);
+    const pad = { l: 54, r: 20, t: 16, b: 24 };
+    const pw = w - pad.l - pad.r;
+    const ph = h - pad.t - pad.b;
+
+    const unit = $('selUnit').value;
+    const baseY = st.rawPts
+      ? convertSeries(st.rawPts, 'raw', unit)
+      : (st.pm5Pts ? convertSeries(st.pm5Pts, 'tlbf', unit) : null);
+    if (!baseY || baseY.length < 3) return;
+
+    if (state.subMode === 'pos') {
+      const tr = st.posTrace || [];
+      if (tr.length < 2) {
+        $('subSummary').textContent = '本桨未捕获到 FEC2 40xx 手柄位移数据';
+        drawEmptyCanvas(canvas, '本桨无 FEC2 40xx 位移轨迹（串口模式与 BLE PF-R550 模式会自动同步录制）');
+        return;
+      }
+      const tMax = Math.max(tr[tr.length - 1].dt, 1);
+      const pMax = Math.max(...tr.map(p => p.pos), 10) * 1.1;
+      $('subSummary').textContent = `${tr.length} 个位移点 | 最大行程 raw=${Math.max(...tr.map(p => p.pos))} | 时长 ${tMax}ms`;
+      ctx.strokeStyle = '#1b2434';
+      for (let g = 0; g <= 3; g++) {
+        const y = pad.t + (ph * g) / 3;
+        ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+      }
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      tr.forEach((p, i) => {
+        const x = pad.l + (p.dt / tMax) * pw;
+        const y = pad.t + ph - (p.pos / pMax) * ph;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      return;
+    }
+
+    const smoothY = computeSmoothCurve(baseY);
+    const series = state.subMode === 'residual'
+      ? baseY.map((v, i) => v - smoothY[i])
+      : baseY.map((v, i) => i === 0 ? 0 : v - baseY[i - 1]);
+
+    const maxAbs = Math.max(...series.map(Math.abs), 1) * 1.15;
+    const midY = pad.t + ph / 2;
+
+    $('subSummary').textContent = state.subMode === 'residual'
+      ? `最大残差 ±${Math.max(...series.map(Math.abs)).toFixed(1)} ${unitLabel(unit)}（放大显示原始点偏离光滑曲线的波动）`
+      : `最大单步跳变 ±${Math.max(...series.map(Math.abs)).toFixed(1)} ${unitLabel(unit)}/点`;
+
+    // Zero axis
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(pad.l, midY); ctx.lineTo(w - pad.r, midY); ctx.stroke();
+
+    ctx.fillStyle = '#64748b';
+    ctx.font = '10.5px ui-monospace, monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(`+${maxAbs.toFixed(0)}`, pad.l - 6, pad.t + 8);
+    ctx.fillText('0', pad.l - 6, midY + 4);
+    ctx.fillText(`-${maxAbs.toFixed(0)}`, pad.l - 6, pad.t + ph);
+
+    // Bars + line
+    const n = series.length;
+    for (let i = 0; i < n; i++) {
+      const x = pad.l + (i / (n - 1)) * pw;
+      const y = midY - (series[i] / maxAbs) * (ph / 2);
+      ctx.strokeStyle = series[i] >= 0 ? 'rgba(255,92,114,0.45)' : 'rgba(56,189,248,0.45)';
+      ctx.lineWidth = Math.max(2, Math.min(6, pw / n * 0.45));
+      ctx.beginPath(); ctx.moveTo(x, midY); ctx.lineTo(x, y); ctx.stroke();
+    }
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const x = pad.l + (i / (n - 1)) * pw;
+      const y = midY - (series[i] / maxAbs) * (ph / 2);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  // --- Hover Crosshair ---
+  $('mainCanvas').addEventListener('mousemove', ev => {
+    const g = state.lastPlotGeo;
+    const tip = $('hoverTip');
+    if (!g || !g.xVals.length) { tip.style.display = 'none'; return; }
+    const rect = ev.target.getBoundingClientRect();
+    const mx = ev.clientX - rect.left;
+    const my = ev.clientY - rect.top;
+    if (mx < g.pad.l || mx > rect.width - g.pad.r || my < g.pad.t || my > rect.height - g.pad.b) {
+      tip.style.display = 'none';
+      return;
+    }
+    const xv = g.xMin + ((mx - g.pad.l) / g.pw) * (g.xMax - g.xMin);
+    let best = 0, bestD = Infinity;
+    for (let i = 0; i < g.xVals.length; i++) {
+      const d = Math.abs(g.xVals[i] - xv);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    const u = unitLabel(g.unit);
+    const fmt = v => v == null ? '—' : v.toFixed(g.unit === 'lbf' ? 1 : 0);
+    const parts = [`点 #${best}`];
+    if (g.rawY && g.rawY[best] != null) parts.push(`原始: ${fmt(g.rawY[best])} ${u}`);
+    if (g.pm5Y && g.pm5Y[best] != null) parts.push(`PM5: ${fmt(g.pm5Y[best])} ${u}`);
+    if (g.smoothY && g.smoothY[best] != null) parts.push(`强平滑: ${fmt(g.smoothY[best])} ${u}`);
+    if (g.rawY && g.smoothY && g.rawY[best] != null) {
+      parts.push(`差值: ${(g.rawY[best] - g.smoothY[best]).toFixed(1)}`);
+    }
+    tip.textContent = parts.join('  |  ');
+    tip.style.display = 'block';
+    tip.style.left = Math.min(rect.width - tip.offsetWidth - 10, mx + 12) + 'px';
+    tip.style.top = Math.max(8, my - 30) + 'px';
+  });
+  $('mainCanvas').addEventListener('mouseleave', () => { $('hoverTip').style.display = 'none'; });
+
+  // --- Import / Export ---
+  function exportJson() {
+    if (!state.strokes.length) return alert('当前没有可导出的数据。');
+    const blob = new Blob([JSON.stringify({
+      exportedAt: new Date().toISOString(),
+      tool: 'PF550_Z Force Curve Lab',
+      strokes: state.strokes
+    }, null, 2)], { type: 'application/json' });
+    downloadBlob(blob, `pf550_curves_${tsStamp()}.json`);
+  }
+
+  function exportCsv() {
+    if (!state.strokes.length) return alert('当前没有可导出的数据。');
+    const rows = ['stroke_id,time,tag,source,spm,watts,drag,n_pts,peak_raw,mid_rms_pct,peaks,flips,raw_pts,pm5_tlbf_pts'];
+    for (const st of state.strokes) {
+      const a = st.analysis, m = st.meta || {};
+      rows.push([
+        st.id, st.capturedAt, `"${st.tag}"`, `"${st.source}"`,
+        m.spm || 0, m.watts || 0, m.drag || 0, a.n, Math.round(a.peak),
+        a.midRmsPct.toFixed(2), a.localPeaks, a.midFlips,
+        `"${(st.rawPts || []).join(' ')}"`, `"${(st.pm5Pts || []).join(' ')}"`
+      ].join(','));
+    }
+    downloadBlob(new Blob(['\uFEFF' + rows.join('\n')], { type: 'text/csv;charset=utf-8' }), `pf550_curves_${tsStamp()}.csv`);
+  }
+
+  function downloadBlob(blob, name) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  function tsStamp() {
+    const d = new Date();
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  }
+
+  async function importFile(file) {
+    const text = await file.text();
+    const lower = file.name.toLowerCase();
+    if (lower.endsWith('.json')) {
+      try {
+        const obj = JSON.parse(text);
+        const arr = Array.isArray(obj) ? obj : (obj.strokes || []);
+        let added = 0;
+        for (const st of arr) {
+          if (st.rawPts || st.pm5Pts) {
+            addStroke({ ...st, id: undefined });
+            added++;
+          }
+        }
+        appendTerminal(`[导入 JSON] ${file.name} -> 成功导入 ${added} 桨`, 'ln-pm5');
+      } catch (e) {
+        alert('JSON 解析失败: ' + e.message);
+      }
+      return;
+    }
+    if (lower.endsWith('.csv')) {
+      const lines = text.split(/\r?\n/).filter(Boolean);
+      let added = 0;
+      for (let i = 1; i < lines.length; i++) {
+        const cols = lines[i].match(/("[^"]*"|[^,]+)/g) || [];
+        if (cols.length < 13) continue;
+        const clean = s => (s || '').replace(/^"|"$/g, '').trim();
+        const rawPts = clean(cols[12]).split(/\s+/).filter(Boolean).map(Number);
+        const pm5Pts = clean(cols[13]).split(/\s+/).filter(Boolean).map(Number);
+        if (rawPts.length >= 2 || pm5Pts.length >= 2) {
+          addStroke({
+            source: `CSV导入 (${file.name})`,
+            tag: clean(cols[2]) || '导入',
+            capturedAt: clean(cols[1]) || '',
+            rawPts: rawPts.length >= 2 ? rawPts : null,
+            pm5Pts: pm5Pts.length >= 2 ? pm5Pts : null,
+            pm5Source: pm5Pts.length >= 2 ? 'CSV 0x003D' : null,
+            frags: [],
+            posTrace: [],
+            meta: { spm: Number(cols[4]) || 0, watts: Number(cols[5]) || 0, drag: Number(cols[6]) || 0 }
+          });
+          added++;
+        }
+      }
+      appendTerminal(`[导入 CSV] ${file.name} -> 成功导入 ${added} 桨`, 'ln-pm5');
+      return;
+    }
+    // Treat as serial .log / .txt file containing FC_FRAG / FC_PM5 lines
+    const before = state.strokes.length;
+    state.serRaw = null;
+    state.serPm5 = null;
+    for (const ln of text.split(/\r?\n/)) processSerialLine(ln, true);
+    if (state.serRaw) finalizeRawBuffer('serRaw', 'eof');
+    const added = state.strokes.length - before;
+    renderStrokeList();
+    renderSelected();
+    appendTerminal(`[导入日志] ${file.name} -> 解析出 ${added} 桨力曲线`, added > 0 ? 'ln-pm5' : 'ln-err');
+    if (added === 0) {
+      alert('未在该日志文件中找到 FC_FRAG / FC_PM5 记录。请确认抓取前已在板子串口执行过 pf curve on。');
+    }
+  }
+
+  // --- Wire Events ---
+  $('btnSerial').onclick = toggleSerial;
+  $('btnBlePf').onclick = toggleBlePf;
+  $('btnBlePm5').onclick = toggleBlePm5;
+  $('btnDemo').onclick = loadDemoStrokes;
+  $('btnExportJson').onclick = exportJson;
+  $('btnExportCsv').onclick = exportCsv;
+  $('btnImport').onclick = () => $('fileInput').click();
+  $('fileInput').onchange = ev => {
+    const f = ev.target.files[0];
+    if (f) importFile(f);
+    ev.target.value = '';
+  };
+  $('btnClear').onclick = () => {
+    state.strokes = [];
+    state.selectedId = null;
+    state.pinnedId = null;
+    state.nextId = 1;
+    renderStrokeList();
+    renderSelected();
+  };
+
+  $('tagPicker').addEventListener('click', ev => {
+    const btn = ev.target.closest('button[data-tag]');
+    if (!btn) return;
+    state.activeTag = btn.dataset.tag;
+    $('tagPicker').querySelectorAll('button').forEach(b => b.classList.toggle('active-pill', b === btn));
+  });
+
+  $('selCurTag').onchange = ev => {
+    const st = getSelectedStroke();
+    if (st) {
+      st.tag = ev.target.value;
+      renderStrokeList();
+      renderSelected();
+    }
+  };
+
+  $('btnPinGhost').onclick = () => {
+    if (state.selectedId !== null) {
+      state.pinnedId = state.selectedId;
+      renderStrokeList();
+      renderSelected();
+    }
+  };
+  $('btnUnpinGhost').onclick = () => {
+    state.pinnedId = null;
+    renderStrokeList();
+    renderSelected();
+  };
+
+  ['chkShowRaw', 'chkShowDots', 'chkShowPm5', 'chkShowSmooth', 'selUnit', 'selXAxis', 'selSmoothAlgo'].forEach(id => {
+    $(id).onchange = () => renderSelected();
+  });
+  $('rngSmooth').oninput = () => {
+    $('lblSmoothVal').textContent = $('rngSmooth').value;
+    renderSelected();
+  };
+
+  document.querySelectorAll('.sub-mode-btn').forEach(btn => {
+    btn.onclick = () => {
+      state.subMode = btn.dataset.sub;
+      document.querySelectorAll('.sub-mode-btn').forEach(b => b.classList.toggle('active-pill', b === btn));
+      renderSelected();
+    };
+  });
+
+  $('btnCmdCurveOn').onclick = () => sendSerialCmd('pf curve on');
+  $('btnCmdCurveOff').onclick = () => sendSerialCmd('pf curve off');
+  $('btnCmdSimOn').onclick = () => sendSerialCmd('pf sim on');
+  $('btnCmdSimOff').onclick = () => sendSerialCmd('pf sim off');
+  $('btnCmdStat').onclick = () => sendSerialCmd('pf stat');
+  $('btnCmdEvents').onclick = () => sendSerialCmd('pf log events');
+  $('btnExportLog').onclick = exportTerminalLog;
+  $('btnTermClear').onclick = () => { termEl.innerHTML = ''; termLines = 0; rawLogLines.length = 0; };
+  $('btnSendCmd').onclick = () => {
+    const v = $('cmdInput').value.trim();
+    if (v) { sendSerialCmd(v); $('cmdInput').value = ''; }
+  };
+  $('cmdInput').addEventListener('keydown', ev => {
+    if (ev.key === 'Enter') $('btnSendCmd').click();
+  });
+
+  // Drag & drop import
+  let dragDepth = 0;
+  window.addEventListener('dragenter', ev => { ev.preventDefault(); dragDepth++; $('dropOverlay').style.display = 'flex'; });
+  window.addEventListener('dragover', ev => ev.preventDefault());
+  window.addEventListener('dragleave', () => { dragDepth--; if (dragDepth <= 0) { dragDepth = 0; $('dropOverlay').style.display = 'none'; } });
+  window.addEventListener('drop', ev => {
+    ev.preventDefault(); dragDepth = 0; $('dropOverlay').style.display = 'none';
+    const f = ev.dataTransfer.files[0];
+    if (f) importFile(f);
+  });
+
+  window.addEventListener('resize', () => renderSelected());
+  renderSelected();
+})();
+</script>
+</body>
+</html>

@@ -76,6 +76,21 @@ static bool     logged_00fe_ext;
 static uint8_t  logged_fec3_cnt;
 static uint8_t  logged_fec4_cnt;
 
+/* Lightweight force-curve diagnostic tap (active only when `pf curve on`) */
+#define FC_POS_MAX 80u
+static uint16_t diag_last_pos;
+static uint8_t  diag_last_spm;
+static uint16_t diag_last_watts;
+static uint16_t diag_last_pace;
+static uint16_t diag_last_drag;
+static uint16_t diag_last_strokes;
+static uint32_t diag_last_meters;
+static uint32_t fc_drive_t0_ms;
+static uint16_t fc_pos_dt[FC_POS_MAX];
+static uint16_t fc_pos_val[FC_POS_MAX];
+static uint8_t  fc_pos_cnt;
+static bool     fc_in_drive;
+
 /* Cached active console workout START frame (replayed once to late-joining Chuandao) */
 static uint8_t  active_start_frame[16];
 static uint8_t  active_start_len;
@@ -316,6 +331,85 @@ static void log_probe_hex(const char *tag, const uint8_t *buf, uint16_t len)
 	LOG_INF("%s len=%u: %s", tag, len, hex);
 }
 
+static void fc_flush_pos_trace(void)
+{
+	if (fc_pos_cnt == 0u) {
+		fc_in_drive = false;
+		return;
+	}
+	for (uint8_t start = 0; start < fc_pos_cnt; start += 12u) {
+		char line[160];
+		size_t lp = 0;
+		uint8_t end = (start + 12u < fc_pos_cnt) ? (start + 12u) : fc_pos_cnt;
+		for (uint8_t i = start; i < end && lp + 14 < sizeof(line); i++) {
+			lp += snprintk(line + lp, sizeof(line) - lp, "%s%u:%u",
+				       (i > start) ? "," : "", fc_pos_dt[i], fc_pos_val[i]);
+		}
+		LOG_INF("FC_POS t0=%u idx=%u pairs=%s", fc_drive_t0_ms, start, line);
+	}
+	fc_pos_cnt = 0;
+	fc_in_drive = false;
+}
+
+static void diag_on_row_frame(const struct row_frame *f)
+{
+	const uint8_t *p = f->data;
+	uint8_t len = f->len;
+
+	if (len >= 19u && p[0] == 0xFE && (p[1] == 0x00 || p[1] == 0x02)) {
+		diag_last_spm     = p[2];
+		diag_last_strokes = (uint16_t)(p[3] | (p[4] << 8));
+		diag_last_meters  = (uint32_t)p[6] | ((uint32_t)p[7] << 8) | ((uint32_t)p[8] << 16);
+		diag_last_pace    = (uint16_t)(p[9] | (p[10] << 8));
+		int16_t w         = (int16_t)(p[13] | (p[14] << 8));
+		diag_last_watts   = w > 0 ? (uint16_t)w : 0u;
+		uint16_t d        = (uint16_t)(p[17] | (p[18] << 8));
+		if (d > 0u && d < 500u) {
+			diag_last_drag = d;
+		}
+		return;
+	}
+
+	if (!pm5_service_get_curve_log()) {
+		return;
+	}
+
+	if (len >= 6u && p[0] == 0x01 && p[1] == 0x40) {
+		uint8_t blen = p[2];
+		uint8_t off  = p[3];
+		if (blen < 2u || 4u + blen > len) {
+			return;
+		}
+		if (off == 0u) {
+			if (fc_in_drive) {
+				fc_flush_pos_trace();
+			}
+			fc_in_drive = true;
+			fc_drive_t0_ms = f->when_ms;
+			fc_pos_cnt = 0;
+		}
+		uint8_t npts = blen / 2u;
+		for (uint8_t start = 0; start < npts; start += 16u) {
+			char pts_str[140];
+			size_t lp = 0;
+			uint8_t end = (start + 16u < npts) ? (start + 16u) : npts;
+			for (uint8_t i = start; i < end && lp + 8 < sizeof(pts_str); i++) {
+				uint16_t v = (uint16_t)(p[4u + i * 2u] | (p[5u + i * 2u] << 8));
+				lp += snprintk(pts_str + lp, sizeof(pts_str) - lp, "%s%u",
+					       (i > start) ? "," : "", v);
+			}
+			LOG_INF("FC_FRAG t=%u len=%u foff=%u fblen=%u off=%u pos=%u spm=%u w=%u pace=%u drag=%u m=%u s=%u pts=%s",
+				f->when_ms, len, off, blen, (unsigned)(off + start * 2u),
+				diag_last_pos, diag_last_spm, diag_last_watts, diag_last_pace,
+				diag_last_drag, diag_last_meters, diag_last_strokes, pts_str);
+		}
+		uint16_t last_val = (uint16_t)(p[4u + blen - 2u] | (p[4u + blen - 1u] << 8));
+		if (last_val == 0u && fc_in_drive) {
+			fc_flush_pos_trace();
+		}
+	}
+}
+
 static void drain_aux_queue(void)
 {
 	struct aux_frame af;
@@ -326,6 +420,17 @@ static void drain_aux_queue(void)
 		}
 		if (af.kind == AUX_KIND_FEC2) {
 			pm5_service_on_fec2_frame(af.data, af.len);
+			/* Track ~50Hz handle position (40 0B / 40 00) for force-curve diagnostics */
+			if (af.len == 5u && af.data[0] == 0x40) {
+				uint16_t pos = (uint16_t)(af.data[3] | (af.data[4] << 8));
+				diag_last_pos = pos;
+				if (pm5_service_get_curve_log() && fc_in_drive && fc_pos_cnt < FC_POS_MAX) {
+					uint32_t dt = k_uptime_get_32() - fc_drive_t0_ms;
+					fc_pos_dt[fc_pos_cnt] = (uint16_t)(dt > 65535u ? 65535u : dt);
+					fc_pos_val[fc_pos_cnt] = pos;
+					++fc_pos_cnt;
+				}
+			}
 			/* PF-R550 stroke summary frame (41 0B / 41 00, 11B): byte 8 = HR, bytes 9..10 = meters */
 			if (af.len >= 11u && af.data[0] == 0x41 &&
 			    (af.data[1] == 0x0B || af.data[1] == 0x00)) {
@@ -762,6 +867,32 @@ static int cmd_pf_dump(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+static int cmd_pf_curve(const struct shell *sh, size_t argc, char **argv)
+{
+	if (argc < 2) {
+		shell_print(sh, "Force curve diagnostic trace: %s (Usage: pf curve <on|off>)",
+			    pm5_service_get_curve_log() ? "ON" : "OFF");
+		return 0;
+	}
+	bool en;
+	if (strcmp(argv[1], "on") == 0) {
+		en = true;
+	} else if (strcmp(argv[1], "off") == 0) {
+		en = false;
+	} else {
+		shell_print(sh, "Usage: pf curve <on|off>");
+		return -EINVAL;
+	}
+	pm5_service_set_curve_log(en);
+	if (!en) {
+		fc_in_drive = false;
+		fc_pos_cnt = 0;
+	}
+	shell_print(sh, "Force curve diagnostic trace %s (FC_FRAG + FC_POS + FC_PM5)",
+		    en ? "ON" : "OFF");
+	return 0;
+}
+
 static int cmd_pf_timeout(const struct shell *sh, size_t argc, char **argv)
 {
 	if (argc < 2) {
@@ -845,6 +976,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(sub_pf,
 	SHELL_CMD(sim,     NULL, "Control desk simulator: on | off | stop", cmd_pf_sim),
 	SHELL_CMD(led,     NULL, "Test onboard LED: 0..10 | auto", cmd_pf_led),
 	SHELL_CMD(dump,    NULL, "Toggle raw hex dump: on | off", cmd_pf_dump),
+	SHELL_CMD(curve,   NULL, "Toggle force curve diagnostic trace: on | off", cmd_pf_curve),
 	SHELL_CMD(timeout, NULL, "Set no-stroke idle sleep seconds (default 900, 0=off)", cmd_pf_timeout),
 	SHELL_CMD(wake,    NULL, "Exit WAIT_OFF idle sleep and resume scanning immediately", cmd_pf_wake),
 	SHELL_CMD(log,     &sub_pf_log, "Onboard Flash flight recorder (stat/events/list/dump/flush/clear)", NULL),
@@ -942,6 +1074,7 @@ int main(void)
 		if (k_msgq_get(&row_frame_q, &f, K_MSEC(10)) == 0) {
 			for (int n = 0; n < 8; n++) {
 				check_rowing_activity(&f);
+				diag_on_row_frame(&f);
 				if (f.len >= 20u && f.data[0] == 0xFE && f.data[1] == 0x02) {
 					dispatch_hr(f.data[19], f.when_ms);
 				}
@@ -986,6 +1119,10 @@ int main(void)
 		/* Snapshot volatile last_rx_ms BEFORE reading now to prevent uint32 underflow */
 		uint32_t lrx = last_rx_ms;
 		uint32_t now = k_uptime_get_32();
+
+		if (fc_in_drive && (now - fc_drive_t0_ms) > 2600u) {
+			fc_flush_pos_trace();
+		}
 
 		/* Replay cached console START frame once if Chuandao connected after course began */
 		if (active_start_len > 0 && !active_start_sent_to_pf550) {

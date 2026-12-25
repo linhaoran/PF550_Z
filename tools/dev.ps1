@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     PF550_Z Unified Developer, Release & Dual-Board Toolchain CLI
 
@@ -12,6 +12,7 @@
       releases    List all archived local releases in releases/
       flash       Flash UF2 with dual-board safety guard (-Target auto|dev|prod, -Version vX.Y.Z|latest, -Force)
       monitor     Start smart USB-C serial log monitor (auto-detect VID=0x2FE3, auto-reconnect, save logs/)
+      lab         Start local HTTP server and open Force Curve Lab Web App (Web Serial + Web Bluetooth)
       test-ble    Run Windows PC BLE automated tri-identity verification (scan/gatt/data/concurrent/all)
       test-unit   Run offline pytest suite (tools\test_protocols.py)
       help        Show usage examples
@@ -20,7 +21,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("setup", "build", "verify", "board", "release", "releases", "flash", "monitor", "test-ble", "test-unit", "help")]
+    [ValidateSet("setup", "build", "verify", "board", "release", "releases", "flash", "monitor", "lab", "test-ble", "test-unit", "help")]
     [string]$Command = "help",
 
     # build / release options
@@ -48,6 +49,10 @@ param(
     [string]$Cmd = "",
     [double]$Duration = 0,
     [switch]$NoLog,
+
+    # lab options
+    [int]$LabPort = 8765,
+    [switch]$NoBrowser,
 
     # test-ble options
     [ValidateSet("all", "scan", "gatt", "data", "concurrent")]
@@ -661,6 +666,22 @@ function Invoke-Monitor {
     exit $LASTEXITCODE
 }
 
+function Invoke-Lab {
+    Ensure-Venv
+    $html = Join-Path $ToolsDir "force_curve_lab.html"
+    if (-not (Test-Path $html)) {
+        Write-Err "Force Curve Lab not found at $html"
+        exit 1
+    }
+    $url = "http://127.0.0.1:$LabPort/force_curve_lab.html"
+    Write-Info "Serving PF550_Z Force Curve Lab at $url (Press Ctrl+C to stop)"
+    if (-not $NoBrowser) {
+        Start-Process $url
+    }
+    & $VenvPython -m http.server $LabPort --bind 127.0.0.1 --directory $ToolsDir
+    exit $LASTEXITCODE
+}
+
 function Invoke-TestBle {
     Ensure-Venv
     New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
@@ -699,6 +720,7 @@ Build, Verify & Flash:
 
 Debug & Testing:
   .\tools\dev.ps1 monitor [-Port COM14] [-Cmd "pf ver"] [-Duration 10]
+  .\tools\dev.ps1 lab [-LabPort 8765]            Open Force Curve Lab Web App (Web Serial + Web BLE)
   .\tools\dev.ps1 test-unit                      Run offline protocol + UF2 unit tests (pytest)
   .\tools\dev.ps1 test-ble [-Mode all] [-BleTarget all] [-Seconds 6]
   .\tools\dev.ps1 setup                          Create/update tools\.venv
@@ -714,6 +736,7 @@ switch ($Command) {
     "releases"  { Invoke-Releases }
     "flash"     { Invoke-Flash }
     "monitor"   { Invoke-Monitor }
+    "lab"       { Invoke-Lab }
     "test-ble"  { Invoke-TestBle }
     "test-unit" { Invoke-TestUnit }
     default     { Show-Help }

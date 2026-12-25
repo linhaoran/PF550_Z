@@ -653,3 +653,165 @@ def test_ant_fec_independent_state_and_monotonic_course_rollover():
     # 5. Direct course reset jump 500 -> 5m without intervening 0 frame -> still adds +5m / +1 stroke
     assert feed(5, 1, 20, 130) == FE_IN_USE
     assert total_m == 1505 and total_s == 140
+
+
+def test_force_curve_lab_trace_format_and_html_present():
+    import re
+
+    lab_html = TOOLS_DIR / "force_curve_lab.html"
+    assert lab_html.exists(), "tools/force_curve_lab.html missing"
+    src = lab_html.read_text(encoding="utf-8")
+    for marker in ("FC_FRAG ", "FC_POS ", "FC_PM5_HDR ", "FC_PM5_DAT ", "pf curve on", "navigator.serial", "navigator.bluetooth"):
+        assert marker in src, f"Expected marker {marker!r} in force_curve_lab.html"
+
+    # Verify firmware FC_FRAG + FC_PM5_DAT round-trip math matches pm5_service.c
+    raw_pts = [20, 65, 130, 210, 275, 310, 290, 230, 160, 95, 45, 15]
+    frag_line = (
+        "[00:01:02.100,000] <inf> main: FC_FRAG t=62100 len=30 foff=0 fblen=26 off=0 "
+        "pos=420 spm=24 w=180 pace=125 drag=120 m=120 s=12 pts="
+        + ",".join(str(v) for v in raw_pts + [0])
+    )
+    kv = dict(re.findall(r"(\w+)=([^\s]+)", frag_line.split("FC_FRAG ", 1)[1]))
+    parsed = [int(x) for x in kv["pts"].split(",")]
+    while len(parsed) > 1 and parsed[-1] == 0:
+        parsed.pop()
+    assert parsed == raw_pts
+    assert int(kv["pos"]) == 420 and int(kv["spm"]) == 24 and int(kv["w"]) == 180
+
+    # Exact [1, 2, 1]/4 smooth + 2.248 scale (pm5_service.c finalize_force_curve)
+    pm5_expected = []
+    for i, v in enumerate(parsed):
+        if 0 < i < len(parsed) - 1:
+            v = (parsed[i - 1] + 2 * parsed[i] + parsed[i + 1] + 2) // 4
+        pm5_expected.append(int(v * 2.248 + 0.5))
+    assert pm5_expected[0] == 45
+    assert pm5_expected[5] == int(((275 + 2 * 310 + 290 + 2) // 4) * 2.248 + 0.5)
+    assert len(pm5_expected) == len(raw_pts)
+
+
+def test_pm5_force_curve_gap_clear_and_linear_interpolation():
+    """Verify pm5_service.c curve_buf 0xFFFF sentinel reset, linear gap interpolation,
+    trailing-gap trimming, and unchanged 1-pass [1,2,1]/4 smoothing."""
+    MISSING = 0xFFFF
+    MAX_PTS = 80
+
+    pm5_src = (REPO_ROOT / "src" / "pm5_service.c").read_text(encoding="utf-8")
+    assert "#define PM5_SMOOTH_FORCE_CURVE    1" in pm5_src
+    assert "#define PM5_CURVE_MISSING_VAL     0xFFFFu" in pm5_src
+    assert "memset(curve_buf, 0xFF, sizeof(curve_buf));" in pm5_src
+    assert "interp=%u" in pm5_src
+
+    class CurveAssembler:
+        def __init__(self):
+            self.buf = [MISSING] * MAX_PTS
+            self.curve_bytes = 0
+            self.in_progress = False
+            self.gap_cnt = 0
+            self.interp_cnt = 0
+
+        def reset(self):
+            self.buf = [MISSING] * MAX_PTS
+            self.curve_bytes = 0
+            self.in_progress = False
+            self.gap_cnt = 0
+            self.interp_cnt = 0
+
+        def feed(self, off: int, vals: list[int]):
+            blen = len(vals) * 2
+            last_val = vals[-1]
+            if off == 0:
+                if self.in_progress and self.curve_bytes >= 4:
+                    self.finalize()
+                self.reset()
+                self.in_progress = True
+            elif not self.in_progress:
+                if last_val == 0 and blen == 2:
+                    return None
+                self.reset()
+                self.in_progress = True
+
+            if off > self.curve_bytes:
+                self.gap_cnt += 1
+            base = off // 2
+            for i, v in enumerate(vals):
+                if base + i < MAX_PTS:
+                    self.buf[base + i] = v
+            if off + blen > self.curve_bytes:
+                self.curve_bytes = off + blen
+            if last_val == 0 and self.curve_bytes >= 4:
+                return self.finalize()
+            return None
+
+        def finalize(self):
+            raw_pts = self.buf[: min(MAX_PTS, self.curve_bytes // 2)]
+            while raw_pts and raw_pts[-1] in (0, MISSING):
+                raw_pts.pop()
+            lead = 0
+            while lead < len(raw_pts) and raw_pts[lead] == MISSING:
+                lead += 1
+            raw_pts = raw_pts[lead:]
+            if len(raw_pts) < 2:
+                self.reset()
+                return None
+
+            interp_cnt = 0
+            i = 0
+            while i < len(raw_pts):
+                if raw_pts[i] != MISSING:
+                    i += 1
+                    continue
+                run_start = i
+                while i < len(raw_pts) and raw_pts[i] == MISSING:
+                    i += 1
+                left, right = run_start - 1, i
+                vL, vR, span = raw_pts[left], raw_pts[right], right - left
+                for k in range(run_start, right):
+                    dL, dR = k - left, right - k
+                    raw_pts[k] = (vL * dR + vR * dL + span // 2) // span
+                    interp_cnt += 1
+            self.interp_cnt = interp_cnt
+
+            # Exact 1-pass [1,2,1]/4 smooth + 2.248 scale (untouched)
+            out = []
+            for idx, v in enumerate(raw_pts):
+                if 0 < idx < len(raw_pts) - 1:
+                    v = (raw_pts[idx - 1] + 2 * raw_pts[idx] + raw_pts[idx + 1] + 2) // 4
+                out.append(int(v * 2.248 + 0.5))
+            res = (raw_pts, out, self.gap_cnt, self.interp_cnt)
+            self.reset()
+            return res
+
+    asm = CurveAssembler()
+    # Stroke 1: high-force previous stroke that would previously contaminate stroke 2
+    s1 = asm.feed(0, [600, 620, 640, 650, 640, 620, 600, 580, 560, 540, 500, 460, 0])
+    assert s1 is not None and s1[2] == 0 and s1[3] == 0
+
+    # Stroke 2: mid-stroke 5-pt gap on descending leg (like real 1000m Stroke #59)
+    assert asm.feed(0, [100, 250, 400, 524]) is None  # idx 0..3
+    # gap at off=8..17 (idx 4..8 missing, 5 pts)
+    s2 = asm.feed(18, [498, 450, 380, 0])  # idx 9..12
+    assert s2 is not None
+    raw2, pm5_2, gap2, interp2 = s2
+    assert gap2 == 1 and interp2 == 5
+    # Verify monotonic linear interpolation between 524 (idx 3) and 498 (idx 9), zero 600+ bleed!
+    assert raw2[3:10] == [524, 520, 515, 511, 507, 502, 498]
+    assert max(raw2) == 524
+    assert len(pm5_2) == 12
+
+    # Stroke 3: trailing 5-pt gap right before val=0 terminator (like real 1000m Stroke #13/#48/#120)
+    assert asm.feed(0, [120, 300, 480, 420, 310, 200]) is None  # idx 0..5
+    # gap at off=12..21 (idx 6..10 missing), then off=22 val=0 terminator
+    s3 = asm.feed(22, [0])
+    assert s3 is not None
+    raw3, pm5_3, gap3, interp3 = s3
+    assert gap3 == 1 and interp3 == 0
+    assert raw3 == [120, 300, 480, 420, 310, 200]  # cleanly trimmed, zero previous-stroke tail!
+    assert len(pm5_3) == 6
+
+    # Stroke 4: missed initial off==0 fragment (off=6 arrives first) -> leading 0xFFFF trimmed
+    s4 = asm.feed(6, [310, 450, 390, 220, 0])
+    assert s4 is not None
+    assert s4[0] == [310, 450, 390, 220] and s4[2] == 1 and s4[3] == 0
+
+    # Orphan val=0 terminator after reset must be ignored
+    assert asm.feed(20, [0]) is None

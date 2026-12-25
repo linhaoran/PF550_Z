@@ -12,6 +12,7 @@ LOG_MODULE_REGISTER(pm5_svc, LOG_LEVEL_INF);
 #define PM5_FORCE_SCALE_TENTH_LBF 2.248f
 #define PM5_SMOOTH_FORCE_CURVE    1
 #define PM5_MAX_CURVE_PTS         80
+#define PM5_CURVE_MISSING_VAL     0xFFFFu
 
 static const char pm5_model[]  = "PM5";
 static const char pm5_serial[] = "430550012";
@@ -135,6 +136,19 @@ static uint16_t last_stroke_dist_cm;
 static uint8_t  curve_buf[PM5_MAX_CURVE_PTS * 2];
 static uint16_t curve_bytes;
 static bool     curve_in_progress;
+static uint8_t  curve_gap_cnt;
+static uint8_t  curve_frag_cnt;
+static uint8_t  curve_interp_cnt;
+
+static void reset_curve_capture(void)
+{
+	memset(curve_buf, 0xFF, sizeof(curve_buf));
+	curve_bytes = 0;
+	curve_in_progress = false;
+	curve_gap_cnt = 0;
+	curve_frag_cnt = 0;
+	curve_interp_cnt = 0;
+}
 
 static uint16_t completed_curve[PM5_MAX_CURVE_PTS];
 static uint8_t  completed_pts;
@@ -142,6 +156,7 @@ static uint16_t completed_peak_tlbf;
 static uint16_t completed_avg_tlbf;
 static uint32_t curves_sent;
 static uint32_t csafe_rx_count;
+static volatile bool curve_log_enabled;
 
 /* ---------- Helpers ---------- */
 static inline void put_u16(uint8_t *p, uint16_t v)
@@ -394,11 +409,11 @@ BT_GATT_SERVICE_DEFINE(pm5_row_svc,
 );
 
 /* ---------- Notification Helpers (Direct or 0x0080 Multiplexed) ---------- */
-static void push_char(struct bt_conn *conn, const struct bt_uuid *uuid,
-		      uint8_t mux_id, const uint8_t *payload, uint8_t len)
+static int push_char(struct bt_conn *conn, const struct bt_uuid *uuid,
+		     uint8_t mux_id, const uint8_t *payload, uint8_t len)
 {
 	if (!conn) {
-		return;
+		return -ENOTCONN;
 	}
 
 	const struct bt_gatt_attr *attr = pf_svc_find_attr(&pm5_row_svc, uuid);
@@ -407,12 +422,12 @@ static void push_char(struct bt_conn *conn, const struct bt_uuid *uuid,
 		if (err) {
 			LOG_WRN("PM5 notify 0x%02x err=%d", mux_id, err);
 		}
-		return;
+		return err;
 	}
 
 	const struct bt_gatt_attr *mux_attr = pf_svc_find_attr(&pm5_row_svc, BT_UUID_C2_MULTIPLEX);
 	if (!mux_attr || !bt_gatt_is_subscribed(conn, mux_attr, BT_GATT_CCC_NOTIFY)) {
-		return;
+		return 0;
 	}
 
 	uint8_t buf[20];
@@ -445,6 +460,7 @@ static void push_char(struct bt_conn *conn, const struct bt_uuid *uuid,
 	if (merr) {
 		LOG_WRN("PM5 mux 0x%02x err=%d", mux_id, merr);
 	}
+	return merr;
 }
 
 /* Deferred CSAFE TX queue (keeps BT RX thread 100% free of blocking bt_gatt_notify!) */
@@ -1097,6 +1113,7 @@ static void push_force_curve_and_stroke(bool include_curve)
 		total_pkts = 15;
 	}
 
+	uint8_t tx_errs = 0;
 	for (uint8_t seq = 0; seq < total_pkts; seq++) {
 		uint8_t start = seq * 8u;
 		uint8_t cnt = (pts - start > 8u) ? 8u : (pts - start);
@@ -1106,37 +1123,93 @@ static void push_force_curve_and_stroke(bool include_curve)
 		for (uint8_t j = 0; j < cnt; j++) {
 			put_u16(pkt + 2 + j * 2, completed_curve[start + j]);
 		}
-		push_char(conn, BT_UUID_C2_FORCE_CURVE, 0x3D, pkt, (uint8_t)(2 + cnt * 2));
+		if (push_char(conn, BT_UUID_C2_FORCE_CURVE, 0x3D, pkt, (uint8_t)(2 + cnt * 2)) != 0) {
+			++tx_errs;
+		}
 	}
 	++curves_sent;
+
+	if (curve_log_enabled) {
+		const struct bt_gatt_attr *a3d = pf_svc_find_attr(&pm5_row_svc, BT_UUID_C2_FORCE_CURVE);
+		const struct bt_gatt_attr *a80 = pf_svc_find_attr(&pm5_row_svc, BT_UUID_C2_MULTIPLEX);
+		uint8_t s3d = (a3d && bt_gatt_is_subscribed(conn, a3d, BT_GATT_CCC_NOTIFY)) ? 1u : 0u;
+		uint8_t s80 = (a80 && bt_gatt_is_subscribed(conn, a80, BT_GATT_CCC_NOTIFY)) ? 1u : 0u;
+		LOG_INF("FC_PM5_HDR t=%u stroke=%u pts=%u drive=%u pos=%u peak=%u avg=%u pkts=%u smooth=%u frags=%u gap=%u interp=%u err=%u sub=%u%u",
+			last_curve_push_ms, cur_strokes, pts, last_drive_ms, max_drive_pos,
+			completed_peak_tlbf, completed_avg_tlbf, total_pkts,
+			(unsigned)PM5_SMOOTH_FORCE_CURVE, curve_frag_cnt, curve_gap_cnt,
+			curve_interp_cnt, tx_errs, s3d, s80);
+		for (uint8_t start = 0; start < pts; start += 16u) {
+			char line[140];
+			size_t lp = 0;
+			uint8_t end = (start + 16u < pts) ? (start + 16u) : pts;
+			for (uint8_t i = start; i < end && lp + 8 < sizeof(line); i++) {
+				lp += snprintk(line + lp, sizeof(line) - lp, "%s%u",
+					       (i > start) ? "," : "", completed_curve[i]);
+			}
+			LOG_INF("FC_PM5_DAT idx=%u pts=%s", start, line);
+		}
+	}
 	bt_conn_unref(conn);
 }
 
 static void finalize_force_curve(uint32_t now_ms)
 {
-	uint8_t raw_cnt = curve_bytes / 2u;
+	uint8_t raw_cnt = (uint8_t)(curve_bytes / 2u);
 	if (raw_cnt > PM5_MAX_CURVE_PTS) {
 		raw_cnt = PM5_MAX_CURVE_PTS;
-	}
-	while (raw_cnt > 1) {
-		uint16_t last = (uint16_t)(curve_buf[(raw_cnt - 1) * 2] |
-					   (curve_buf[(raw_cnt - 1) * 2 + 1] << 8));
-		if (last == 0) {
-			--raw_cnt;
-		} else {
-			break;
-		}
-	}
-	if (raw_cnt < 2) {
-		curve_in_progress = false;
-		curve_bytes = 0;
-		return;
 	}
 
 	uint16_t raw_pts[PM5_MAX_CURVE_PTS];
 	for (uint8_t i = 0; i < raw_cnt; i++) {
-		raw_pts[i] = (uint16_t)(curve_buf[i * 2] | (curve_buf[i * 2 + 1] << 8));
+		raw_pts[i] = (uint16_t)(curve_buf[i * 2u] | (curve_buf[i * 2u + 1u] << 8));
 	}
+
+	/* Trim trailing zeros and unreceived missing-fragment sentinels (prevents stale-tail bleed) */
+	while (raw_cnt > 0u &&
+	       (raw_pts[raw_cnt - 1u] == 0u || raw_pts[raw_cnt - 1u] == PM5_CURVE_MISSING_VAL)) {
+		--raw_cnt;
+	}
+
+	/* Trim leading missing sentinels if the initial off==0 fragment was ever dropped */
+	uint8_t lead = 0u;
+	while (lead < raw_cnt && raw_pts[lead] == PM5_CURVE_MISSING_VAL) {
+		++lead;
+	}
+	if (lead > 0u) {
+		raw_cnt = (uint8_t)(raw_cnt - lead);
+		memmove(raw_pts, raw_pts + lead, raw_cnt * sizeof(uint16_t));
+	}
+
+	if (raw_cnt < 2u) {
+		reset_curve_capture();
+		return;
+	}
+
+	/* Linearly interpolate interior missing-fragment runs (0xFFFF) using intact neighbors */
+	uint8_t interp_cnt = 0u;
+	for (uint8_t i = 0u; i < raw_cnt; ) {
+		if (raw_pts[i] != PM5_CURVE_MISSING_VAL) {
+			++i;
+			continue;
+		}
+		uint8_t run_start = i;
+		while (i < raw_cnt && raw_pts[i] == PM5_CURVE_MISSING_VAL) {
+			++i;
+		}
+		uint8_t left = (uint8_t)(run_start - 1u);
+		uint8_t right = i;
+		uint32_t vL = raw_pts[left];
+		uint32_t vR = raw_pts[right];
+		uint32_t span = (uint32_t)(right - left);
+		for (uint8_t k = run_start; k < right; k++) {
+			uint32_t dL = (uint32_t)(k - left);
+			uint32_t dR = (uint32_t)(right - k);
+			raw_pts[k] = (uint16_t)((vL * dR + vR * dL + span / 2u) / span);
+			++interp_cnt;
+		}
+	}
+	curve_interp_cnt = interp_cnt;
 
 	uint32_t sum = 0;
 	uint16_t peak = 0;
@@ -1174,6 +1247,7 @@ static void finalize_force_curve(uint32_t now_ms)
 	prev_stroke_meters = cur_meters;
 
 	push_force_curve_and_stroke(true);
+	reset_curve_capture();
 }
 
 /* Apply deferred BT RX commands safely on main thread (zero concurrent state mutation) */
@@ -1240,8 +1314,7 @@ static void drain_pm5_rx_commands(uint32_t now_ms)
 				workout_terminated = true;
 				terminated_at_ms = scmd.when_ms;
 				rower_active = false;
-				curve_in_progress = false;
-				curve_bytes = 0;
+				reset_curve_capture();
 				if (was_active) {
 					rower_stop_pending = true;
 				}
@@ -1315,6 +1388,7 @@ void pm5_service_reset_workout(bool clear_program)
 	completed_pts = 0;
 	completed_peak_tlbf = 0;
 	completed_avg_tlbf = 0;
+	reset_curve_capture();
 	workout_state = 0x00;
 
 	if (clear_program) {
@@ -1523,6 +1597,8 @@ void pm5_service_on_row_frame(const uint8_t *p, uint8_t len, uint32_t now_ms)
 			return;
 		}
 
+		uint16_t last_val = (uint16_t)(p[4 + blen - 2] | (p[4 + blen - 1] << 8));
+
 		if (off == 0) {
 			if (curve_in_progress && curve_bytes >= 4) {
 				finalize_force_curve(now_ms);
@@ -1531,6 +1607,7 @@ void pm5_service_on_row_frame(const uint8_t *p, uint8_t len, uint32_t now_ms)
 				uint32_t r = now_ms - drive_end_ms;
 				last_recovery_ms = (uint16_t)(r > 10000u ? 10000u : r);
 			}
+			reset_curve_capture();
 			drive_start_ms = now_ms;
 			if (session_start_ms == 0) {
 				session_start_ms = now_ms;
@@ -1538,9 +1615,27 @@ void pm5_service_on_row_frame(const uint8_t *p, uint8_t len, uint32_t now_ms)
 			rower_active = true;
 			stroke_state = STROKE_DRIVING;
 			curve_in_progress = true;
-			curve_bytes = 0;
+			max_drive_pos = 0;
+		} else if (!curve_in_progress) {
+			/* Ignore orphan terminator arriving after timeout/stop; else start clean with 0xFF leading gap */
+			if (last_val == 0 && blen == 2) {
+				return;
+			}
+			reset_curve_capture();
+			drive_start_ms = now_ms;
+			if (session_start_ms == 0) {
+				session_start_ms = now_ms;
+			}
+			rower_active = true;
+			stroke_state = STROKE_DRIVING;
+			curve_in_progress = true;
 			max_drive_pos = 0;
 		}
+
+		if (off > curve_bytes) {
+			++curve_gap_cnt;
+		}
+		++curve_frag_cnt;
 
 		if (off < sizeof(curve_buf)) {
 			uint8_t copy_len = blen;
@@ -1553,7 +1648,6 @@ void pm5_service_on_row_frame(const uint8_t *p, uint8_t len, uint32_t now_ms)
 			}
 		}
 
-		uint16_t last_val = (uint16_t)(p[4 + blen - 2] | (p[4 + blen - 1] << 8));
 		if (last_val == 0 && curve_bytes >= 4) {
 			finalize_force_curve(now_ms);
 		}
@@ -1640,8 +1734,7 @@ void pm5_service_on_global_stop(uint32_t now_ms)
 		workout_terminated = true;
 		terminated_at_ms = now_ms;
 		rower_active = false;
-		curve_in_progress = false;
-		curve_bytes = 0;
+		reset_curve_capture();
 		last_cal_ms = 0;
 		if (!summary_sent) {
 			pending_end_summary = true;
@@ -1850,4 +1943,14 @@ uint32_t pm5_service_get_curves_sent(void)
 uint32_t pm5_service_get_csafe_rx(void)
 {
 	return csafe_rx_count;
+}
+
+void pm5_service_set_curve_log(bool enable)
+{
+	curve_log_enabled = enable;
+}
+
+bool pm5_service_get_curve_log(void)
+{
+	return curve_log_enabled;
 }

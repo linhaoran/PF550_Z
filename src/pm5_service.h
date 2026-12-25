@@ -56,6 +56,12 @@ bool pm5_service_is_summary_busy(void);
 uint32_t pm5_service_get_curves_sent(void);
 uint32_t pm5_service_get_csafe_rx(void);
 
+/**
+ * Toggle force curve diagnostic trace (emits FC_PM5_HDR / FC_PM5_DAT over USB log).
+ */
+void pm5_service_set_curve_log(bool enable);
+bool pm5_service_get_curve_log(void);
+
 #else
 
 static inline void pm5_service_on_conn(struct bt_conn *conn, bool connected)
@@ -102,5 +108,7 @@ static inline bool pm5_service_has_unsaved_workout(void) { return false; }
 static inline bool pm5_service_is_summary_busy(void) { return false; }
 static inline uint32_t pm5_service_get_curves_sent(void) { return 0; }
 static inline uint32_t pm5_service_get_csafe_rx(void) { return 0; }
+static inline void pm5_service_set_curve_log(bool enable) { ARG_UNUSED(enable); }
+static inline bool pm5_service_get_curve_log(void) { return false; }
 
 #endif
