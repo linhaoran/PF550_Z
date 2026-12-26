@@ -56,10 +56,12 @@ pf_svc_find_attr(const struct bt_gatt_service_static *svc, const struct bt_uuid 
 
 /* BLE Identity indices */
 enum pf550_ble_id {
-	BLE_ID_PF550 = 0,
-	BLE_ID_PM5   = 1,
-	BLE_ID_FTMS  = 2,
-	BLE_ID_COUNT = 3,
+	BLE_ID_PF550     = 0,
+	BLE_ID_PM5       = 1,
+	BLE_ID_FTMS      = 2,
+	BLE_ID_BIZ_COUNT = 3, /* Business identities controlled by rower relay_active */
+	BLE_ID_SYNC      = 3, /* On-demand BLE log/coach sync identity (idle/post-workout) */
+	BLE_ID_COUNT     = 4,
 };
 
 /* Queued 0x2AD1 frame from real PF-R550 rower (or simulator) */
@@ -79,6 +81,14 @@ struct row_frame {
 #define BT_UUID_PF_FEC3  BT_UUID_DECLARE_128(PF_UUID_VAL(0x3))
 #define BT_UUID_PF_FEC4  BT_UUID_DECLARE_128(PF_UUID_VAL(0x4))
 #define BT_UUID_PF_FEC5  BT_UUID_DECLARE_128(PF_UUID_VAL(0x5))
+
+/* ---------- PF550_Z On-Demand BLE Sync UUIDs (7bc4590X-23e8-4a1c-9f20-50463535305a) ---------- */
+#define PF_SYNC_UUID_VAL(suffix) \
+	BT_UUID_128_ENCODE(0x7bc45900 | (suffix), 0x23e8, 0x4a1c, 0x9f20, 0x50463535305a)
+
+#define BT_UUID_PF_SYNC_SVC  BT_UUID_DECLARE_128(PF_SYNC_UUID_VAL(0x0))
+#define BT_UUID_PF_SYNC_RX   BT_UUID_DECLARE_128(PF_SYNC_UUID_VAL(0x1))
+#define BT_UUID_PF_SYNC_TX   BT_UUID_DECLARE_128(PF_SYNC_UUID_VAL(0x2))
 
 /* ---------- Standard 16-bit GAP, FTMS & Auxiliary UUIDs ---------- */
 #define BT_UUID_PF_GAP_SVC       BT_UUID_DECLARE_16(0x1800)

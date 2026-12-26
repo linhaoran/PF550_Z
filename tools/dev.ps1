@@ -13,6 +13,8 @@
       flash       Flash UF2 with dual-board safety guard (-Target auto|dev|prod, -Version vX.Y.Z|latest, -Force)
       monitor     Start smart USB-C serial log monitor (auto-detect VID=0x2FE3, auto-reconnect, save logs/)
       lab         Start local HTTP server and open Force Curve Lab Web App (Web Serial + Web Bluetooth)
+      coach       Start local HTTP server and open AI Rowing Coach Dashboard (tools/rowing_coach.html)
+      pull        Pull offline COACH sessions from nRF52840 USB Flash into coach_reports/
       test-ble    Run Windows PC BLE automated tri-identity verification (scan/gatt/data/concurrent/all)
       test-unit   Run offline pytest suite (tools\test_protocols.py)
       help        Show usage examples
@@ -21,16 +23,26 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("setup", "build", "verify", "board", "release", "releases", "flash", "monitor", "lab", "test-ble", "test-unit", "help")]
+    [ValidateSet("setup", "build", "verify", "board", "release", "releases", "flash", "monitor", "lab", "coach", "pull", "test-ble", "test-unit", "help")]
     [string]$Command = "help",
 
     # build / release options
     [switch]$Sim,
     [switch]$Pristine,
+    [ValidateSet("debug", "coach")]
+    [string]$LogProfile = "debug",
     [string]$Version = "",
     [switch]$AllowDirty,
     [switch]$NoTag,
     [string]$Uf2File = "",
+
+    # pull options
+    [int]$SessionId = 0,
+    [string]$OutDir = "",
+    [switch]$Ble,
+    [int]$Events = 0,
+    [switch]$AutoHold,
+    [string]$ClearTarget = "",
 
     # board registry options
     [ValidateSet("", "dev", "prod")]
@@ -339,26 +351,43 @@ function Invoke-Build {
     $ver = Get-RepoVersion
     $git = Get-GitInfo
     $dirtyTag = if ($git.Dirty) { "-dirty" } else { "" }
-    Write-Info ("Building PF550_Z v{0} (branch={1}, git={2}{3})" -f $ver, $git.Branch, $git.Sha, $dirtyTag)
+    Write-Info ("Building PF550_Z v{0} [profile={1}] (branch={2}, git={3}{4})" -f $ver, $LogProfile.ToUpperInvariant(), $git.Branch, $git.Sha, $dirtyTag)
 
     $ncsWorkspace = Join-Path $NcsDir $NcsVersion
-    $buildDir = Join-Path $RepoRoot "build"
-    $westArgs = @("west", "build", "-b", "nice_nano_v2", "--no-sysbuild", "-d", $buildDir, $RepoRoot)
-    if ($Pristine) { $westArgs += @("-p", "always") }
+    $buildTag = if ($Sim) { "${LogProfile}_sim" } else { $LogProfile }
+    $profileBuildDir = Join-Path $RepoRoot "build_$buildTag"
+    $extraConfs = @("boards/log_$LogProfile.conf")
     if ($Sim) {
-        Write-Info "Mode: SIM (boards/sim.conf)"
-        $westArgs += @("--", "-DEXTRA_CONF_FILE=boards/sim.conf")
+        $extraConfs += "boards/sim.conf"
+        Write-Info "Mode: SIM + LogProfile=$($LogProfile.ToUpperInvariant()) (dir=build_$buildTag, conf=$($extraConfs -join ';'))"
     } else {
-        Write-Info "Mode: REAL rower passthrough"
+        Write-Info "Mode: REAL rower passthrough + LogProfile=$($LogProfile.ToUpperInvariant()) (dir=build_$buildTag, conf=$($extraConfs -join ';'))"
     }
 
+    $westArgs = @("west", "build", "-b", "nice_nano_v2", "--no-sysbuild", "-d", $profileBuildDir, $RepoRoot)
+    if ($Pristine) { $westArgs += @("-p", "always") }
+    $westArgs += @("--", ("-DEXTRA_CONF_FILE=" + ($extraConfs -join ";")))
+
     Push-Location $ncsWorkspace
+    $prevPyUtf8 = $env:PYTHONUTF8
+    $prevPyIo   = $env:PYTHONIOENCODING
     try {
+        # Prevent Zephyr list_boards.py UnicodeDecodeError under Chinese Windows GBK locale
+        $env:PYTHONUTF8 = "1"
+        $env:PYTHONIOENCODING = "utf-8"
         & $NrfUtil sdk-manager toolchain launch --ncs-version $NcsVersion --install-dir $NcsDir -- @westArgs
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     } finally {
+        $env:PYTHONUTF8 = $prevPyUtf8
+        $env:PYTHONIOENCODING = $prevPyIo
         Pop-Location
     }
+
+    $srcUf2 = Join-Path $profileBuildDir "zephyr\zephyr.uf2"
+    $dstDir = Split-Path -Parent $Uf2Path
+    New-Item -ItemType Directory -Force -Path $dstDir | Out-Null
+    Copy-Item -LiteralPath $srcUf2 -Destination $Uf2Path -Force
+    Write-Info "Synced active UF2 -> build\zephyr\zephyr.uf2 (from build_$buildTag)"
     $null = Invoke-Verify
 }
 
@@ -682,6 +711,37 @@ function Invoke-Lab {
     exit $LASTEXITCODE
 }
 
+function Invoke-Coach {
+    Ensure-Venv
+    $html = Join-Path $ToolsDir "rowing_coach.html"
+    if (-not (Test-Path $html)) {
+        Write-Err "AI Rowing Coach Dashboard not found at $html"
+        exit 1
+    }
+    $coachPort = if ($PSBoundParameters.ContainsKey("LabPort")) { $LabPort } else { 8766 }
+    $url = "http://127.0.0.1:$coachPort/rowing_coach.html"
+    Write-Info "Serving PF550_Z AI Rowing Coach Dashboard at $url (Press Ctrl+C to stop)"
+    if (-not $NoBrowser) {
+        Start-Process $url
+    }
+    & $VenvPython -m http.server $coachPort --bind 127.0.0.1 --directory $ToolsDir
+    exit $LASTEXITCODE
+}
+
+function Invoke-Pull {
+    Ensure-Venv
+    $pyArgs = @(Join-Path $ToolsDir "pull_board.py")
+    if ($Ble)             { $pyArgs += @("--ble") }
+    if ($Events -gt 0)    { $pyArgs += @("--events", "$Events") }
+    if ($AutoHold)        { $pyArgs += @("--auto-hold") }
+    if ($ClearTarget)     { $pyArgs += @("--clear", $ClearTarget) }
+    if ($Port)            { $pyArgs += @("--port", $Port) }
+    if ($SessionId -gt 0) { $pyArgs += @("--session", "$SessionId") }
+    if ($OutDir)          { $pyArgs += @("--out-dir", $OutDir) }
+    & $VenvPython @pyArgs
+    exit $LASTEXITCODE
+}
+
 function Invoke-TestBle {
     Ensure-Venv
     New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
@@ -711,7 +771,8 @@ Board & Version Management:
   .\tools\dev.ps1 releases                       List all archived local releases for flash/rollback
 
 Build, Verify & Flash:
-  .\tools\dev.ps1 build [-Sim] [-Pristine]       Build firmware via NCS v2.9.3 & auto-verify UF2
+  .\tools\dev.ps1 build [-LogProfile debug|coach] [-Sim] [-Pristine]
+                                                 Build firmware (DEBUG=DEV board, COACH=128KB stroke blackbox)
   .\tools\dev.ps1 verify                         Verify build\zephyr\zephyr.uf2 (S340 base & familyId)
   .\tools\dev.ps1 flash                          Flash current build to DEV board (blocks PROD guard!)
   .\tools\dev.ps1 flash -Target prod             Flash latest archived stable release to daily PROD board
@@ -721,6 +782,9 @@ Build, Verify & Flash:
 Debug & Testing:
   .\tools\dev.ps1 monitor [-Port COM14] [-Cmd "pf ver"] [-Duration 10]
   .\tools\dev.ps1 lab [-LabPort 8765]            Open Force Curve Lab Web App (Web Serial + Web BLE)
+  .\tools\dev.ps1 coach [-LabPort 8766]          Open AI Rowing Coach Dashboard (training & AI reports)
+  .\tools\dev.ps1 pull [-Ble] [-Events 50] [-AutoHold] [-SessionId N]
+                                                 Pull COACH/DEBUG sessions over USB or wireless BLE (PF550-Sync)
   .\tools\dev.ps1 test-unit                      Run offline protocol + UF2 unit tests (pytest)
   .\tools\dev.ps1 test-ble [-Mode all] [-BleTarget all] [-Seconds 6]
   .\tools\dev.ps1 setup                          Create/update tools\.venv
@@ -737,6 +801,8 @@ switch ($Command) {
     "flash"     { Invoke-Flash }
     "monitor"   { Invoke-Monitor }
     "lab"       { Invoke-Lab }
+    "coach"     { Invoke-Coach }
+    "pull"      { Invoke-Pull }
     "test-ble"  { Invoke-TestBle }
     "test-unit" { Invoke-TestUnit }
     default     { Show-Help }

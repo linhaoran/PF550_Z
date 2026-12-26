@@ -14,9 +14,11 @@ static struct bt_conn *periph_conns[BLE_ID_COUNT];
 static struct k_spinlock conn_lock;
 static bool adv_running[BLE_ID_COUNT];
 static bool adv_enabled;
+static bool sync_adv_enabled;
 static dual_adv_conn_cb_t user_cb;
 
 static struct k_work_delayable adv_restart_work;
+static struct k_work_delayable sync_adv_restart_work;
 static struct k_work_delayable periph_param_work[BLE_ID_COUNT];
 
 static const char *id_label(enum pf550_ble_id id)
@@ -25,6 +27,7 @@ static const char *id_label(enum pf550_ble_id id)
 	case BLE_ID_PF550: return "PF-R550";
 	case BLE_ID_PM5:   return "PM5";
 	case BLE_ID_FTMS:  return "FTMS";
+	case BLE_ID_SYNC:  return "SYNC";
 	default:           return "?";
 	}
 }
@@ -59,6 +62,7 @@ static const char *id_adv_name(enum pf550_ble_id id)
 	case BLE_ID_PF550: return CONFIG_PF550_ADV_NAME;
 	case BLE_ID_PM5:   return CONFIG_PM5_ADV_NAME;
 	case BLE_ID_FTMS:  return CONFIG_FTMS_ADV_NAME;
+	case BLE_ID_SYNC:  return CONFIG_PF550_SYNC_ADV_NAME;
 	default:           return "?";
 	}
 }
@@ -101,20 +105,39 @@ static const struct bt_data ftms_ad[] = {
 	BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_FTMS_ADV_NAME, sizeof(CONFIG_FTMS_ADV_NAME) - 1),
 };
 
+/*
+ * Identity 3: PF550-Sync (Idle / Post-Workout BLE Log & COACH Blackbox Sync)
+ *   AD: Flags (3B) + 128-bit Sync Service UUID (18B) = 21B
+ *   SD: Complete Local Name "PF550-Sync" (12B)
+ */
+static const struct bt_data sync_ad[] = {
+	BT_DATA_BYTES(BT_DATA_FLAGS, (BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR)),
+	BT_DATA_BYTES(BT_DATA_UUID128_ALL, PF_SYNC_UUID_VAL(0x0)),
+};
+
+static const struct bt_data sync_sd[] = {
+	BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_PF550_SYNC_ADV_NAME, sizeof(CONFIG_PF550_SYNC_ADV_NAME) - 1),
+};
+
 static void start_adv_for(enum pf550_ble_id id)
 {
 	k_spinlock_key_t key = k_spin_lock(&conn_lock);
 	bool connected = (periph_conns[id] != NULL);
 	k_spin_unlock(&conn_lock, key);
 
-	if (!adv_enabled || !adv_sets[id] || connected || adv_running[id]) {
+	bool enabled = (id == BLE_ID_SYNC) ? sync_adv_enabled : adv_enabled;
+	if (!enabled || !adv_sets[id] || connected || adv_running[id]) {
 		return;
 	}
 
 	int err = bt_le_ext_adv_start(adv_sets[id], BT_LE_EXT_ADV_START_DEFAULT);
 	if (err) {
 		LOG_ERR("Adv start failed for id=%d (err %d)", id, err);
-		k_work_reschedule(&adv_restart_work, K_MSEC(500));
+		if (id == BLE_ID_SYNC) {
+			k_work_reschedule(&sync_adv_restart_work, K_MSEC(500));
+		} else {
+			k_work_reschedule(&adv_restart_work, K_MSEC(500));
+		}
 		return;
 	}
 
@@ -141,9 +164,18 @@ static void adv_restart_handler(struct k_work *work)
 	if (!adv_enabled) {
 		return;
 	}
-	for (int i = 0; i < BLE_ID_COUNT; i++) {
+	for (int i = 0; i < BLE_ID_BIZ_COUNT; i++) {
 		start_adv_for((enum pf550_ble_id)i);
 	}
+}
+
+static void sync_adv_restart_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	if (!sync_adv_enabled) {
+		return;
+	}
+	start_adv_for(BLE_ID_SYNC);
 }
 
 static void on_adv_connected(struct bt_le_ext_adv *adv,
@@ -212,12 +244,18 @@ static void on_bt_disconnected(struct bt_conn *conn, uint8_t reason)
 			k_work_cancel_delayable(&periph_param_work[i]);
 			LOG_INF("Peripheral DISCONNECTED on id=%d (%s), reason=0x%02x",
 				i, id_label((enum pf550_ble_id)i), reason);
-			flight_log_on_periph_disc((uint8_t)i, reason, k_uptime_get_32());
+			if (i != BLE_ID_SYNC) {
+				flight_log_on_periph_disc((uint8_t)i, reason, k_uptime_get_32());
+			}
 			if (user_cb) {
 				user_cb((enum pf550_ble_id)i, old, false);
 			}
 			bt_conn_unref(old);
-			if (adv_enabled) {
+			if (i == BLE_ID_SYNC) {
+				if (sync_adv_enabled) {
+					k_work_reschedule(&sync_adv_restart_work, K_MSEC(250));
+				}
+			} else if (adv_enabled) {
 				k_work_reschedule(&adv_restart_work, K_MSEC(200));
 			}
 			return;
@@ -268,16 +306,17 @@ static int create_adv_set(enum pf550_ble_id id,
 {
 	/*
 	 * Crucial: Do NOT set BT_LE_ADV_OPT_EXT_ADV!
-	 * Using Legacy connectable PDUs on three independent identities guarantees
-	 * iOS/Android/PC apps (Chuandao, ErgData, MyWhoosh) see three standard BLE devices.
+	 * Using Legacy connectable PDUs on independent identities guarantees
+	 * iOS/Android/PC apps see standard BLE devices.
+	 * BLE_ID_SYNC uses gentle 400-500ms slow advertising to keep idle radio quiet.
 	 */
 	struct bt_le_adv_param param = {
 		.id = (uint8_t)id,
 		.sid = (uint8_t)id,
 		.secondary_max_skip = 0,
 		.options = PF550_ADV_OPT_CONN | BT_LE_ADV_OPT_SCANNABLE,
-		.interval_min = BT_GAP_ADV_FAST_INT_MIN_2, /* 100 ms */
-		.interval_max = BT_GAP_ADV_FAST_INT_MAX_2, /* 150 ms */
+		.interval_min = (id == BLE_ID_SYNC) ? 0x0280u : BT_GAP_ADV_FAST_INT_MIN_2, /* 400ms vs 100ms */
+		.interval_max = (id == BLE_ID_SYNC) ? 0x0320u : BT_GAP_ADV_FAST_INT_MAX_2, /* 500ms vs 150ms */
 		.peer = NULL,
 	};
 
@@ -300,14 +339,14 @@ int dual_adv_init(dual_adv_conn_cb_t cb)
 {
 	user_cb = cb;
 	k_work_init_delayable(&adv_restart_work, adv_restart_handler);
+	k_work_init_delayable(&sync_adv_restart_work, sync_adv_restart_handler);
 	for (int i = 0; i < BLE_ID_COUNT; i++) {
 		k_work_init_delayable(&periph_param_work[i], periph_param_handler);
 	}
 
 	/*
-	 * Derive three deterministic, distinct static random MAC addresses from
-	 * the board's base identity (also ensures fresh MACs with zero stale phone
-	 * GATT cache from earlier shared-GATT builds).
+	 * Derive deterministic, distinct static random MAC addresses from
+	 * the board's base identity.
 	 */
 	bt_addr_le_t addrs[CONFIG_BT_ID_MAX];
 	size_t count = CONFIG_BT_ID_MAX;
@@ -325,8 +364,8 @@ int dual_adv_init(dual_adv_conn_cb_t cb)
 		LOG_WRN("bt_id_reset(0) failed (err %d), keeping default ID 0", err);
 	}
 
-	/* Create ID 1 (PM5) and ID 2 (Standard FTMS Rower) */
-	static const uint8_t xor_mask[BLE_ID_COUNT] = { 0x11, 0x22, 0x33 };
+	/* Create ID 1 (PM5), ID 2 (Standard FTMS Rower), and ID 3 (BLE Sync) */
+	static const uint8_t xor_mask[BLE_ID_COUNT] = { 0x11, 0x22, 0x33, 0x44 };
 	for (int i = 1; i < BLE_ID_COUNT; i++) {
 		bt_addr_le_t a = base;
 		a.a.val[0] ^= xor_mask[i];
@@ -367,6 +406,11 @@ int dual_adv_init(dual_adv_conn_cb_t cb)
 		return err;
 	}
 
+	err = create_adv_set(BLE_ID_SYNC, sync_ad, ARRAY_SIZE(sync_ad), sync_sd, ARRAY_SIZE(sync_sd));
+	if (err) {
+		return err;
+	}
+
 	return 0;
 }
 
@@ -377,9 +421,29 @@ void dual_adv_set_enabled(bool enable)
 		k_work_reschedule(&adv_restart_work, K_NO_WAIT);
 	} else {
 		k_work_cancel_delayable(&adv_restart_work);
-		for (int i = 0; i < BLE_ID_COUNT; i++) {
+		for (int i = 0; i < BLE_ID_BIZ_COUNT; i++) {
 			stop_adv_for((enum pf550_ble_id)i);
 		}
+	}
+}
+
+void dual_adv_sync_set_enabled(bool enable)
+{
+	sync_adv_enabled = enable;
+	if (enable) {
+		k_work_reschedule(&sync_adv_restart_work, K_NO_WAIT);
+	} else {
+		k_work_cancel_delayable(&sync_adv_restart_work);
+		stop_adv_for(BLE_ID_SYNC);
+	}
+}
+
+void dual_adv_sync_disconnect(void)
+{
+	struct bt_conn *c = dual_adv_ref_conn(BLE_ID_SYNC);
+	if (c) {
+		bt_conn_disconnect(c, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+		bt_conn_unref(c);
 	}
 }
 
@@ -417,7 +481,7 @@ bool dual_adv_is_peripheral(struct bt_conn *conn, enum pf550_ble_id *out_id)
 
 void dual_adv_disconnect_all(void)
 {
-	for (int i = 0; i < BLE_ID_COUNT; i++) {
+	for (int i = 0; i < BLE_ID_BIZ_COUNT; i++) {
 		struct bt_conn *c = dual_adv_ref_conn((enum pf550_ble_id)i);
 		if (c) {
 			bt_conn_disconnect(c, BT_HCI_ERR_REMOTE_USER_TERM_CONN);

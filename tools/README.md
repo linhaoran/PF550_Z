@@ -112,3 +112,19 @@
 - `pf led <0..10|auto>` — 手动遍历测试 11 态 PWM 柔光蓝灯效果
 - `pf dump on|off` — 动态开关原始 HEX 报文抓包（平时静默，排障时秒开）
 - `pf curve on|off` — 动态开关力曲线诊断流（每桨输出 `FC_FRAG` 原始分片、`FC_POS` 50Hz 手柄位移轨迹与 `FC_PM5_HDR/DAT` 实发 `0x003D` 点阵，配合 `.\tools\dev.ps1 lab` 实时画图分析）
+
+## 划船 AI 复盘教练 (`rowing_coach.html` + `rowing_analyzer.py`)
+
+独立于硬件采集端 (`force_curve_lab.html`) 的训练复盘与历史趋势展示应用：
+
+```powershell
+# 启动独立 AI 复盘教练看板 (默认 http://127.0.0.1:8766/rowing_coach.html)
+.\tools\dev.ps1 coach
+
+# 免拔插无线蓝牙拉取 PF550-Sync 日志 (或 USB 串口拉取)
+.\tools\dev.ps1 pull -Ble [-Events 50] [-AutoHold]
+.\tools\dev.ps1 pull [-Port COM14] [-SessionId N]
+```
+
+- **AGY 驱动**：项目已内置 `.agents/skills/rowing-coach-analysis/SKILL.md`，直接对 Antigravity 说「分析最新划船日志」即可自动定量分析、生成结构化教练报告并刷新看板。
+- **Gemini API 补充**：看板右上角自带「⚡ 网页直调 Gemini 分析」，可脱离 IDE 直接拖入原始导出文件并生成同格式报告。

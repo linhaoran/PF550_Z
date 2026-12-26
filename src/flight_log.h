@@ -31,6 +31,13 @@
 #define FL_SFLAG_STROKE_LAG   BIT(7)
 #define FL_SFLAG_PF_SKIP      BIT(8)
 #define FL_SFLAG_HR_FROZEN    BIT(9)
+#define FL_SFLAG_CURVE_INTERP BIT(10)
+
+#if IS_ENABLED(CONFIG_PF550_LOG_PROFILE_COACH)
+#define PF550_LOG_PROFILE_NAME "COACH"
+#else
+#define PF550_LOG_PROFILE_NAME "DEBUG"
+#endif
 
 /* A-zone event severity levels */
 enum fl_ev_level {
@@ -78,6 +85,11 @@ void flight_log_on_row_frame(const uint8_t *data, uint8_t len, uint32_t now_ms);
 void flight_log_on_fec2_stroke(uint32_t meters, uint8_t hr, uint32_t now_ms);
 
 /**
+ * Feed decoded FEC2 handle position (40 00 / 40 0B) for per-stroke max drive length in COACH profile.
+ */
+void flight_log_on_fec2_pos(uint16_t pos);
+
+/**
  * Called every ~5s from main loop to record a 16-byte B-zone sample and run fault checks.
  */
 void flight_log_on_5s_tick(const struct fl_tick_input *in);
@@ -96,6 +108,30 @@ void flight_log_on_idle_sleep(uint32_t now_ms);
  * Request an asynchronous flush of staged A-zone events (and B-zone session if force_session).
  */
 void flight_log_request_flush(bool flush_session, uint32_t delay_ms);
+
+/**
+ * Returns true while an async Flash session flush is pending or running.
+ */
+bool flight_log_is_flushing(void);
+
+/* ---------- Binary / Text Query Helpers for BLE Sync Service (src/ble_sync.c) ---------- */
+struct fl_sync_sess_info {
+	uint8_t  hdr_raw[64];
+	uint8_t  is_coach;   /* 1 = COACH (64B stroke), 0 = DEBUG (16B sample) */
+	uint8_t  ring_id;    /* 0 = COACH/B1, 1 = B2 fault vault */
+	uint8_t  start_pg;
+	uint8_t  rec_size;   /* 64 or 16 */
+	uint16_t rec_count;
+};
+
+int flight_log_sync_format_stat(char *buf, size_t len);
+int flight_log_sync_format_list(char *buf, size_t len);
+int flight_log_sync_iter_events(size_t max_count,
+				bool (*cb)(const char *line, void *ctx), void *ctx);
+int flight_log_sync_find_session(uint32_t session_id, struct fl_sync_sess_info *out);
+int flight_log_sync_read_records(const struct fl_sync_sess_info *info,
+				 uint16_t start_idx, uint16_t count, void *dst);
+int flight_log_sync_clear(const char *target, char *msg, size_t msg_len);
 
 #if IS_ENABLED(CONFIG_SHELL)
 int flight_log_shell_stat(const struct shell *sh);

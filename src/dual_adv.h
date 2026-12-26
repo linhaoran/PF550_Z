@@ -37,6 +37,16 @@ struct bt_conn *dual_adv_ref_conn(enum pf550_ble_id id);
 bool dual_adv_is_peripheral(struct bt_conn *conn, enum pf550_ble_id *out_id);
 
 /**
- * Disconnect both peripheral clients (e.g., when rower link drops past grace period).
+ * Disconnect business peripheral clients (PF550/PM5/FTMS; never touches BLE_ID_SYNC).
  */
 void dual_adv_disconnect_all(void);
+
+/**
+ * Independently enable/disable the 4th BLE Sync advertising set (ID 3: PF550-Sync).
+ */
+void dual_adv_sync_set_enabled(bool enable);
+
+/**
+ * Disconnect ONLY the BLE Sync peripheral client (ID 3), keeping all business links intact.
+ */
+void dual_adv_sync_disconnect(void);

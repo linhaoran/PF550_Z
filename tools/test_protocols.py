@@ -815,3 +815,191 @@ def test_pm5_force_curve_gap_clear_and_linear_interpolation():
 
     # Orphan val=0 terminator after reset must be ignored
     assert asm.feed(20, [0]) is None
+
+
+def test_rowing_coach_analyzer_and_dashboard_present(tmp_path):
+    """Verify standalone AI Rowing Coach HTML, skill, analyzer extract/index flow."""
+    import importlib.util
+    import json
+
+    repo = Path(__file__).resolve().parent.parent
+    coach_html = (repo / "tools" / "rowing_coach.html").read_text(encoding="utf-8")
+    skill_md = (repo / ".agents" / "skills" / "rowing-coach-analysis" / "SKILL.md").read_text(encoding="utf-8")
+    analyzer_path = repo / "tools" / "rowing_analyzer.py"
+
+    assert "PF550_Z 划船 AI 复盘教练" in coach_html
+    assert "reports_bundle.js" in coach_html
+    assert "generativelanguage.googleapis.com" in coach_html
+    assert "rowing-coach-analysis" in skill_md
+
+    spec = importlib.util.spec_from_file_location("rowing_analyzer", analyzer_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    # Synthetic 2-stroke workout JSON (one clean, one with a clear mid-stroke valley)
+    clean_pts = [100, 220, 350, 460, 540, 590, 610, 600, 570, 520, 450, 370, 280, 190, 110]
+    dip_pts   = [100, 230, 380, 510, 580, 560, 520, 545, 590, 550, 480, 390, 290, 190, 100]
+    raw_json = tmp_path / "pf550_curves_20261226_100000.json"
+    raw_json.write_text(json.dumps({
+        "exportedAt": "2026-12-26T02:00:00Z",
+        "strokes": [
+            {"id": 1, "capturedAt": "10:00:01", "rawPts": clean_pts, "meta": {"meters": 10, "spm": 20, "watts": 160, "pace": 130, "drag": 130}},
+            {"id": 2, "capturedAt": "10:00:04", "rawPts": dip_pts,   "meta": {"meters": 22, "spm": 20, "watts": 170, "pace": 127, "drag": 130}},
+        ]
+    }), encoding="utf-8")
+
+    rep = mod.extract_session_report(raw_json, None)
+    assert rep["session_id"] == "20261226_100000"
+    assert rep["summary"]["stroke_count"] == 2
+    assert rep["biomechanics"]["dip_distribution"]["clean_lt1"] == 1
+    assert rep["biomechanics"]["dip_distribution"]["deep_ge6"] == 1
+
+    out_dir = tmp_path / "coach_reports"
+    out_dir.mkdir()
+    (out_dir / "report_20261226_100000.json").write_text(json.dumps(rep), encoding="utf-8")
+    idx = mod.rebuild_index(out_dir)
+    assert idx["count"] == 1
+    assert (out_dir / "reports_index.json").exists()
+    assert (out_dir / "reports_bundle.js").exists()
+
+
+def test_coach_blackbox_40pt_resample_and_pull_board_parser(tmp_path):
+    """Verify COACH 64B stroke 40-pt resampling preserves dips and pull_board.py parses dumps."""
+    import importlib.util
+    import json
+
+    repo = Path(__file__).resolve().parent.parent
+    kcfg = (repo / "Kconfig").read_text(encoding="utf-8")
+    assert "PF550_LOG_PROFILE_DEBUG" in kcfg and "PF550_LOG_PROFILE_COACH" in kcfg
+    assert (repo / "boards" / "log_debug.conf").exists()
+    assert (repo / "boards" / "log_coach.conf").exists()
+
+    # Exact integer resampler matching flight_log.c coach_finalize_curve_locked()
+    def resample_40(raw_pts):
+        peak = max(raw_pts)
+        raw_cnt = len(raw_pts)
+        denom = 39
+        out = []
+        for i in range(40):
+            num = i * (raw_cnt - 1)
+            i0 = num // denom
+            rem = num % denom
+            i1 = i0 + 1 if i0 + 1 < raw_cnt else i0
+            v = (raw_pts[i0] * (denom - rem) + raw_pts[i1] * rem + denom // 2) // denom
+            q = min(255, (v * 255 + peak // 2) // peak)
+            out.append(q)
+        return peak, bytes(out).hex()
+
+    # Synthetic 65-point double-hump stroke (like real #144 with ~6% dip at ~40%)
+    raw_65 = [
+        int(100 + 600 * (i / 20)) if i < 20 else
+        (700 - (i - 20) * 8 if i < 26 else
+         (652 + (i - 26) * 8 if i < 32 else
+          max(80, 700 - (i - 32) * 19)))
+        for i in range(65)
+    ]
+    peak, hex40 = resample_40(raw_65)
+    assert len(hex40) == 80
+
+    spec = importlib.util.spec_from_file_location("pull_board", repo / "tools" / "pull_board.py")
+    pb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pb)
+
+    list_txt = """
+--- COACH-128K (1 sessions, 3/32 pages = 9%) ---
+  ID  Boot  Dur   Dist   AvgW  HR(a/m) drag gapS/intP drop/skip strokes pgs Faults
+  #5   B12  559s 2016m  154W  120/154  130    6/33      0+0/0      179   3  [OK]
+"""
+    lst = pb.parse_coach_list(list_txt)
+    assert lst["used_pages"] == 3 and lst["used_pct"] == 9
+    assert len(lst["sessions"]) == 1 and lst["sessions"][0]["session_id"] == 5
+
+    dump_txt = f"""
+=== COACH Session #5 (Boot #12, end=0, rowerDisc=0x00, periphDisc=0x00) ===
+Summary: 2016m | 559s | 179 strokes | avgW=154 | cal=123 | HR=120/154 | drag=130 | rx=11610 tx=11101 drop=0/0 skip=0 | gapS=6 interpP=33
+Faults : [OK] | minDrx=68 | maxStrokeDt=3.4s | records=2
+sec,m,W,pace,spm,hr,drag,peak,avg,driveMs,maxPos,rawPts,gap,interp,flags,curve40hex
+3,11,154,132,20,118,130,{peak},460,610,1100,65,0,0,0x0017,{hex40}
+6,23,165,128,20,122,130,{peak},460,595,1120,65,1,5,0x0417,{hex40}
+=== END COACH Session #5 ===
+"""
+    parsed = pb.parse_coach_dump(dump_txt)
+    assert len(parsed["strokes"]) == 2
+    assert parsed["board_session"]["gap_strokes"] == 6
+    assert "ErgData PM5" in parsed["board_session"]["active_links"]
+
+    # Check reconstructed 40-pt curve retains the ~6% mid-stroke dip!
+    recon = parsed["strokes"][0]["rawPts"]
+    assert len(recon) == 40
+    assert abs(max(recon) - peak) <= peak * 0.015
+    mid_min = min(recon[12:20])
+    dip_pct = (max(recon) - mid_min) / max(recon) * 100.0
+    assert 5.0 <= dip_pct <= 7.5
+
+    raw_json = tmp_path / "pf550_board_B012_S005.json"
+    raw_json.write_text(json.dumps(parsed), encoding="utf-8")
+    rep = pb.build_report_from_board_dump(parsed, raw_json, "PF550_Z v3.4.2 [COACH]")
+    assert rep["firmware_health"]["health_grade"] == "EXCELLENT"
+    assert rep["firmware_health"]["interp_points"] == 33
+    assert rep["summary"]["avg_hr"] == 120.0
+    assert rep["stroke_series"][0]["hr"] == 118
+
+
+def test_ble_sync_binary_unpack_crc32_and_8s_countdown():
+    """Verify BLE Sync binary COACH unpacker, CRC32 check, and 8s exit countdown spec."""
+    import importlib.util
+    import struct
+    import zlib
+
+    repo = Path(__file__).resolve().parent.parent
+    sync_c = (repo / "src" / "ble_sync.c").read_text(encoding="utf-8")
+    fl_c = (repo / "src" / "flight_log.c").read_text(encoding="utf-8")
+    coach_html = (repo / "tools" / "rowing_coach.html").read_text(encoding="utf-8")
+    assert "SYNC_EXIT_WARN_MS         8000u" in sync_c
+    assert "SYNC_MODE2_STOP_DELAY_MS  30000u" in sync_c
+    assert "SYNC_MODE3_IDLE_DELAY_MS  60000u" in sync_c
+    assert "SYNC_REARM_COOLDOWN_MS    1500u" in sync_c
+    assert "ATT MTU too small" in sync_c
+    assert "stop rowing before CLEAR" in fl_c
+    assert "PF550-Sync" in coach_html and "btnBleHoldConn" in coach_html and "btnBleExitNow" in coach_html
+    assert "crc32Ieee" in coach_html and "let hr = +(m.hr || 0);" in coach_html
+
+    spec = importlib.util.spec_from_file_location("pull_board", repo / "tools" / "pull_board.py")
+    pb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pb)
+
+    dbg_list = pb.parse_debug_list(
+        "--- B2_FAULT (1 sessions) ---\n"
+        "  #4   B9    300s 1100m  140W  130/148   64   3.2s  0+0/0      60  [ROWER_DISC]\n"
+        "--- B1_NORMAL (1 sessions) ---\n"
+        "  #5   B9    600s 2400m  160W  142/160   68   2.9s  0+0/0     120  [OK]\n"
+    )
+    assert [s["session_id"] for s in dbg_list["sessions"]] == [4, 5]
+    assert dbg_list["sessions"][1]["strokes"] == 120
+
+    # Pack 2 synthetic 64B fl_coach_stroke records
+    curve_u8 = bytes([max(0, min(255, int(round(255 * (1 - abs(i - 15) / 22.0))))) for i in range(40)])
+    rec1 = struct.pack("<HHHHHHHHBBBBBBH", 3, 12, 180, 125, 700, 480, 600, 1100, 21, 145, 130, 64, 0, 0, 0x0017) + curve_u8
+    rec2 = struct.pack("<HHHHHHHHBBBBBBH", 6, 24, 190, 122, 740, 500, 590, 1120, 21, 148, 130, 64, 1, 5, 0x0417) + curve_u8
+    assert len(rec1) == 64 and len(rec2) == 64
+    payload = rec1 + rec2
+    dcrc = zlib.crc32(payload) & 0xFFFFFFFF
+
+    # Pack matching 64B fl_sess_hdr
+    hdr_wo_crc = struct.pack(
+        "<IIIHHHHHHHBBBBBBIIHHHHBBHII",
+        0x50464331, 7, 15, 1, 0, 600, 2500, 220, 185, 180, 146, 168, 70, 32, 0, 0,
+        12000, 11900, 0, 0, 0, 2, 0, 0, 1, (5 | (130 << 16)), dcrc,
+    )
+    hcrc = zlib.crc32(hdr_wo_crc) & 0xFFFFFFFF
+    hdr64 = hdr_wo_crc + struct.pack("<I", hcrc)
+    assert len(hdr64) == 64
+
+    obj = pb.unpack_coach_binary(hdr64, payload, 2, dcrc)
+    assert obj["board_session"]["session_id"] == 7
+    assert obj["board_session"]["gap_strokes"] == 1
+    assert obj["board_session"]["interp_points"] == 5
+    assert obj["board_session"]["drag"] == 130
+    assert len(obj["strokes"]) == 2
+    assert obj["strokes"][1]["meta"]["hr"] == 148
+    assert max(obj["strokes"][1]["rawPts"]) == 740

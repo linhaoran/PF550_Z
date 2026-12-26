@@ -88,5 +88,6 @@ target_sources(app PRIVATE
     src/status_led.c
     src/ant_fec.c
     src/flight_log.c
+    src/ble_sync.c
 )
 target_sources_ifdef(CONFIG_PF550_ENABLE_PM5 app PRIVATE src/pm5_service.c)

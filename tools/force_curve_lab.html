@@ -185,6 +185,11 @@
     border-radius: 8px;
     margin-bottom: 8px;
   }
+  .controls-bar.zoom-bar {
+    padding: 6px 10px;
+    background: rgba(56, 189, 248, 0.05);
+    border-color: rgba(56, 189, 248, 0.25);
+  }
   .ctrl-group {
     display: flex;
     align-items: center;
@@ -199,6 +204,18 @@
     border-radius: 50%;
     display: inline-block;
   }
+  .canvas-stage {
+    width: 100%;
+    background: #070b11;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0;
+    overflow: hidden;
+  }
+  .canvas-stage.framed {
+    padding: 10px;
+    background: radial-gradient(circle at 50% 40%, #0f1726 0%, #070b11 100%);
+  }
   .canvas-wrap {
     position: relative;
     width: 100%;
@@ -207,8 +224,18 @@
     border-radius: 8px;
     overflow: hidden;
   }
+  .canvas-stage .canvas-wrap { border: none; border-radius: 6px; }
+  .canvas-stage.framed .canvas-wrap {
+    border: 1px solid #2b3a55;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+    margin: 0 auto;
+  }
+  .canvas-wrap.aspect-ergdata { max-width: 580px; }
+  .canvas-wrap.aspect-tall { max-width: 450px; }
   canvas { display: block; width: 100%; }
-  #mainCanvas { height: 340px; }
+  #mainCanvas { height: 350px; }
+  .canvas-wrap.aspect-ergdata #mainCanvas { height: 390px; }
+  .canvas-wrap.aspect-tall #mainCanvas { height: 440px; }
   #subCanvas { height: 170px; }
 
   .metrics-grid {
@@ -335,6 +362,7 @@
     <span class="badge" id="serialBadge">串口: 未连接</span>
     <span class="badge" id="blePfBadge">BLE PF-R550: 未连</span>
     <span class="badge" id="blePm5Badge">BLE PM5: 未连</span>
+    <a href="rowing_coach.html" style="font-size:12px;color:#7dd3fc;text-decoration:none;padding:3px 8px;border:1px solid rgba(56,189,248,0.35);border-radius:999px;background:rgba(56,189,248,0.08);" title="切换到独立的划船 AI 复盘教练看板">🚣 AI 复盘教练 →</a>
   </div>
   <div class="toolbar">
     <button class="primary" id="btnSerial" title="主推方案3：通过 Web Serial 直连 nRF52840 USB 串口，不占手机蓝牙">🔌 连接串口 (方案3)</button>
@@ -435,9 +463,40 @@
         </div>
       </div>
 
-      <div class="canvas-wrap">
-        <canvas id="mainCanvas"></canvas>
-        <div class="hover-tip" id="hoverTip"></div>
+      <div class="controls-bar zoom-bar">
+        <div class="ctrl-group">
+          <span style="color:#93c5fd; font-weight:700;">放大镜:</span>
+          <span>画幅比例</span>
+          <select id="selAspect">
+            <option value="wide">宽屏默认</option>
+            <option value="ergdata">ErgData 手机比例 (1.5:1)</option>
+            <option value="tall">高倍纵向 (1:1)</option>
+          </select>
+        </div>
+        <div class="ctrl-group">
+          <span>纵轴缩放:</span>
+          <select id="selYZoom">
+            <option value="full">全景 (0~100%)</option>
+            <option value="top50">中上段放大 (50%~100%)</option>
+            <option value="top70">峰顶特写 (70%~100%)</option>
+            <option value="autoMid">自动贴合中段 (20%~80%)</option>
+          </select>
+        </div>
+        <div class="ctrl-group">
+          <label title="在原始曲线与理想光滑曲线之间填充差值色带：红=高于光滑线，蓝=凹陷低于光滑线">
+            <input type="checkbox" id="chkShowDiffBand" checked>差值色带 (红凸/蓝凹)
+          </label>
+          <label title="自动标出中段局部波峰▲/凹陷波谷▼，并把反常回落/抖动段加粗标黄">
+            <input type="checkbox" id="chkShowAnoms" checked>标出峰谷与异常回落段
+          </label>
+        </div>
+      </div>
+
+      <div class="canvas-stage" id="mainCanvasStage">
+        <div class="canvas-wrap" id="mainCanvasWrap">
+          <canvas id="mainCanvas"></canvas>
+          <div class="hover-tip" id="hoverTip"></div>
+        </div>
       </div>
 
       <!-- Sub diagnostic chart -->
@@ -1571,7 +1630,7 @@
           <td>${f.off}</td>
           <td>${f.blen}</td>
           <td>${f.npts}</td>
-          <td>${f.pos || '—'}</td>
+          <td>${f.pos != null ? f.pos : '—'}</td>
           <td>${f.first} → ${f.last}</td>
           <td style="color:${f.status === 'OK' ? 'var(--ok)' : 'var(--err)'}; font-weight:600">${f.status}</td>
         </tr>`).join('');
@@ -1627,15 +1686,136 @@
     return Array.from({ length: n }, (_, i) => i);
   }
 
+  function detectVisualExtrema(ys) {
+    const n = ys.length;
+    if (n < 7) return { globalPeakIdx: 0, peaks: [], valleys: [], anomRuns: [] };
+    let globalPeakIdx = 0;
+    let peakVal = -Infinity;
+    for (let i = 0; i < n; i++) {
+      if (ys[i] > peakVal) { peakVal = ys[i]; globalPeakIdx = i; }
+    }
+    const lo = Math.max(1, Math.floor(n * 0.12));
+    const hi = Math.min(n - 2, Math.ceil(n * 0.88));
+    const minProm = Math.max(peakVal * 0.01, 0.8);
+
+    // Collect plateau-aware local extrema in [lo..hi]
+    const rawExt = [];
+    let i = lo;
+    while (i <= hi) {
+      let j = i;
+      while (j + 1 <= hi && Math.abs(ys[j + 1] - ys[i]) < 1e-6) j++;
+      const leftVal = ys[i - 1];
+      const rightVal = ys[j + 1];
+      const midIdx = Math.floor((i + j) / 2);
+      if (ys[i] > leftVal && ys[i] > rightVal && ys[i] >= peakVal * 0.25) {
+        rawExt.push({ type: 'peak', idx: midIdx, val: ys[midIdx] });
+      } else if (ys[i] < leftVal && ys[i] < rightVal && ys[i] >= peakVal * 0.2) {
+        rawExt.push({ type: 'valley', idx: midIdx, val: ys[midIdx] });
+      }
+      i = j + 1;
+    }
+
+    // Filter out tiny quantization ripples using neighbor peak/valley depth
+    const peaks = [];
+    const valleys = [];
+    for (let k = 0; k < rawExt.length; k++) {
+      const e = rawExt[k];
+      if (e.type === 'valley') {
+        let lPeak = e.val, rPeak = e.val;
+        for (let p = e.idx - 1; p >= lo - 1; p--) {
+          if (ys[p] > lPeak) lPeak = ys[p];
+          if (p < e.idx - 1 && ys[p] < ys[p + 1] && lPeak > e.val + minProm) break;
+        }
+        for (let p = e.idx + 1; p <= hi + 1; p++) {
+          if (ys[p] > rPeak) rPeak = ys[p];
+          if (p > e.idx + 1 && ys[p] < ys[p - 1] && rPeak > e.val + minProm) break;
+        }
+        const shoulder = Math.min(lPeak, rPeak);
+        const depth = shoulder - e.val;
+        if (depth >= minProm) {
+          valleys.push({
+            idx: e.idx,
+            val: e.val,
+            depth,
+            depthPct: peakVal > 0 ? (depth / peakVal) * 100 : 0
+          });
+        }
+      } else if (e.type === 'peak') {
+        const isGlobal = Math.abs(e.idx - globalPeakIdx) <= 2 || e.val >= peakVal * 0.998;
+        let lMin = e.val, rMin = e.val;
+        for (let p = e.idx - 1; p >= lo - 1; p--) {
+          if (ys[p] < lMin) lMin = ys[p];
+          if (p < e.idx - 1 && ys[p] > ys[p + 1]) break;
+        }
+        for (let p = e.idx + 1; p <= hi + 1; p++) {
+          if (ys[p] < rMin) rMin = ys[p];
+          if (p > e.idx + 1 && ys[p] > ys[p - 1]) break;
+        }
+        const prom = e.val - Math.max(lMin, rMin);
+        if (isGlobal || prom >= minProm) {
+          peaks.push({ idx: e.idx, val: e.val, isGlobal });
+        }
+      }
+    }
+    if (!peaks.some(p => p.isGlobal)) {
+      peaks.push({ idx: globalPeakIdx, val: peakVal, isGlobal: true });
+    }
+    peaks.sort((a, b) => a.idx - b.idx);
+
+    // Abnormal reversal runs: dipping before global peak, or rebounding after global peak
+    const eps = Math.max(peakVal * 0.002, 0.25);
+    const anomRuns = [];
+    let runStart = -1;
+    for (let k = lo; k < hi; k++) {
+      const dv = ys[k + 1] - ys[k];
+      const isAnom = (k < globalPeakIdx && dv < -eps) || (k >= globalPeakIdx && dv > eps);
+      if (isAnom) {
+        if (runStart < 0) runStart = k;
+      } else if (runStart >= 0) {
+        const delta = Math.abs(ys[k] - ys[runStart]);
+        if (delta >= minProm * 0.7 || (k - runStart) >= 2) {
+          anomRuns.push({ start: runStart, end: k });
+        }
+        runStart = -1;
+      }
+    }
+    if (runStart >= 0) {
+      const delta = Math.abs(ys[hi] - ys[runStart]);
+      if (delta >= minProm * 0.7 || (hi - runStart) >= 2) {
+        anomRuns.push({ start: runStart, end: hi });
+      }
+    }
+
+    return { globalPeakIdx, peakVal, peaks, valleys, anomRuns };
+  }
+
+  function applyMainCanvasAspect() {
+    const aspect = $('selAspect').value;
+    const stage = $('mainCanvasStage');
+    const wrap = $('mainCanvasWrap');
+    wrap.classList.remove('aspect-ergdata', 'aspect-tall');
+    if (aspect === 'ergdata') {
+      wrap.classList.add('aspect-ergdata');
+      stage.classList.add('framed');
+    } else if (aspect === 'tall') {
+      wrap.classList.add('aspect-tall');
+      stage.classList.add('framed');
+    } else {
+      stage.classList.remove('framed');
+    }
+  }
+
   function drawMainChart(st) {
+    applyMainCanvasAspect();
     const canvas = $('mainCanvas');
     const { ctx, w, h } = prepCanvas(canvas);
-    const pad = { l: 54, r: 20, t: 18, b: 30 };
+    const pad = { l: 54, r: 22, t: 22, b: 30 };
     const pw = w - pad.l - pad.r;
     const ph = h - pad.t - pad.b;
 
     const unit = $('selUnit').value;
     const xMode = $('selXAxis').value;
+    const yZoom = $('selYZoom').value;
 
     const rawY = st.rawPts ? convertSeries(st.rawPts, 'raw', unit) : null;
     const pm5Src = st.pm5Pts ? st.pm5Pts : (st.rawPts ? simulatePm5Firmware(st.rawPts) : null);
@@ -1653,15 +1833,37 @@
     const xMin = Math.min(...xVals);
     const xMax = Math.max(...xVals, xMin + 1);
 
-    let yMax = 10;
+    let maxAll = 10;
     for (const s of [rawY, pm5Y, smoothY, ghostRaw]) {
       if (!s) continue;
-      for (const v of s) if (v > yMax) yMax = v;
+      for (const v of s) if (v > maxAll) maxAll = v;
     }
-    yMax *= 1.12;
+    const basePeak = Math.max(...baseY, 10);
+
+    let yMin = 0;
+    let yMax = maxAll * 1.12;
+    if (yZoom === 'top50') {
+      yMin = basePeak * 0.50;
+      yMax = Math.max(maxAll, basePeak) * 1.06;
+    } else if (yZoom === 'top70') {
+      yMin = basePeak * 0.70;
+      yMax = Math.max(maxAll, basePeak) * 1.045;
+    } else if (yZoom === 'autoMid') {
+      const mLo = Math.floor(baseY.length * 0.2);
+      const mHi = Math.max(mLo + 1, Math.ceil(baseY.length * 0.8));
+      let midMin = Infinity;
+      for (let i = mLo; i <= Math.min(mHi, baseY.length - 1); i++) {
+        if (baseY[i] < midMin) midMin = baseY[i];
+      }
+      if (!Number.isFinite(midMin)) midMin = 0;
+      const span = Math.max(basePeak - midMin, basePeak * 0.12);
+      yMin = Math.max(0, midMin - span * 0.18);
+      yMax = Math.max(maxAll, basePeak) + span * 0.16;
+    }
+    if (yMax - yMin < 1) yMax = yMin + 1;
 
     const sx = x => pad.l + ((x - xMin) / (xMax - xMin)) * pw;
-    const sy = y => pad.t + ph - (y / yMax) * ph;
+    const sy = y => pad.t + ph - ((y - yMin) / (yMax - yMin)) * ph;
 
     // Grid
     ctx.strokeStyle = '#1b2434';
@@ -1671,7 +1873,7 @@
     for (let g = 0; g <= 5; g++) {
       const y = pad.t + (ph * g) / 5;
       ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
-      const val = yMax * (1 - g / 5);
+      const val = yMin + (yMax - yMin) * (1 - g / 5);
       ctx.textAlign = 'right';
       ctx.fillText(val.toFixed(unit === 'lbf' ? 1 : 0), pad.l - 7, y + 4);
     }
@@ -1685,7 +1887,7 @@
     }
 
     // Highlight mid-stroke zone (20%..80%)
-    ctx.fillStyle = 'rgba(251,191,36,0.04)';
+    ctx.fillStyle = 'rgba(251,191,36,0.035)';
     ctx.fillRect(pad.l + pw * 0.2, pad.t, pw * 0.6, ph);
 
     const drawLine = (ys, xs, color, width, dash = []) => {
@@ -1704,6 +1906,54 @@
       ctx.restore();
     };
 
+    const ext = $('chkShowAnoms').checked ? detectVisualExtrema(baseY) : null;
+
+    // Clip all curves/bands strictly to plot viewport (important when Y-axis zoomed in)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(pad.l, pad.t, pw, ph);
+    ctx.clip();
+
+    // Highlight abnormal reversal vertical strips behind curves
+    if (ext && ext.anomRuns.length > 0) {
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.11)';
+      for (const r of ext.anomRuns) {
+        const x0 = sx(xVals[r.start]);
+        const x1 = sx(xVals[r.end]);
+        ctx.fillRect(x0, pad.t, Math.max(4, x1 - x0), ph);
+      }
+    }
+
+    // Diff band between baseY and smoothY (red = above smooth, cyan = dip below smooth)
+    if ($('chkShowDiffBand').checked && baseY.length === smoothY.length) {
+      const fillQuad = (ax, ay0, ay1, bx, by0, by1, isPos) => {
+        ctx.fillStyle = isPos ? 'rgba(255, 92, 114, 0.22)' : 'rgba(56, 189, 248, 0.30)';
+        ctx.beginPath();
+        ctx.moveTo(ax, ay0);
+        ctx.lineTo(bx, by0);
+        ctx.lineTo(bx, by1);
+        ctx.lineTo(ax, ay1);
+        ctx.closePath();
+        ctx.fill();
+      };
+      for (let i = 0; i < baseY.length - 1; i++) {
+        const x0 = sx(xVals[i]), x1 = sx(xVals[i + 1]);
+        const b0 = sy(baseY[i]), b1 = sy(baseY[i + 1]);
+        const s0 = sy(smoothY[i]), s1 = sy(smoothY[i + 1]);
+        const d0 = baseY[i] - smoothY[i];
+        const d1 = baseY[i + 1] - smoothY[i + 1];
+        if ((d0 >= 0 && d1 >= 0) || (d0 <= 0 && d1 <= 0)) {
+          fillQuad(x0, b0, s0, x1, b1, s1, (d0 + d1) >= 0);
+        } else {
+          const t = d0 / (d0 - d1);
+          const xc = x0 + (x1 - x0) * t;
+          const yc = b0 + (b1 - b0) * t;
+          fillQuad(x0, b0, s0, xc, yc, yc, d0 >= 0);
+          fillQuad(xc, yc, yc, x1, b1, s1, d1 >= 0);
+        }
+      }
+    }
+
     // Ghost pinned stroke (normalized to xMin..xMax)
     if (ghostRaw && ghostRaw.length >= 2) {
       const gx = ghostRaw.map((_, i) => xMin + (i / (ghostRaw.length - 1)) * (xMax - xMin));
@@ -1712,7 +1962,7 @@
 
     // Smooth simulated console curve
     if ($('chkShowSmooth').checked) {
-      drawLine(smoothY, xVals, '#34d399', 2.2, [6, 3]);
+      drawLine(smoothY, xVals, '#34d399', 2.0, [6, 3]);
     }
 
     // PM5 0x003D curve
@@ -1723,6 +1973,25 @@
       drawLine(pm5Y, px, '#38bdf8', 2.2, st.pm5Pts ? [] : [3, 2]);
     }
 
+    // Glowing amber underline on abnormal reversal segments
+    if (ext && ext.anomRuns.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.9)';
+      ctx.lineWidth = 5.2;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const r of ext.anomRuns) {
+        ctx.beginPath();
+        for (let k = r.start; k <= r.end; k++) {
+          const px = sx(xVals[k]);
+          const py = sy(baseY[k]);
+          if (k === r.start) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     // Raw 0x0140 curve + sample dots
     if ($('chkShowRaw').checked && rawY) {
       drawLine(rawY, xVals, '#ff5c72', 2.2);
@@ -1730,22 +1999,92 @@
         ctx.fillStyle = '#ff5c72';
         for (let i = 0; i < rawY.length; i++) {
           ctx.beginPath();
-          ctx.arc(sx(xVals[i]), sy(rawY[i]), 3.1, 0, Math.PI * 2);
+          ctx.arc(sx(xVals[i]), sy(rawY[i]), 3.0, 0, Math.PI * 2);
           ctx.fill();
         }
       }
     }
 
-    // Axis title
+    // Peak ▲ and Valley ▼ markers + callout pills inside viewport
+    if (ext) {
+      const fmtVal = v => v.toFixed(unit === 'lbf' ? 1 : 0);
+      const drawPill = (x, y, text, fg, bg, border) => {
+        ctx.save();
+        ctx.font = 'bold 10.5px ui-monospace, monospace';
+        const tw = ctx.measureText(text).width;
+        const bw = tw + 10;
+        const bh = 16;
+        const bx = Math.max(pad.l + 3, Math.min(w - pad.r - bw - 3, x - bw / 2));
+        const by = Math.max(pad.t + 16, Math.min(pad.t + ph - bh - 3, y - bh / 2));
+        ctx.fillStyle = bg;
+        ctx.strokeStyle = border;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bw, bh, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = fg;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, bx + bw / 2, by + bh / 2 + 0.5);
+        ctx.restore();
+      };
+
+      let lastPeakLblX = -999;
+      for (const pk of ext.peaks) {
+        const px = sx(xVals[pk.idx]);
+        const py = sy(pk.val);
+        if (py < pad.t - 6 || py > pad.t + ph + 6) continue;
+        // Triangle ▲ above point
+        ctx.fillStyle = pk.isGlobal ? '#fbbf24' : '#fde047';
+        ctx.beginPath();
+        ctx.moveTo(px, py - 11);
+        ctx.lineTo(px - 5, py - 3);
+        ctx.lineTo(px + 5, py - 3);
+        ctx.closePath();
+        ctx.fill();
+        const stagger = (px - lastPeakLblX < 64) ? -18 : 0;
+        drawPill(px, py - 21 + stagger, `▲${fmtVal(pk.val)}`, '#fef08a', 'rgba(15,23,42,0.88)', 'rgba(251,191,36,0.7)');
+        lastPeakLblX = px;
+      }
+
+      let lastValLblX = -999;
+      for (const vl of ext.valleys) {
+        const px = sx(xVals[vl.idx]);
+        const py = sy(vl.val);
+        if (py < pad.t - 6 || py > pad.t + ph + 6) continue;
+        // Triangle ▼ below point
+        ctx.fillStyle = '#fb7185';
+        ctx.beginPath();
+        ctx.moveTo(px, py + 11);
+        ctx.lineTo(px - 5, py + 3);
+        ctx.lineTo(px + 5, py + 3);
+        ctx.closePath();
+        ctx.fill();
+        const stagger = (px - lastValLblX < 88) ? 18 : 0;
+        drawPill(
+          px, py + 22 + stagger,
+          `▼-${fmtVal(vl.depth)}(-${vl.depthPct.toFixed(1)}%)`,
+          '#fda4af', 'rgba(30,10,18,0.9)', 'rgba(248,113,113,0.8)'
+        );
+        lastValLblX = px;
+      }
+    }
+
+    ctx.restore();
+
+    // Axis title + active zoom indicator
     ctx.fillStyle = '#94a3b8';
     ctx.font = '11px sans-serif';
     ctx.textAlign = 'left';
     const xTitle = xMode === 'pos'
       ? (st.posTrace && st.posTrace.length >= 2 ? '横轴: 手柄行程归一化 (%)' : '横轴: 无 FEC2 位移数据，已回退点序')
       : (xMode === 'pct' ? '横轴: 拉桨进度 (%)' : `横轴: 采样点序号 (0..${baseY.length - 1})`);
-    ctx.fillText(`${xTitle}  |  纵轴: ${unitLabel(unit)}  |  浅黄区=中段20%~80%`, pad.l + 4, pad.t + 12);
+    const zoomTag = yZoom === 'full' ? '' : `  |  纵轴已放大 (${Math.round(yMin)}~${Math.round(yMax)})`;
+    const dipTag = (ext && ext.valleys.length > 0) ? `  |  检测到 ${ext.valleys.length} 处凹陷` : '';
+    ctx.fillText(`${xTitle}  |  纵轴: ${unitLabel(unit)}${zoomTag}${dipTag}`, pad.l + 4, pad.t + 12);
 
-    state.lastPlotGeo = { pad, pw, ph, xMin, xMax, yMax, xVals, rawY, pm5Y, smoothY, unit, xMode };
+    state.lastPlotGeo = { pad, pw, ph, xMin, xMax, yMin, yMax, xVals, rawY, pm5Y, smoothY, unit, xMode };
   }
 
   function drawSubChart(st) {
@@ -2019,7 +2358,8 @@
     renderSelected();
   };
 
-  ['chkShowRaw', 'chkShowDots', 'chkShowPm5', 'chkShowSmooth', 'selUnit', 'selXAxis', 'selSmoothAlgo'].forEach(id => {
+  ['chkShowRaw', 'chkShowDots', 'chkShowPm5', 'chkShowSmooth', 'selUnit', 'selXAxis', 'selSmoothAlgo',
+   'selAspect', 'selYZoom', 'chkShowDiffBand', 'chkShowAnoms'].forEach(id => {
     $(id).onchange = () => renderSelected();
   });
   $('rngSmooth').oninput = () => {

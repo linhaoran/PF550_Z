@@ -20,6 +20,13 @@ config FTMS_ADV_NAME
 	help
 	  BLE local name advertised by Identity 2 for standard FTMS rowing apps (e.g. MyWhoosh).
 
+config PF550_SYNC_ADV_NAME
+	string "On-Demand BLE Log Sync Peripheral Advertising Name"
+	default "PF550-Sync"
+	help
+	  BLE local name advertised by Identity 3 during idle/post-workout windows
+	  for wireless log & COACH force-curve blackbox retrieval.
+
 config PF550_ALWAYS_ADVERTISE
 	bool "Advertise all BLE identities and ANT+ immediately on boot"
 	default n
@@ -71,5 +78,28 @@ config PF550_SIM_MODE
 	help
 	  Generates synthetic PF-R550 0x00FE main frames and 0x0140 force curve frames
 	  at boot. Can also be toggled dynamically at runtime via USB shell `pf sim on|off|stop`.
+
+choice PF550_LOG_PROFILE
+	prompt "Onboard Flight Recorder Profile (128 KB B1+B2 Flash)"
+	default PF550_LOG_PROFILE_DEBUG
+	help
+	  Select the onboard Flash flight recorder specialization while keeping
+	  identical Tri-BLE (PF-R550/PM5/FTMS) + ANT+ FE-C forwarding behavior.
+
+config PF550_LOG_PROFILE_DEBUG
+	bool "DEBUG profile (80KB 5s telemetry + 48KB fault vault, DEV board)"
+	help
+	  Records 5-second link/telemetry snapshots in B1 (80 KB) and preserves
+	  fault-triggered sessions in B2 (48 KB) alongside A-zone events (28 KB).
+
+config PF550_LOG_PROFILE_COACH
+	bool "COACH profile (128KB 64B/stroke compressed force-curve blackbox, PROD board)"
+	help
+	  Reuses contiguous B1+B2 (128 KB, zero partition table change) as a
+	  circular per-stroke training blackbox storing 64-byte stroke records
+	  (24B telemetry + 40-point normalized force curve) while keeping A-zone
+	  lifecycle events and per-session fault/drop/interpolation summary flags.
+
+endchoice
 
 endmenu

@@ -24,6 +24,7 @@
 #include "ant_fec.h"
 #include "status_led.h"
 #include "flight_log.h"
+#include "ble_sync.h"
 
 LOG_MODULE_REGISTER(main, LOG_LEVEL_INF);
 
@@ -105,6 +106,8 @@ static uint32_t grace_start_ms;
 static uint32_t boot_ms;
 static uint32_t subscribed_at_ms;
 static uint32_t last_activity_ms;
+static uint32_t last_start_ms;
+static bool     stop_since_act;
 static uint32_t idle_timeout_ms = (uint32_t)CONFIG_PF550_IDLE_TIMEOUT_SEC * 1000u;
 static bool     have_act_prev;
 static uint16_t prev_act_strokes;
@@ -162,6 +165,7 @@ static void trigger_global_stop(enum stop_origin origin, const uint8_t *stop_pkt
 		return;
 	}
 	last_global_stop_ms = now;
+	stop_since_act = true;
 
 	static const char *const names[] = { "ROWER", "CHUANDAO", "ERGDATA", "SHELL" };
 	LOG_INF("=== GLOBAL 4-WAY SYNC STOP (origin=%s) ===", names[origin]);
@@ -216,6 +220,8 @@ static void on_dual_adv_conn(enum pf550_ble_id id, struct bt_conn *conn, bool co
 		pm5_service_on_conn(conn, connected);
 	} else if (id == BLE_ID_FTMS) {
 		ftms_service_on_conn(conn, connected);
+	} else if (id == BLE_ID_SYNC) {
+		ble_sync_on_conn(conn, connected);
 	}
 }
 
@@ -420,10 +426,11 @@ static void drain_aux_queue(void)
 		}
 		if (af.kind == AUX_KIND_FEC2) {
 			pm5_service_on_fec2_frame(af.data, af.len);
-			/* Track ~50Hz handle position (40 0B / 40 00) for force-curve diagnostics */
+			/* Track ~50Hz handle position (40 0B / 40 00) for force-curve diagnostics & COACH blackbox */
 			if (af.len == 5u && af.data[0] == 0x40) {
 				uint16_t pos = (uint16_t)(af.data[3] | (af.data[4] << 8));
 				diag_last_pos = pos;
+				flight_log_on_fec2_pos(pos);
 				if (pm5_service_get_curve_log() && fc_in_drive && fc_pos_cnt < FC_POS_MAX) {
 					uint32_t dt = k_uptime_get_32() - fc_drive_t0_ms;
 					fc_pos_dt[fc_pos_cnt] = (uint16_t)(dt > 65535u ? 65535u : dt);
@@ -440,10 +447,13 @@ static void drain_aux_queue(void)
 				flight_log_on_fec2_stroke(m_s, af.data[8], now_s);
 			}
 			if (is_start_frame(af.data, af.len) && af.len <= sizeof(active_start_frame)) {
+				uint32_t now_st = k_uptime_get_32();
 				memcpy(active_start_frame, af.data, af.len);
 				active_start_len = af.len;
 				active_start_sent_to_pf550 = false;
-				last_activity_ms = k_uptime_get_32();
+				last_activity_ms = now_st;
+				last_start_ms = now_st;
+				stop_since_act = false;
 				if (idle_standby) {
 					idle_standby = false;
 					LOG_INF("Console START frame received -> waking from silent standby!");
@@ -520,6 +530,7 @@ static void on_rower_state(bool subscribed)
 	if (subscribed) {
 		subscribed_at_ms = now;
 		last_activity_ms = now;
+		stop_since_act = false;
 		grace_active = false;
 		idle_standby = false;
 		have_act_prev = false;
@@ -569,6 +580,7 @@ static void check_rowing_activity(const struct row_frame *f)
 
 	if (active) {
 		last_activity_ms = f->when_ms;
+		stop_since_act = false;
 		if (idle_standby) {
 			idle_standby = false;
 			LOG_INF("Rowing activity detected -> waking from silent standby!");
@@ -649,6 +661,7 @@ static void update_relay_lifecycle(uint32_t now)
 	}
 
 	if (relay_active && !idle_standby && !sim_enabled &&
+	    !ble_sync_is_connected() &&
 	    !IS_ENABLED(CONFIG_PF550_ALWAYS_ADVERTISE) &&
 	    idle_timeout_ms > 0u && last_activity_ms != 0u &&
 	    (int32_t)(now - last_activity_ms) >= (int32_t)idle_timeout_ms) {
@@ -756,12 +769,13 @@ static int cmd_pf_ver(const struct shell *sh, size_t argc, char **argv)
 	ARG_UNUSED(argc); ARG_UNUSED(argv);
 	char hw_id[17];
 	format_hw_id(hw_id);
-	shell_print(sh, "FW   : PF550_Z v%s (git=%s, branch=%s, built=%s)",
-		    PF550_FW_VERSION, PF550_GIT_SHA, PF550_GIT_BRANCH, PF550_BUILD_TIME);
+	shell_print(sh, "FW   : PF550_Z v%s [%s] (git=%s, branch=%s, built=%s)",
+		    PF550_FW_VERSION, PF550_LOG_PROFILE_NAME,
+		    PF550_GIT_SHA, PF550_GIT_BRANCH, PF550_BUILD_TIME);
 	shell_print(sh, "HW-ID: %s (nRF52840 / S340 0x00031000)", hw_id);
-	shell_print(sh, "Radio: PF550=\"%s\" | PM5=\"%s\" | FTMS=\"%s\" | ANT+=%u",
+	shell_print(sh, "Radio: PF550=\"%s\" | PM5=\"%s\" | FTMS=\"%s\" | SYNC=\"%s\" | ANT+=%u",
 		    CONFIG_PF550_ADV_NAME, CONFIG_PM5_ADV_NAME, CONFIG_FTMS_ADV_NAME,
-		    CONFIG_PF550_ANT_DEVICE_NUM);
+		    CONFIG_PF550_SYNC_ADV_NAME, CONFIG_PF550_ANT_DEVICE_NUM);
 	return 0;
 }
 
@@ -775,8 +789,9 @@ static int cmd_pf_stat(const struct shell *sh, size_t argc, char **argv)
 	format_hw_id(hw_id);
 
 	uint32_t idle_sec = last_activity_ms ? ((now - last_activity_ms) / 1000u) : 0u;
-	shell_print(sh, "FW   : PF550_Z v%s (git=%s, branch=%s) | HW-ID=%s",
-		    PF550_FW_VERSION, PF550_GIT_SHA, PF550_GIT_BRANCH, hw_id);
+	shell_print(sh, "FW   : PF550_Z v%s [%s] (git=%s, branch=%s) | HW-ID=%s",
+		    PF550_FW_VERSION, PF550_LOG_PROFILE_NAME,
+		    PF550_GIT_SHA, PF550_GIT_BRANCH, hw_id);
 	shell_print(sh, "Rower: %s (live=%d bat=%u%% hr=%u rx=%u drop=%u/%u scan_r=%u grace=%d standby=%d idle=%u/%us) | Sim=%s (paused=%d)",
 		    rower_central_state_str(),
 		    live ? 1 : 0, (rower_battery_pct <= 100u) ? rower_battery_pct : 0u,
@@ -785,13 +800,14 @@ static int cmd_pf_stat(const struct shell *sh, size_t argc, char **argv)
 		    grace_active ? 1 : 0,
 		    idle_standby ? 1 : 0, (unsigned)idle_sec, (unsigned)(idle_timeout_ms / 1000u),
 		    sim_enabled ? "ON" : "OFF", sim_paused ? 1 : 0);
-	shell_print(sh, "BLE  : PF550=%s(tx=%u) | PM5=%s(csafe=%u curves=%u) | FTMS=%s(tx=%u)",
+	shell_print(sh, "BLE  : PF550=%s(tx=%u) | PM5=%s(csafe=%u curves=%u) | FTMS=%s(tx=%u) | SYNC=%s",
 		    dual_adv_get_conn(BLE_ID_PF550) ? "CONN" : (relay_active ? "ADV" : "OFF"),
 		    tx_pf550_ok,
 		    dual_adv_get_conn(BLE_ID_PM5) ? "CONN" : (relay_active ? "ADV" : "OFF"),
 		    pm5_service_get_csafe_rx(), pm5_service_get_curves_sent(),
 		    dual_adv_get_conn(BLE_ID_FTMS) ? "CONN" : (relay_active ? "ADV" : "OFF"),
-		    ftms_service_get_tx_ok());
+		    ftms_service_get_tx_ok(),
+		    ble_sync_state_name(ble_sync_get_state()));
 	shell_print(sh, "ANT+ : %s (dev=%u ticks=%u) | LED=%s (override=%d)",
 		    ant_fec_is_open() ? "OPEN" : "CLOSED",
 		    CONFIG_PF550_ANT_DEVICE_NUM, ant_fec_get_tx_ticks(),
@@ -1014,6 +1030,7 @@ int main(void)
 	}
 
 	pf550_service_init(on_pf550_app_write);
+	ble_sync_init();
 
 	err = dual_adv_init(on_dual_adv_conn);
 	if (err) {
@@ -1163,6 +1180,22 @@ int main(void)
 #endif
 
 		update_relay_lifecycle(now);
+
+		struct ble_sync_tick_ctx sctx = {
+			.now_ms           = now,
+			.rower_sub        = rower_central_is_subscribed(),
+			.rower_conn_busy  = rower_central_is_connecting(),
+			.grace_active     = grace_active,
+			.wait_off         = rower_central_is_waiting_off(),
+			.flash_busy       = flight_log_is_flushing(),
+			.sim_active       = (sim_enabled && !sim_paused),
+			.stop_since_act   = stop_since_act,
+			.last_stop_ms       = last_global_stop_ms,
+			.last_activity_ms   = last_activity_ms,
+			.last_start_ms      = last_start_ms,
+			.rower_sub_since_ms = subscribed_at_ms,
+		};
+		ble_sync_tick(&sctx);
 
 		bool rower_live = (lrx != 0) && ((int32_t)(now - lrx) < 4000);
 		pm5_service_tick(now, rower_live);
