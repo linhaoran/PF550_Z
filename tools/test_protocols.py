@@ -666,7 +666,11 @@ def test_force_curve_lab_trace_format_and_html_present():
         + (TOOLS_DIR / "studio" / "curve_lab.js").read_text(encoding="utf-8")
         + (TOOLS_DIR / "studio" / "device_sync.js").read_text(encoding="utf-8")
     )
-    for marker in ("FC_FRAG ", "FC_POS ", "FC_PM5_HDR ", "FC_PM5_DAT ", "pf curve on", "'serial' in navigator", "'bluetooth' in navigator"):
+    for marker in (
+        "FC_FRAG ", "FC_POS ", "FC_PM5_HDR ", "FC_PM5_DAT ", "pf curve on",
+        "'serial' in navigator", "'bluetooth' in navigator",
+        "chkShowIdeal", "selIdealPreset", "selIdealScale", "computeIdealBenchmark",
+    ):
         assert marker in studio_src, f"Expected marker {marker!r} in PF550_Z Studio"
 
     # Verify firmware FC_FRAG + FC_PM5_DAT round-trip math matches pm5_service.c

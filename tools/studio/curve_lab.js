@@ -238,8 +238,14 @@
     const xMin = Math.min(...xVals);
     const xMax = Math.max(...xVals, xMin + 1);
 
+    const showIdeal = $('chkShowIdeal') && $('chkShowIdeal').checked;
+    const idealPreset = $('selIdealPreset') ? $('selIdealPreset').value : 'haystack';
+    const idealScale = $('selIdealScale') ? $('selIdealScale').value : 'peak';
+    const idealInfo = S.computeIdealBenchmark(xVals, baseY, idealPreset, idealScale);
+    const idealY = idealInfo ? idealInfo.ys : null;
+
     let maxAll = 10;
-    for (const ser of [rawY, pm5Y, smoothY, ghostRaw]) {
+    for (const ser of [rawY, pm5Y, smoothY, ghostRaw, showIdeal ? idealY : null]) {
       if (!ser) continue;
       for (const v of ser) if (v > maxAll) maxAll = v;
     }
@@ -337,6 +343,46 @@
       const gx = ghostRaw.map((_, i) => xMin + (i / (ghostRaw.length - 1)) * (xMax - xMin));
       drawLine(ghostRaw, gx, '#a78bfa', 1.6, [5, 4]);
     }
+    if (showIdeal && idealY && idealY.length >= 2) {
+      // Subtle ±5% ideal tolerance corridor behind benchmark line
+      const bandHalf = idealInfo.idealPeak * 0.05;
+      ctx.save();
+      ctx.fillStyle = 'rgba(251, 146, 60, 0.09)';
+      ctx.beginPath();
+      for (let i = 0; i < idealY.length; i++) {
+        const px = sx(xVals[i]), py = sy(idealY[i] + bandHalf);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      for (let i = idealY.length - 1; i >= 0; i--) {
+        ctx.lineTo(sx(xVals[i]), sy(Math.max(0, idealY[i] - bandHalf)));
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      // Subtle vertical peak-position guide + hollow peak marker
+      const pkX = sx(xVals[idealInfo.idealPeakIdx]);
+      const pkY = sy(idealInfo.idealPeak);
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(pkX, pkY);
+      ctx.lineTo(pkX, pad.t + ph);
+      ctx.stroke();
+      ctx.restore();
+
+      drawLine(idealY, xVals, '#fb923c', 2.2, [8, 4, 2, 4]);
+
+      ctx.save();
+      ctx.fillStyle = '#090e16';
+      ctx.strokeStyle = '#fb923c';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(pkX, pkY, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
     if ($('chkShowSmooth').checked) drawLine(smoothY, xVals, '#34d399', 2.0, [6, 3]);
     if ($('chkShowPm5').checked && pm5Y) {
       const px = pm5Y.length === xVals.length ? xVals : pm5Y.map((_, i) => xMin + (i / Math.max(1, pm5Y.length - 1)) * (xMax - xMin));
@@ -414,9 +460,10 @@
       : (xMode === 'pct' ? '横轴: 拉桨进度 (%)' : `横轴: 采样点序号 (0..${baseY.length - 1})`);
     const zoomTag = yZoom === 'full' ? '' : `  |  纵轴已放大 (${Math.round(yMin)}~${Math.round(yMax)})`;
     const dipTag = (ext && ext.valleys.length) ? `  |  检测到 ${ext.valleys.length} 处凹陷` : '';
-    ctx.fillText(`${xTitle}  |  纵轴: ${unitLabel(unit)}${zoomTag}${dipTag}`, pad.l + 4, pad.t + 12);
+    const idealTag = (showIdeal && idealInfo) ? `  |  ${idealInfo.preset.shortName} 贴合 ${idealInfo.fitPct}%` : '';
+    ctx.fillText(`${xTitle}  |  纵轴: ${unitLabel(unit)}${zoomTag}${dipTag}${idealTag}`, pad.l + 4, pad.t + 12);
 
-    lab.lastPlotGeo = { pad, pw, ph, xMin, xMax, yMin, yMax, xVals, rawY, pm5Y, smoothY, unit, xMode };
+    lab.lastPlotGeo = { pad, pw, ph, xMin, xMax, yMin, yMax, xVals, rawY, pm5Y, smoothY, idealY: showIdeal ? idealY : null, unit, xMode };
   }
 
   function drawSubChart(st) {
@@ -450,13 +497,29 @@
     }
 
     const smoothY = computeSmoothCurve(baseY);
-    const series = lab.subMode === 'residual' ? baseY.map((v, i) => v - smoothY[i]) : baseY.map((v, i) => i === 0 ? 0 : v - baseY[i - 1]);
+    const xMode = $('selXAxis').value;
+    const xVals = buildXCoords(baseY.length, xMode, st.posTrace);
+    const idealPreset = $('selIdealPreset') ? $('selIdealPreset').value : 'haystack';
+    const idealScale = $('selIdealScale') ? $('selIdealScale').value : 'peak';
+    const idealInfo = lab.subMode === 'idealDiff'
+      ? S.computeIdealBenchmark(xVals, baseY, idealPreset, idealScale)
+      : null;
+    const series = lab.subMode === 'residual'
+      ? baseY.map((v, i) => v - smoothY[i])
+      : (lab.subMode === 'idealDiff' && idealInfo
+        ? baseY.map((v, i) => v - idealInfo.ys[i])
+        : baseY.map((v, i) => i === 0 ? 0 : v - baseY[i - 1]));
     const maxAbs = Math.max(...series.map(Math.abs), 1) * 1.15;
     const midY = pad.t + ph / 2;
 
-    $('subSummary').textContent = lab.subMode === 'residual'
-      ? `最大残差 ±${Math.max(...series.map(Math.abs)).toFixed(1)} ${unitLabel(unit)}`
-      : `最大单步跳变 ±${Math.max(...series.map(Math.abs)).toFixed(1)} ${unitLabel(unit)}/点`;
+    if (lab.subMode === 'idealDiff' && idealInfo) {
+      const fmtS = v => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`;
+      $('subSummary').textContent = `相对「${idealInfo.preset.name}」| 抓水 ${fmtS(idealInfo.catchDeltaPct)} • 中段 ${fmtS(idealInfo.midDeltaPct)} • 收桨 ${fmtS(idealInfo.finishDeltaPct)} | 贴合 ${idealInfo.fitPct}%`;
+    } else {
+      $('subSummary').textContent = lab.subMode === 'residual'
+        ? `最大残差 ±${Math.max(...series.map(Math.abs)).toFixed(1)} ${unitLabel(unit)}`
+        : `最大单步跳变 ±${Math.max(...series.map(Math.abs)).toFixed(1)} ${unitLabel(unit)}/点`;
+    }
 
     ctx.strokeStyle = '#334155'; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(pad.l, midY); ctx.lineTo(w - pad.r, midY); ctx.stroke();
@@ -507,12 +570,22 @@
     const diffStr = a.pm5MaxDiff === null ? '本地仿真' : (a.pm5MaxDiff === 0 ? '0 (完全一致)' : `±${a.pm5MaxDiff}`);
     const m = st.meta || {};
 
+    const baseForIdeal = st.rawPts ? convertSeries(st.rawPts, 'raw', u) : (st.pm5Pts ? convertSeries(st.pm5Pts, 'tlbf', u) : null);
+    const xForIdeal = baseForIdeal ? buildXCoords(baseForIdeal.length, $('selXAxis').value, st.posTrace) : null;
+    const bm = baseForIdeal
+      ? S.computeIdealBenchmark(xForIdeal, baseForIdeal, $('selIdealPreset').value, $('selIdealScale').value)
+      : null;
+    const bmColor = !bm ? 'var(--text)' : (bm.fitPct >= 82 ? 'var(--smooth)' : (bm.fitPct >= 68 ? 'var(--ideal)' : 'var(--coral)'));
+    const shiftText = !bm ? '—'
+      : (Math.abs(bm.peakShiftPct) <= 4 ? '峰值位标准' : (bm.peakShiftPct < 0 ? `偏早 ${Math.abs(bm.peakShiftPct).toFixed(0)}%` : `偏晚 ${bm.peakShiftPct.toFixed(0)}%`));
+
     $('metricsGrid').innerHTML = `
       <div class="metric"><div class="k">采样点数 / 分片</div><div class="v">${a.n} / ${(st.frags || []).length}片</div><div class="s">PM5 ${pm5PtsCnt}点 • 时长 ${st.driveMs || st.pm5DriveMs || '—'}ms</div></div>
       <div class="metric"><div class="k">峰值 / 平均力</div><div class="v">${peakU.toFixed(u === 'lbf' ? 1 : 0)} / ${avgU.toFixed(u === 'lbf' ? 1 : 0)} <span style="font-size:11px;font-weight:400">${uStr}</span></div><div class="s">峰均比 ${a.ratio.toFixed(2)}</div></div>
       <div class="metric"><div class="k">中段波动 RMS</div><div class="v" style="color:${a.midRmsPct >= 2.2 ? 'var(--warn)' : 'var(--smooth)'}">${a.midRmsPct.toFixed(2)}%</div><div class="s">20%~80% 相对强平滑</div></div>
       <div class="metric"><div class="k">主峰数 / 方向反转</div><div class="v" style="color:${a.localPeaks >= 2 ? 'var(--warn)' : 'var(--text)'}">${a.localPeaks} 峰 / ${a.midFlips} 次</div><div class="s">局部极大值 / 中段震荡</div></div>
       <div class="metric"><div class="k">原始↔PM5 一致性</div><div class="v" style="color:${a.pm5MaxDiff > 2 ? 'var(--err)' : 'var(--ok)'}">${diffStr}</div><div class="s">${st.pm5Pts ? '实测 0x003D 核验' : '离线/未连 ErgData 仿真'}</div></div>
+      <div class="metric"><div class="k">理想基准贴合度</div><div class="v" style="color:${bmColor}">${bm ? bm.fitPct + '%' : '—'} <span style="font-size:11px;font-weight:400">${bm ? 'nRMSE ' + bm.nRmsePct.toFixed(1) + '%' : ''}</span></div><div class="s">${bm ? `峰位 ${bm.actualPeakPosPct.toFixed(0)}% vs 理想 ${bm.idealPeakPosPct.toFixed(0)}% (${shiftText})` : '相对理想曲线'}</div></div>
       <div class="metric"><div class="k">拉桨遥测</div><div class="v">${m.spm || '—'} <span style="font-size:11px;font-weight:400">spm</span> / ${m.watts || '—'} <span style="font-size:11px;font-weight:400">W</span></div><div class="s">阻力 ${m.drag || '—'} • ${m.meters || 0}m${m.hr ? ' • HR ' + m.hr : ''}</div></div>`;
 
     const vb = $('verdictBox');
@@ -641,7 +714,13 @@
     if (g.rawY && g.rawY[best] != null) parts.push(`原始: ${fmt(g.rawY[best])} ${u}`);
     if (g.pm5Y && g.pm5Y[best] != null) parts.push(`PM5: ${fmt(g.pm5Y[best])} ${u}`);
     if (g.smoothY && g.smoothY[best] != null) parts.push(`强平滑: ${fmt(g.smoothY[best])} ${u}`);
-    if (g.rawY && g.smoothY && g.rawY[best] != null) parts.push(`差值: ${(g.rawY[best] - g.smoothY[best]).toFixed(1)}`);
+    if (g.idealY && g.idealY[best] != null) {
+      const refVal = (g.rawY && g.rawY[best] != null) ? g.rawY[best] : (g.pm5Y ? g.pm5Y[best] : null);
+      const diffTxt = refVal != null ? ` (${refVal - g.idealY[best] >= 0 ? '+' : ''}${(refVal - g.idealY[best]).toFixed(1)})` : '';
+      parts.push(`理想基准: ${fmt(g.idealY[best])} ${u}${diffTxt}`);
+    } else if (g.rawY && g.smoothY && g.rawY[best] != null) {
+      parts.push(`差值: ${(g.rawY[best] - g.smoothY[best]).toFixed(1)}`);
+    }
     tip.textContent = parts.join('  |  ');
     tip.style.display = 'block';
     tip.style.left = Math.min(rect.width - tip.offsetWidth - 10, mx + 12) + 'px';
@@ -696,8 +775,14 @@
   $('btnPinGhost').onclick = () => { if (lab.selectedId != null) { lab.pinnedId = lab.selectedId; renderStrokeList(); renderSelected(); } };
   $('btnUnpinGhost').onclick = () => { lab.pinnedId = null; renderStrokeList(); renderSelected(); };
 
-  ['chkShowRaw', 'chkShowDots', 'chkShowPm5', 'chkShowSmooth', 'selUnit', 'selXAxis', 'selSmoothAlgo',
+  ['chkShowRaw', 'chkShowDots', 'chkShowPm5', 'chkShowSmooth', 'chkShowIdeal', 'selUnit', 'selXAxis', 'selSmoothAlgo',
    'selAspect', 'selYZoom', 'chkShowDiffBand', 'chkShowAnoms'].forEach(id => { $(id).onchange = () => renderSelected(); });
+  ['selIdealPreset', 'selIdealScale'].forEach(id => {
+    $(id).onchange = () => {
+      if ($('chkShowIdeal') && !$('chkShowIdeal').checked) $('chkShowIdeal').checked = true;
+      renderSelected();
+    };
+  });
   $('rngSmooth').oninput = () => { $('lblSmoothVal').textContent = $('rngSmooth').value; renderSelected(); };
   document.querySelectorAll('.sub-mode-btn').forEach(btn => {
     btn.onclick = () => {

@@ -10,7 +10,7 @@
 | --- | --- |
 | `dev.ps1` | 统一 PowerShell 入口（编译 / UF2 校验 / 自动刷机 / 串口监视 / PC 蓝牙自动化测试 / 协议单测） |
 | `serial_monitor.py` | 智能 USB-C 串口日志监视器（自动识别 `VID=0x2FE3`、掉线/重启/重刷自动重连、毫秒时间戳、彩色分级、正则过滤、自动保存纯净 UTF-8 日志到 `logs/`、退出时输出诊断汇总） |
-| `pf550_studio.html` + `studio/` | 统一单入口 Web 工作台（通过 `.\tools\dev.ps1 studio` 启动，默认落 **🔬 力曲线实验室**）：集 **🔬 力曲线逐桨实验室**、**📡 设备与日志采集（`PF550-Sync` 无线蓝牙拉取 + Web Serial 串口终端 + BLE 旁路 + 统一导入）** 与 **🏆 AI 复盘教练（单场/趋势 + 操作流指引 + Gemini 直连）** 于一体，共享同一会话库 |
+| `pf550_studio.html` + `studio/` | 统一单入口 Web 工作台（通过 `.\tools\dev.ps1 studio` 启动，默认落 **🔬 力曲线实验室**）：集 **🔬 力曲线逐桨实验室（含理想基准曲线 Benchmark 3 模板与贴合度量化对比）**、**📡 设备与日志采集（`PF550-Sync` 无线蓝牙拉取 + Web Serial 串口终端 + BLE 旁路 + 统一导入）** 与 **🏆 AI 复盘教练（单场/趋势 + 操作流指引 + Gemini 直连）** 于一体，共享同一会话库 |
 | `ble_verify.py` | Windows PC 端蓝牙三路自动化验证器（基于 `bleak`）：扫描三路 MAC 唯一性、断言三路 GATT 严格隔离、逐字节解析实时报文（`0x00FE` / `0x0140` / PM5 `0x0080` + `0x003D` + CSAFE / 标准 SIG FTMS `0x2AD1` + `0x2AD9`）、三路并发压力测试，输出 JSON 报告 |
 | `test_protocols.py` | 离线 `pytest` 单元测试（26 项）：校验 PF-R550 / PM5 Mux & 0.1s 平均配速 / 完训帧匹配 / CSAFE 转义与异或校验 / SIG FTMS `0x2AD1`（严格 20B）与 `0x2ACC` / COACH v2 DPCM2 78 点编解码与 v1 兼容 / BLE Sync CRC32 / UF2 固件基址（`0x00031000`）与 FamilyID（`0xADA52840`） |
 | `requirements.txt` | 锁定的 Python 依赖（`pyserial` / `bleak` / `pytest`），运行于隔离虚拟环境 `tools/.venv/` |
@@ -131,5 +131,6 @@
 ```
 
 - **共享会话库**：在「📡 设备与日志采集」拉取或录制的场次可直接在「🔬 力曲线实验室」与「🏆 AI 复盘教练」之间无感切换与精查。
+- **手机端无线采集（GitHub Pages）**：通过 `.github/workflows/pages.yml` 自动发布不含个人报告的纯静态 HTTPS 页面（`https://linhaoran.github.io/PF550_Z/#device`），Android Chrome 可贴近划船机直连 `PF550-Sync` 导出 `pf550_ble_*.json` 并转存至 Google Drive。
 - **AGY 驱动**：项目已内置 `.agents/skills/rowing-coach-analysis/SKILL.md`，直接对 Antigravity 说「分析最新的划船日志」即可自动定量分析、生成结构化教练报告并刷新看板。
 - **Gemini API 补充**：在「🏆 AI 复盘教练」顶部自带「⚡ 网页直调 Gemini 分析」与「📖 AI 复盘操作说明」，支持对当前已拉取场次或本地文件现场生成报告。

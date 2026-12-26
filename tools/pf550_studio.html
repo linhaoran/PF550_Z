@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#080c12">
 <title>PF550_Z Studio — 力曲线实验室 · 板载日志采集 · AI 复盘教练</title>
 <style>
   :root {
@@ -24,6 +25,7 @@
     --ok: #22c55e;
     --violet: #a78bfa;
     --ghost: #a78bfa;
+    --ideal: #fb923c;
   }
   * { box-sizing: border-box; }
   body {
@@ -681,6 +683,7 @@
             <label><input type="checkbox" id="chkShowDots" checked>采样圆点</label>
             <label><input type="checkbox" id="chkShowPm5" checked><span class="dot" style="background:var(--pm5)"></span>ErgData/PM5 0x003D</label>
             <label><input type="checkbox" id="chkShowSmooth" checked><span class="dot" style="background:var(--smooth)"></span>模拟表头强平滑</label>
+            <label title="叠加理想赛艇力曲线 Benchmark 基准线与 ±5% 理想通道"><input type="checkbox" id="chkShowIdeal" checked><span class="dot" style="background:var(--ideal)"></span>理想基准曲线</label>
           </div>
           <div class="ctrl-group">
             <span>单位:</span>
@@ -730,6 +733,18 @@
             </select>
           </div>
           <div class="ctrl-group">
+            <span style="color:var(--ideal); font-weight:700;">理想基准:</span>
+            <select id="selIdealPreset" title="选择不同划船技术风格的理想 Benchmark 力曲线">
+              <option value="haystack">经典圆拱单峰 (峰值40% · Concept2标准)</option>
+              <option value="front">前驱饱满型 (峰值34% · 竞速高效)</option>
+              <option value="steady">有氧稳态型 (峰值45% · 长距离平顺)</option>
+            </select>
+            <select id="selIdealScale" title="按峰值对齐便于对比形状与峰值位置；按均力对齐便于对比同等功率下的峰高与饱满度">
+              <option value="peak">按峰值对齐</option>
+              <option value="avg">按均力(等功)对齐</option>
+            </select>
+          </div>
+          <div class="ctrl-group">
             <label title="在原始曲线与理想光滑曲线之间填充差值色带：红=高于光滑线，蓝=凹陷低于光滑线">
               <input type="checkbox" id="chkShowDiffBand" checked>差值色带 (红凸/蓝凹)
             </label>
@@ -750,6 +765,7 @@
           <div class="ctrl-group">
             <span style="font-weight:700; color:#cbd5e1;">辅助诊断图:</span>
             <button class="active-pill sub-mode-btn" data-sub="residual">中段波动残差 (原始 − 强平滑)</button>
+            <button class="sub-mode-btn" data-sub="idealDiff">相对理想偏差 (原始 − 理想基准)</button>
             <button class="sub-mode-btn" data-sub="diff">一阶变化率 dF/di</button>
             <button class="sub-mode-btn" data-sub="pos">手柄行程轨迹 (FEC2 40xx)</button>
           </div>
@@ -780,6 +796,7 @@
           <div class="metric"><div class="k">中段波动 RMS</div><div class="v">—</div><div class="s">20%~80% 相对强平滑</div></div>
           <div class="metric"><div class="k">主峰数量 / 反转</div><div class="v">—</div><div class="s">局部极值 / 震荡次数</div></div>
           <div class="metric"><div class="k">原始↔PM5 一致性</div><div class="v">—</div><div class="s">固件转换误差校验</div></div>
+          <div class="metric"><div class="k">理想基准贴合度</div><div class="v">—</div><div class="s">相对理想力曲线</div></div>
           <div class="metric"><div class="k">拉桨遥测</div><div class="v">—</div><div class="s">SPM / 瓦数 / 阻力 / 心率</div></div>
         </div>
         <div class="verdict-box" id="verdictBox">等待捕获或选择力曲线后自动给出诊断结论。</div>
@@ -1083,6 +1100,7 @@
             <div class="ctrl-row" style="margin-bottom:9px;">
               <span>绿色典范:</span><select id="selExemplar"></select>
               <span>红/蓝对比:</span><select id="selIssue"></select>
+              <label title="叠加经典圆拱单峰理想基准曲线"><input type="checkbox" id="chkCmpIdeal"><span class="dot" style="background:var(--ideal)"></span>理想基准</label>
               <label><input type="checkbox" id="chkCmpErg">ErgData比例</label>
               <label><input type="checkbox" id="chkCmpTop50">顶段放大(50%~100%)</label>
             </div>

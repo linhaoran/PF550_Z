@@ -147,6 +147,119 @@
     });
   }
 
+  // --- Ideal Rowing Force Curve Benchmark Models ---
+  // Strictly unimodal asymmetric Beta-envelope profiles calibrated to rowing biomechanics
+  // (Concept2 Haystack / Front-Loaded Elite / Steady-State UT2) and PF550 drive trigger edges.
+  const IDEAL_PRESETS = {
+    haystack: {
+      key: 'haystack',
+      name: '经典圆拱单峰',
+      shortName: '圆拱基准',
+      alpha: 0.85,
+      beta: 1.32,
+      startFrac: 0.10,
+      endFrac: 0.14,
+      desc: 'Concept2 标准圆拱（峰值 ~40%，快抓水，无凹陷平顺过渡）',
+    },
+    front: {
+      key: 'front',
+      name: '前驱饱满型',
+      shortName: '前驱基准',
+      alpha: 0.62,
+      beta: 1.18,
+      startFrac: 0.10,
+      endFrac: 0.14,
+      desc: '竞速高效前驱（峰值 ~34%，强蹬腿与宽顶部平台）',
+    },
+    steady: {
+      key: 'steady',
+      name: '有氧稳态型',
+      shortName: '稳态基准',
+      alpha: 1.18,
+      beta: 1.40,
+      startFrac: 0.10,
+      endFrac: 0.14,
+      desc: '长距离 UT2 平顺对称（峰值 ~45%，缓启护腰）',
+    },
+  };
+
+  function evalIdealUnit(t, preset) {
+    const p = preset || IDEAL_PRESETS.haystack;
+    const tc = Math.max(0, Math.min(1, t));
+    const tStar = p.alpha / (p.alpha + p.beta);
+    const gMax = Math.pow(tStar, p.alpha) * Math.pow(1 - tStar, p.beta);
+    const g = (tc <= 0 || tc >= 1) ? 0 : (Math.pow(tc, p.alpha) * Math.pow(1 - tc, p.beta)) / gMax;
+    const edge = p.startFrac * (1 - tc) * (1 - tc) + p.endFrac * tc * tc;
+    return g * (1 - edge) + edge;
+  }
+
+  function computeIdealBenchmark(xVals, baseY, presetKey = 'haystack', scaleMode = 'peak') {
+    if (!baseY || baseY.length < 2) return null;
+    const p = IDEAL_PRESETS[presetKey] || IDEAL_PRESETS.haystack;
+    const n = baseY.length;
+    const hasX = xVals && xVals.length === n;
+    const xMin = hasX ? Math.min(...xVals) : 0;
+    const xMax = hasX ? Math.max(...xVals) : (n - 1);
+    const xSpan = Math.max(1e-6, xMax - xMin);
+
+    const rawUnit = new Array(n);
+    let uMax = 0;
+    for (let i = 0; i < n; i++) {
+      const t = hasX ? (xVals[i] - xMin) / xSpan : (i / (n - 1));
+      const v = evalIdealUnit(t, p);
+      rawUnit[i] = v;
+      if (v > uMax) uMax = v;
+    }
+    const unit = rawUnit.map(v => v / Math.max(1e-6, uMax));
+    const uMean = unit.reduce((a, b) => a + b, 0) / n;
+
+    let basePeak = 0, basePeakIdx = 0, baseSum = 0;
+    for (let i = 0; i < n; i++) {
+      if (baseY[i] > basePeak) { basePeak = baseY[i]; basePeakIdx = i; }
+      baseSum += baseY[i];
+    }
+    const baseMean = baseSum / n;
+    const scale = scaleMode === 'avg' ? (baseMean / Math.max(1e-6, uMean)) : basePeak;
+    const ys = unit.map(v => v * scale);
+
+    let idealPeak = 0, idealPeakIdx = 0;
+    for (let i = 0; i < n; i++) {
+      if (ys[i] > idealPeak) { idealPeak = ys[i]; idealPeakIdx = i; }
+    }
+    const denom = Math.max(basePeak, idealPeak, 1);
+    let sqSum = 0;
+    let catchSum = 0, catchCnt = 0, midSum = 0, midCnt = 0, finSum = 0, finCnt = 0;
+    for (let i = 0; i < n; i++) {
+      const t = hasX ? (xVals[i] - xMin) / xSpan : (i / (n - 1));
+      const diffPct = ((baseY[i] - ys[i]) / denom) * 100;
+      sqSum += diffPct * diffPct;
+      if (t < 0.25) { catchSum += diffPct; catchCnt++; }
+      else if (t <= 0.70) { midSum += diffPct; midCnt++; }
+      else { finSum += diffPct; finCnt++; }
+    }
+    const nRmsePct = Math.sqrt(sqSum / n);
+    const fitPct = Math.max(0, Math.min(100, Math.round(100 - nRmsePct * 2.2)));
+    const actualPeakPosPct = hasX ? ((xVals[basePeakIdx] - xMin) / xSpan) * 100 : (basePeakIdx / (n - 1)) * 100;
+    const idealPeakPosPct = hasX ? ((xVals[idealPeakIdx] - xMin) / xSpan) * 100 : (idealPeakIdx / (n - 1)) * 100;
+
+    return {
+      preset: p,
+      scaleMode,
+      ys,
+      idealPeak,
+      idealPeakIdx,
+      idealPeakPosPct,
+      actualPeakPosPct,
+      peakShiftPct: actualPeakPosPct - idealPeakPosPct,
+      idealRatio: idealPeak / Math.max(1e-6, (ys.reduce((a, b) => a + b, 0) / n)),
+      nRmsePct,
+      fitPct,
+      catchDeltaPct: catchCnt ? catchSum / catchCnt : 0,
+      midDeltaPct: midCnt ? midSum / midCnt : 0,
+      finishDeltaPct: finCnt ? finSum / finCnt : 0,
+    };
+  }
+
   function analyzeStroke(st) {
     const base = (st.rawPts && st.rawPts.length >= 2)
       ? st.rawPts
@@ -432,6 +545,8 @@
     smoothBinomial,
     smoothMovingAvg,
     fitQuadratic,
+    IDEAL_PRESETS,
+    computeIdealBenchmark,
     analyzeStroke,
     extractLocalReportFromRaw,
 

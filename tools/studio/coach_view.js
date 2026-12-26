@@ -322,10 +322,18 @@
     };
 
     if (exSer) plotCurve(exSer, '#34d399', 2.4, [5, 3]);
+    if ($('chkCmpIdeal') && $('chkCmpIdeal').checked) {
+      const refSer = isSer || exSer;
+      if (refSer && refSer.length >= 2) {
+        const bm = S.computeIdealBenchmark(null, refSer, 'haystack', 'peak');
+        if (bm && bm.ys) plotCurve(bm.ys, '#fb923c', 2.1, [8, 4, 2, 4]);
+      }
+    }
+    const idealNote = ($('chkCmpIdeal') && $('chkCmpIdeal').checked) ? '  |  橙点划线=理想圆拱基准' : '';
     if (is && is.role === 'interpolated') {
       plotCurve(isObj.raw, 'rgba(251, 113, 133, 0.55)', 1.5, [3, 3]);
       plotCurve(isObj.pm5, '#38bdf8', 2.8);
-      $('cmpSubtitle').textContent = '红虚线=原始缺口(0)，蓝实线=固件插值后实发';
+      $('cmpSubtitle').textContent = '红虚线=原始缺口(0)，蓝实线=固件插值后实发' + idealNote;
     } else if (isSer) {
       plotCurve(isSer, '#fb7185', 2.6);
       for (const v of (is.valleys || [])) {
@@ -334,9 +342,9 @@
         ctx.fillStyle = '#fef08a'; ctx.font = 'bold 11px ui-monospace, monospace'; ctx.textAlign = 'center';
         ctx.fillText(`▼-${v.depth_pct.toFixed(1)}% @${Math.round(v.pos_pct)}%`, px, Math.min(pad.t + ph - 8, py + 17));
       }
-      $('cmpSubtitle').textContent = `绿虚线=典范 #${ex ? ex.id : '—'}  vs  红实线=凹陷 #${is.id}`;
+      $('cmpSubtitle').textContent = `绿虚线=典范 #${ex ? ex.id : '—'}  vs  红实线=凹陷 #${is.id}` + idealNote;
     } else {
-      $('cmpSubtitle').textContent = `绿虚线=典范 #${ex ? ex.id : '—'}`;
+      $('cmpSubtitle').textContent = `绿虚线=典范 #${ex ? ex.id : '—'}` + idealNote;
     }
     ctx.restore();
   }
@@ -567,7 +575,7 @@
   ['chkPgW', 'chkPgHr', 'chkPgSpm', 'chkPgDip'].forEach(id => {
     $(id).onchange = () => { const r = S.getSelectedReport(); if (r) drawProgressionChart(r); };
   });
-  ['selExemplar', 'selIssue', 'chkCmpErg', 'chkCmpTop50'].forEach(id => {
+  ['selExemplar', 'selIssue', 'chkCmpIdeal', 'chkCmpErg', 'chkCmpTop50'].forEach(id => {
     $(id).onchange = () => { const r = S.getSelectedReport(); if (r) drawCompareChart(r); };
   });
   ['chkTrWatts', 'chkTrSmooth', 'chkTrScore', 'chkTrEff'].forEach(id => {

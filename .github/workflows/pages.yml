@@ -1,0 +1,51 @@
+name: Deploy PF550_Z Studio to GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+    paths:
+      - 'tools/pf550_studio.html'
+      - 'tools/studio/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Stage static PF550_Z Studio (exclude personal coach_reports)
+        run: |
+          mkdir -p _site/studio
+          cp tools/pf550_studio.html _site/index.html
+          cp tools/pf550_studio.html _site/pf550_studio.html
+          cp tools/studio/*.js _site/studio/
+          touch _site/.nojekyll
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
