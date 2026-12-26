@@ -40,7 +40,7 @@
 | 板卡角色 | 芯片序列号 | 推荐刷入 Profile | 典型用途 |
 | :--- | :--- | :--- | :--- |
 | **DEV 开发板**（新板） | `0B7464E802311687` | **`DEBUG`**（[log_debug.conf](file:///c:/Users/linha/Codex/PF550_Z/boards/log_debug.conf)） | `dev` 分支实验、蓝牙排错、5s 运行快照（80KB）+ 故障保险箱（48KB）、实时串口抓包 |
-| **PROD 日常用板**（旧板） | 首次插上执行 `board -Register prod` 登记 | **`COACH`**（[log_coach.conf](file:///c:/Users/linha/Codex/PF550_Z/boards/log_coach.conf)） | 划船机日常脱离 PC 使用；128 KB 逐桨训练黑匣子（每桨 64B = 24B 遥测 + 40 点压缩力曲线），保留 A 区 28 KB 精简事件 |
+| **PROD 日常用板**（旧板） | 首次插上执行 `board -Register prod` 登记 | **`COACH`**（[log_coach.conf](file:///c:/Users/linha/Codex/PF550_Z/boards/log_coach.conf)） | 划船机日常脱离 PC 使用；128 KB 逐桨训练黑匣子（COACH v2：每桨 64B = 24B 遥测 + 二阶 4-bit DPCM2 压缩力曲线，每桨最高 78 原始点 / 兼容旧版 v1 40 点），保留 A 区 28 KB 精简事件 |
 
 > **两种 Profile 的共同点**：三路 BLE + ANT+ 转发、四路同步启停、15 分钟真休眠与丢片线性插值逻辑 **100% 相同**；同一块板子在 `DEBUG` 与 `COACH` 之间来回切换刷机时，固件通过独立魔数（`PFS1` vs `PFC1`）自动兼容跳过旧格式页，不会崩溃。
 
@@ -83,7 +83,7 @@
 
 ### 2.3 编译固件（按需选择 `coach` 或 `debug`）
 
-`dev.ps1` 会为不同 Profile 使用独立构建缓存目录（`build_coach/`、`build_debug/`），切换时无需全量重编，并在编译结束后自动同步最新镜像到 `build\zephyr\zephyr.uf2` 且执行 S340 UF2 校验（确保基址 `0x00031000`、不超过 624 KB）：
+`dev.ps1` 会为不同 Profile 使用独立构建缓存目录（`build_coach/`、`build_debug/`），日常增量编译自动复用已有 CMake 缓存直接走 Ninja（仅修改 `src/*.c` 时跳过 Devicetree/Kconfig 重配，通常数秒完成；修改 `prj.conf`/Kconfig/DTS 或 `git commit` 后由 Ninja 自动触发重配），并在编译结束后自动同步最新镜像到 `build\zephyr\zephyr.uf2` 且执行 S340 UF2 校验（确保基址 `0x00031000`、不超过 624 KB）：
 
 ```powershell
 # 编译 COACH 训练黑匣子版（推荐日常主力板使用，128 KB 逐桨力曲线黑匣子）
@@ -197,7 +197,7 @@ git commit -m "chore: bump version to vX.Y.Z"
    - **Garmin 手表 / 码表**：配对 ANT+ 健身器材 `55000`（首次配对后后续自动秒连）。
 4. **正常开划**：
    - 蓝灯脉冲数会反映当前已连接的 BLE App 数量（1/2/3 次脉冲）；
-   - `COACH` 版会在后台 RAM 无感记录每一桨的 40 点压缩力曲线与遥测（**即使完全不连任何手机 App 也会正常录制**）。
+   - `COACH` 版会在后台 RAM 无感记录每一桨的高精度力曲线（v2 二阶 DPCM2，每桨最高 78 点，RMSE ~0.12%）与遥测（**即使完全不连任何手机 App 也会正常录制**）。
 5. **完赛停桨**：
    - 在**划船机表头 / 船道 / ErgData** 任一端触发结束，四路自动同步停机；
    - ErgData 自动接收 8 步完赛摘要并上传 Logbook，随后自动回归 `READY` 状态；
@@ -228,7 +228,7 @@ git commit -m "chore: bump version to vX.Y.Z"
 | `pf log stat` | 查看板载黑匣子 A/B 分区页数占用率、RAM 缓冲使用率与当前故障标志 |
 | `pf log events [N]` | 查看 A 区持久事件流水（最近 N 条，包含历史重启原因、连断错误码与完赛记录） |
 | `pf log list` | 列出 Flash 中保存的所有历史场次（含距离、均功、心率、丢片/插值数、页数、故障码） |
-| `pf log dump <id\|live>` | 导出指定场次或当前 RAM 中的数据（DEBUG 为 5s 快照，COACH 为逐桨 40 点曲线） |
+| `pf log dump <id\|live>` | 导出指定场次或当前 RAM 中的数据（DEBUG 为 5s 快照，COACH 为逐桨 v2 78 点 DPCM2 / 兼容 v1 40 点曲线） |
 | `pf log flush` | 手动立即将当前 RAM 场次刷入 Flash |
 | `pf log clear <all\|events\|coach\|normal\|fault>` | 清空指定 Flash 分区 |
 | `pf curve on\|off` | 开关实时力曲线诊断流（`FC_FRAG` + `FC_POS` + `FC_PM5_HDR/DAT`，配合 `lab` 使用） |
@@ -246,19 +246,21 @@ git commit -m "chore: bump version to vX.Y.Z"
 | **板子意外重启** | `pf log events` | 看 `BOOT #N ... rst=0x... [FAULT:MCU_RESET]`，确认是否看门狗（10s WDT）或供电瞬间跌落 |
 | **怀疑 ErgData 力曲线异常/锯齿** | `.\tools\dev.ps1 lab` | 连上串口自动开启 `pf curve on` 实测，核对：<br>• `gap` 与 `interp`：是否蓝牙丢片触发了线性插值<br>• `pm5MaxDiff`：转换误差应为 `0`<br>• 打开页面顶部「放大镜」切 `ErgData 手机比例 (1.5:1)` + `中上段放大`，区分真实生理双峰与传输问题 |
 | **ErgData 完赛未保存或卡住** | `pf stat` / `pf log events` | 确认完赛时出现 `GLOBAL STOP` 与 `PM5 SUMMARY SENT`；若未同步，检查 ErgData 是否订阅 `0x0080` Mux |
-| **三路蓝牙/ANT+ 自动化回归验证** | `.\tools\dev.ps1 test-unit`<br>`.\tools\dev.ps1 test-ble` | `test-unit` 跑 24 项离线协议/UF2/分析器单测；`test-ble` 在 Windows 上自动扫描校验三路 BLE 服务与并发数据（需板子开启 `pf sim on` 或连接真机） |
+| **三路蓝牙/ANT+ 自动化回归验证** | `.\tools\dev.ps1 test-unit`<br>`.\tools\dev.ps1 test-ble` | `test-unit` 跑 26 项离线协议/UF2/分析器单测；`test-ble` 在 Windows 上自动扫描校验三路 BLE 服务与并发数据（需板子开启 `pf sim on` 或连接真机） |
 
-### 5.4 在线力曲线诊断实验室（PC 实测抓包）
+### 5.4 统一 Web 工作台：`PF550_Z Studio`（单入口集成三大模块）
 
-需要实时盯着每一桨原始分片排查硬件/曲线问题时使用：
+所有 PC 端实时看曲线、无线/有线拉日志与 AI 复盘已整合为单一入口 [tools/pf550_studio.html](file:///c:/Users/linha/Codex/PF550_Z/tools/pf550_studio.html)：
 
 ```powershell
-.\tools\dev.ps1 lab   # 自动启动并打开 http://127.0.0.1:8765/force_curve_lab.html
+.\tools\dev.ps1 studio   # 自动启动并打开 http://127.0.0.1:8765/pf550_studio.html#lab（默认落「🔬 力曲线实验室」）
 ```
 
-- **方案 3（主推）**：点 `🔌 连接串口 (方案3)`，不占手机蓝牙，同时抓取 `0x0140` 原始分片、`FEC2` 手柄位移与 `0x003D` PM5 实发点阵。
-- **方案 1 / 2（补充）**：点 `📡 BLE PF-R550` 或 `📡 BLE PM5` 通过 Web Bluetooth 直接抓取。
-- **视觉放大工具**：主图上方蓝色「放大镜」条支持 `ErgData 手机比例 (1.5:1)`、`高倍纵向 (1:1)`、`中上段放大 (50%~100%)`、`差值色带 (红凸/蓝凹)` 与 `峰谷/异常回落自动标红`。
+*(也兼容 `.\tools\dev.ps1 lab` / `.\tools\dev.ps1 coach`，分别直接打开对应 Tab。)*
+
+- **默认 Tab 1 — `🔬 力曲线实验室`**：实时查看每一桨力曲线与视觉放大镜（`ErgData 1.5:1` / `1:1` / 纵轴放大 / 红蓝差值带 / 峰谷标注 / 分片体检表），顶部快捷栏可直接连串口实时抓包、切换数据集或一键跳转蓝牙拉取。
+- **Tab 2 — `📡 设备与日志采集`**：所有硬件入口收口于此——包含 `PF550-Sync` 无线蓝牙拉取板载黑匣子（带全局 8 秒倒计时横幅）、USB 串口交互终端（`pf curve on/off`、`pf sim`、`pf stat`、`pf log events`）、BLE PF-R550 / PM5 旁路直连与统一本地文件导入。
+- **Tab 3 — `🏆 AI 复盘教练`**：共享同一会话库，包含单场深度复盘、多场历史趋势、内置「📖 AI 复盘操作说明」（Google Drive 归档路径与反传指引）与网页直调 Gemini API。
 
 ---
 
@@ -287,8 +289,8 @@ git commit -m "chore: bump version to vX.Y.Z"
 # 拉取过程中若触发重新划桨，自动保持连接直至传完即优雅断开
 .\tools\dev.ps1 pull -Ble -AutoHold
 
-# 也可直接在复盘网页顶部点「📡 蓝牙拉取板载日志」完成可视化拉取与 8s 倒计时操作
-.\tools\dev.ps1 coach
+# 也可在 PF550_Z Studio 的「📡 设备与日志采集」Tab 中完成可视化无线拉取与全局 8s 倒计时操作
+.\tools\dev.ps1 studio
 ```
 
 ### 6.2 方式二：USB 串口一键拉取（`COACH` 版）
@@ -305,49 +307,51 @@ git commit -m "chore: bump version to vX.Y.Z"
 
 脚本会自动完成：
 1. 打印 `COACH-128K` 占用情况（如 `1 sessions, 7/32 pages = 21%`），便于评估空间余量；
-2. 逐场导出原始曲线 JSON 至 `logs/pulled/pf550_board_Bxxx_Sxxx_*.json`（或 `pf550_ble_*.json`，均可直接拖入 `force_curve_lab.html` 查看）；
+2. 逐场导出原始曲线 JSON 至 `logs/pulled/pf550_board_Bxxx_Sxxx_*.json`（或 `pf550_ble_*.json`，均可直接拖入 `PF550_Z Studio` 查看）；
 3. 自动运行 [rowing_analyzer.py](file:///c:/Users/linha/Codex/PF550_Z/tools/rowing_analyzer.py) 生成定量复盘报告至 `tools/coach_reports/` 并刷新看板索引。
 
 > **清理板载存储**：确认数据已拉取归档后，如需释放 Flash，可在串口执行 `pf log clear coach`（或无线执行 `.\tools\dev.ps1 pull -Ble -ClearTarget coach`）。即使不手动清理，128 KB 环形仓满后也会自动按页循环覆盖最老的场次。
 
-### 6.3 方式三：PC 在线抓包导出（`force_curve_lab.html`）
+### 6.3 方式三：PC 在线抓包导出（`PF550_Z Studio`）
 
-在 `.\tools\dev.ps1 lab` 页面训练结束后：
-- 点击顶部 **`💾 导出 JSON`**（全量曲线与遥测，AI 复盘核心输入）和 **`📊 导出 CSV`**；
-- 点击底部串口终端的 **`⬇ 导出日志 .log`**（含心率、完赛摘要与空口延迟审计）；
-- 建议将 3 个文件统一存入 `G:\我的云端硬盘\中转\划船机\` 归档。
+在 `.\tools\dev.ps1 studio` 的 **「🔬 力曲线实验室」** 或 **「📡 设备与日志采集」** 训练结束后：
+- 点击 **`💾 导出 JSON`**（全量曲线与遥测，AI 复盘核心输入）和 **`📊 导出 CSV`**；
+- 在「📡 设备与日志采集」串口终端点击 **`⬇ 导出串口 .log`**（含心率、完赛摘要与空口延迟审计）；
+- 将导出的原始文件存入 `G:\我的云端硬盘\中转\划船机\` 归档（无线拉取场次仅需放 1 个 `pf550_ble_*.json`，串口录制需放 `pf550_curves_*.json` + 同场 `pf550_serial_*.log`）。
 
 ---
 
 ## 7. 训练情况 AI 分析与复盘看板
 
-### 7.1 启动独立 AI 复盘教练看板
+### 7.1 打开 AI 复盘教练 Tab
 
 ```powershell
-.\tools\dev.ps1 coach   # 自动启动并打开 http://127.0.0.1:8766/rowing_coach.html
+.\tools\dev.ps1 studio  # 默认打开 #lab，点击顶部「🏆 AI 复盘教练」切换
+.\tools\dev.ps1 coach   # 直接打开 http://127.0.0.1:8765/pf550_studio.html#coach
 ```
 
-*(支持离线运行：即使不启本地服务，直接双击 [tools/rowing_coach.html](file:///c:/Users/linha/Codex/PF550_Z/tools/rowing_coach.html) 也会自动加载内置离线包 `reports_bundle.js`。)*
+*(支持离线运行：即使不启本地服务，直接双击 [tools/pf550_studio.html](file:///c:/Users/linha/Codex/PF550_Z/tools/pf550_studio.html) 也会自动加载内置离线包 `reports_bundle.js`。)*
 
 看板核心模块：
+- **📖 内置操作流程说明卡**：可随时展开/收起，一键复制 Google Drive 中转目录与标准 AI 分析提示词，清楚列出“放哪些文件到网盘”以及“分析结果如何反传回看板”；
 - **AI 教练总评卡**：综合评分环 + 四维分项（抓水 / 连贯 / 配速 / 效率）+ 亮点 / 改进点 / 下次训练处方；
 - **全程逐桨趋势图**：单图叠加功率（W）、心率（bpm）、桨频（spm）、凹陷深度（%）与丢片插值标记；
 - **分段节奏表**：自动按 500m（或 250m）统计配速、功率、心率、有氧效率（`W/bpm`）、峰值位置与凹陷率；
-- **典范桨 vs 问题桨 / 插值桨叠图**：直观对比最光滑的高功典范桨与凹陷最深的问题桨（支持 `ErgData 比例` 与 `顶段放大`），也可切换查看新固件丢片插值前后的效果；
+- **典范桨 vs 问题桨 / 插值桨叠图**：直观对比最光滑的高功典范桨与凹陷最深的问题桨（支持 `ErgData 比例` 与 `顶段放大`），并可点击 **`🔬 在实验室精查`** 一键跳到力曲线实验室放大细看；
 - **凹陷位置直方图**：定位发力凹陷集中在行程的哪一区间（例如 `30%–50%` 蹬腿→开背衔接点）；
 - **多场历史趋势视图**：点击顶部 `📈 多场历史趋势`，追踪长期均功、光滑率、AI 评分与 `W/bpm` 进步曲线；
 - **硬件健康审计卡**：一并汇总当场并发链路、`drop=0/0`、丢片插值统计与完赛回归状态。
 
-### 7.2 生成 AI 教练点评的两种方式
+### 7.2 生成 AI 教练点评与结果反传看板的两种方式
 
-1. **方式 A：AGY 本地自动深度分析（推荐主力，零 API 费用）**
+1. **方式 A：AGY 本地自动深度分析与回写（推荐主力，零 API 费用）**
    - 项目已配置专属 Skill：[rowing-coach-analysis](file:///c:/Users/linha/Codex/PF550_Z/.agents/skills/rowing-coach-analysis/SKILL.md)。
-   - 将导出文件放入 `G:\我的云端硬盘\中转\划船机\`（或执行完 `.\tools\dev.ps1 pull`）后，直接对 Antigravity 说：
-     > **「分析最新划船日志」**
-   - AGY 会自动执行 `rowing_analyzer.py` 精确计算全部定量指标、对比历史场次、生成结构化 AI 教练点评并刷新看板，刷新浏览器即可查看。
-2. **方式 B：网页端直调 Gemini API（脱离 IDE 时使用）**
-   - 打开 `rowing_coach.html`，点击右上角 **`⚡ 网页直调 Gemini 分析`**；
-   - 填入 Gemini API Key（仅存当前浏览器 `localStorage`），选入原始 `pf550_curves_*.json`（及可选 `.log`），网页会在本地先压缩提炼定量摘要再调用 Gemini 生成同格式报告并立刻渲染（可点右上角 `💾 导出当前报告` 保存）。
+   - 将无线拉取的 `pf550_ble_*.json`（或串口录制的 `pf550_curves_*.json` + `pf550_serial_*.log`）放入 `G:\我的云端硬盘\中转\划船机\`（或执行完 `.\tools\dev.ps1 pull -Ble`）后，直接对 Antigravity 说：
+     > **「分析最新的划船日志」**
+   - AGY 会自动执行 `rowing_analyzer.py` 精确计算全部定量指标、对比历史场次、写入深度 AI 点评至 `tools/coach_reports/report_*.json` 并重建 `reports_bundle.js`——**刷新浏览器页面即可直接看到最新报告**。
+2. **方式 B：手动反传 JSON 或网页端直调 Gemini API**
+   - 若外部会话/工具已生成结构化 `report_*.json`，直接**拖入 `PF550_Z Studio` 页面任意位置**或点「📂 导入报告 JSON」即可立即渲染；
+   - 也可在「🏆 AI 复盘教练」点右上角 **`⚡ 网页直调 Gemini 分析`**，直接对刚蓝牙拉取的场次（或本地原始 JSON）现场生成点评，再点 `💾 导出当前报告` 保存至 `tools/coach_reports/`。
 
 ### 7.3 关键生物力学指标怎么看？
 
@@ -376,13 +380,13 @@ git commit -m "chore: bump version to vX.Y.Z"
 
 # --- 调试与验证 ---
 .\tools\dev.ps1 monitor                            # 打开串口日志与 pf550> 交互终端
-.\tools\dev.ps1 lab                                # 打开力曲线采集与分片诊断实验室 (:8765)
-.\tools\dev.ps1 test-unit                          # 运行 24 项离线单元测试
+.\tools\dev.ps1 studio                             # 打开统一 PF550_Z Studio（默认 #lab，含采集与复盘）
+.\tools\dev.ps1 test-unit                          # 运行 26 项离线单元测试
 .\tools\dev.ps1 test-ble -Seconds 8                # 运行 Windows 三路 BLE 自动化验证
 
 # --- 离线拉取与 AI 训练复盘 ---
 .\tools\dev.ps1 pull -Ble                          # 免拔插无线拉取 PF550-Sync 日志并更新看板
 .\tools\dev.ps1 pull -Ble -Events 50               # 无线拉取场次 + A 区事件日志
 .\tools\dev.ps1 pull                               # USB 串口从 COACH 板拉取离线场次并更新看板
-.\tools\dev.ps1 coach                              # 打开独立划船 AI 复盘教练看板 (:8766)
+.\tools\dev.ps1 coach                              # 直接打开 PF550_Z Studio AI 复盘教练看板 (:8765/#coach)
 ```

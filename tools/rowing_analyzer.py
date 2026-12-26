@@ -4,7 +4,7 @@ PF550_Z Quantitative Rowing & Firmware Analyzer
 -----------------------------------------------
 Extracts deterministic biomechanical, pacing, heart-rate, and BLE/firmware
 health metrics from Force Curve Lab exports (.json + optional .log) and
-produces standardized Coach Report JSON files for tools/rowing_coach.html.
+produces standardized Coach Report JSON files for tools/pf550_studio.html.
 
 Usage:
   # Extract deterministic metrics JSON (ready for AGY / Gemini to add ai_coach):
@@ -58,6 +58,23 @@ FLIGHT_RE = re.compile(r"FlightLog ready: boot=#(\d+) next_sess=#(\d+)")
 PM5_DBG_RE = re.compile(
     r"PM5 DBG .*? m=(\d+) spm=(\d+) pace=(\d+) W=(\d+) avgW=(\d+) hr=(\d+)"
 )
+BOARD_FAULT_BITS = [
+    (1 << 0, "ROWER_DISC"),
+    (1 << 1, "SILENT_12S"),
+    (1 << 2, "LINK_STALL"),
+    (1 << 3, "STROKE_LAG"),
+    (1 << 4, "Q_OVERFLOW"),
+    (1 << 5, "MAIN_JITTER"),
+    (1 << 6, "PERIPH_0x08"),
+    (1 << 7, "HR_FROZEN"),
+    (1 << 8, "MCU_RESET"),
+]
+
+
+def format_board_faults(mask: int) -> str:
+    if mask == 0:
+        return "OK"
+    return "|".join(name for bit, name in BOARD_FAULT_BITS if mask & bit) or f"0x{mask:04x}"
 
 
 def strip_ansi(line: str) -> str:
@@ -399,6 +416,9 @@ def extract_session_report(json_path: Path, log_path: Optional[Path] = None) -> 
     raw_obj = json.loads(json_path.read_text(encoding="utf-8"))
     strokes = raw_obj.get("strokes", raw_obj) if isinstance(raw_obj, dict) else raw_obj
     exported_at = raw_obj.get("exportedAt", "") if isinstance(raw_obj, dict) else ""
+    board_sess = raw_obj.get("board_session") if isinstance(raw_obj, dict) else None
+    if not isinstance(board_sess, dict):
+        board_sess = None
 
     log_info = parse_serial_log(log_path)
     hr_by_t_ms = log_info.pop("_hr_by_t_ms", []) if log_info.get("available") else []
@@ -424,6 +444,11 @@ def extract_session_report(json_path: Path, log_path: Optional[Path] = None) -> 
         now = datetime.now()
         session_id = now.strftime("%Y%m%d_%H%M%S")
         date_str = now.strftime("%Y-%m-%d")
+
+    if board_sess and board_sess.get("boot_seq") is not None and board_sess.get("session_id") is not None:
+        boot_num = int(board_sess["boot_seq"])
+        sess_num = int(board_sess["session_id"])
+        session_id = f"{date_str.replace('-', '')}_B{boot_num:03d}_S{sess_num:03d}"
 
     stroke_records: List[Dict[str, Any]] = []
     dip_bins = [0] * 10  # 0-10%, 10-20%, ..., 90-100%
@@ -525,8 +550,17 @@ def extract_session_report(json_path: Path, log_path: Optional[Path] = None) -> 
     t_start = parse_clock_seconds(stroke_records[0]["time"])
     t_end = parse_clock_seconds(stroke_records[-1]["time"])
     wall_dur = float(t_end - t_start) if (t_start is not None and t_end is not None and t_end >= t_start) else 0.0
-    duration_sec = float(log_sum.get("duration_sec") or wall_dur or 0.0)
-    distance_m = int(log_sum.get("meters") or max(r["m"] for r in stroke_records))
+    duration_sec = float(
+        log_sum.get("duration_sec")
+        or (board_sess.get("duration_s") if board_sess else None)
+        or wall_dur
+        or 0.0
+    )
+    distance_m = int(
+        log_sum.get("meters")
+        or (board_sess.get("meters") if board_sess else None)
+        or max(r["m"] for r in stroke_records)
+    )
 
     valid_w = [r["w"] for r in stroke_records if r["w"] > 0]
     valid_spm = [r["spm"] for r in stroke_records if r["spm"] > 0]
@@ -536,14 +570,74 @@ def extract_session_report(json_path: Path, log_path: Optional[Path] = None) -> 
     valid_drive = [r["drive_ms"] for r in stroke_records if 200 <= r["drive_ms"] <= 2000]
     valid_pos = [r["max_pos"] for r in stroke_records if r["max_pos"] > 0]
 
-    avg_watts = round(float(log_sum.get("avg_watts") or avg(valid_w)), 1)
+    avg_watts = round(
+        float(
+            log_sum.get("avg_watts")
+            or (board_sess.get("avg_watts") if board_sess else None)
+            or avg(valid_w)
+        ),
+        1,
+    )
     avg_spm = round(avg(valid_spm), 1)
     avg_pace_sec = round((duration_sec / (distance_m / 500.0)), 1) if (distance_m > 0 and duration_sec > 0) else round(avg(valid_pace), 1)
     best_pace_sec = min(valid_pace) if valid_pace else 0
-    avg_hr = round(float(log_sum.get("avg_hr") or (avg(valid_hr) if valid_hr else (log_info.get("hr_stats", {}).get("avg", 0)))), 1)
-    max_hr = int(log_sum.get("max_hr") or (max(valid_hr) if valid_hr else (log_info.get("hr_stats", {}).get("max", 0))))
+    avg_hr = round(
+        float(
+            log_sum.get("avg_hr")
+            or (board_sess.get("avg_hr") if board_sess else None)
+            or (avg(valid_hr) if valid_hr else (log_info.get("hr_stats", {}).get("avg", 0)))
+        ),
+        1,
+    )
+    max_hr = int(
+        log_sum.get("max_hr")
+        or (board_sess.get("max_hr") if board_sess else None)
+        or (max(valid_hr) if valid_hr else (log_info.get("hr_stats", {}).get("max", 0)))
+    )
+    calories = int(log_sum.get("calories") or (board_sess.get("calories") if board_sess else 0) or 0)
     watts_per_hr = round(avg_watts / avg_hr, 2) if avg_hr > 0 else 0.0
     meters_per_stroke = round(distance_m / len(stroke_records), 2) if stroke_records else 0.0
+
+    # Populate firmware_health from onboard COACH/BLE session header when no serial log is supplied
+    source_log_name = log_path.name if (log_path and log_path.exists()) else None
+    if not log_info.get("available") and board_sess:
+        boot = int(board_sess.get("boot_seq") or 0)
+        sid = int(board_sess.get("session_id") or 0)
+        n_rec = max(1, len(stroke_records))
+        gap_s = int(board_sess.get("gap_strokes") or 0)
+        drop_rx = int(board_sess.get("row_drops") or 0)
+        drop_tx = int(board_sess.get("aux_drops") or 0)
+        drops = drop_rx + drop_tx
+        faults = str(board_sess.get("faults") or format_board_faults(int(board_sess.get("fault_mask") or 0)))
+        grade = "EXCELLENT" if (faults == "OK" and drops == 0) else ("WARN" if drops > 0 or "DISC" in faults else "FAIR")
+        fw_ver = re.sub(r"^FW\s*:\s*", "", str(board_sess.get("fw_version") or "").strip()) or "v3.4.2 [COACH]"
+        active_links = list(board_sess.get("active_links") or ["Rower"])
+        if max_hr > 0 and not any(("HR" in str(x) or "心率" in str(x)) for x in active_links):
+            active_links.append("心率 HR")
+        log_info = {
+            "available": True,
+            "log_file": f"COACH-128K B{boot} S#{sid}",
+            "fw_version": fw_ver,
+            "boot_num": boot,
+            "health_grade": grade,
+            "active_links": active_links,
+            "rx_frames_delta": int(board_sess.get("rx_total") or 0),
+            "pf550_tx_max": int(board_sess.get("tx_total") or 0),
+            "drop_rx": drop_rx,
+            "drop_tx": drop_tx,
+            "wrn_err_count": 0 if faults == "OK" else 1,
+            "disconnects": 1 if "ROWER_DISC" in faults else 0,
+            "pm5_auto_ready": int(board_sess.get("end_reason") or 0) == 0,
+            "hdrs_total": n_rec,
+            "gap_strokes": gap_s,
+            "gap_rate_pct": round((gap_s / n_rec) * 100.0, 2),
+            "interp_points": int(board_sess.get("interp_points") or 0),
+            "dt_gt_130_pct": 0.0,
+            "max_dt_ms": 0,
+            "faults": faults,
+        }
+        if not source_log_name:
+            source_log_name = f"nRF52840 Flash B{boot} S#{sid}"
 
     clean_cnt = sum(1 for r in stroke_records if r["max_dip_pct"] < 1.0)
     mild_cnt = sum(1 for r in stroke_records if 1.0 <= r["max_dip_pct"] < 3.0)
@@ -681,14 +775,14 @@ def extract_session_report(json_path: Path, log_path: Optional[Path] = None) -> 
         "exported_at": exported_at,
         "source_files": {
             "json": json_path.name,
-            "log": log_path.name if (log_path and log_path.exists()) else None,
+            "log": source_log_name,
         },
         "summary": {
             "distance_m": distance_m,
             "duration_sec": round(duration_sec, 1),
             "duration_str": f"{int(duration_sec // 60)}:{int(round(duration_sec % 60)):02d}",
             "stroke_count": len(stroke_records),
-            "calories": int(log_sum.get("calories") or 0),
+            "calories": calories,
             "avg_watts": avg_watts,
             "max_watts": max(valid_w) if valid_w else 0,
             "avg_pace_sec": avg_pace_sec,
@@ -788,7 +882,7 @@ def rebuild_index(reports_dir: Path) -> Dict[str, Any]:
     (reports_dir / "reports_index.json").write_text(
         json.dumps(index_obj, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    # Also write an offline JS bundle so rowing_coach.html works even via file://
+    # Also write an offline JS bundle so pf550_studio.html works even via file://
     bundle_js = (
         "// Auto-generated by tools/rowing_analyzer.py - offline report bundle\n"
         f"window.__COACH_REPORTS_INDEX__ = {json.dumps(index_obj, ensure_ascii=False)};\n"

@@ -1,12 +1,12 @@
 ---
 name: rowing-coach-analysis
 description: >-
-  Analyze PF550_Z rowing workout exports (pf550_curves_*.json + pf550_serial_*.log,
-  typically stored in G:\我的云端硬盘\中转\划船机), compute deterministic biomechanical
-  and firmware health metrics via tools/rowing_analyzer.py, synthesize a structured
-  AI Coach report JSON, and update the standalone Rowing Coach Dashboard
-  (tools/rowing_coach.html). Use whenever the user asks to analyze a rowing log,
-  review a workout, or update the rowing coach web dashboard.
+  Analyze PF550_Z rowing workout exports (pf550_ble_*.json / pf550_curves_*.json
+  + pf550_serial_*.log, typically stored in G:\我的云端硬盘\中转\划船机), compute
+  deterministic biomechanical and firmware health metrics via tools/rowing_analyzer.py,
+  synthesize a structured AI Coach report JSON, and update the unified PF550_Z Studio
+  Coach Dashboard (tools/pf550_studio.html#coach). Use whenever the user asks to
+  analyze a rowing log, review a workout, or update the rowing coach web dashboard.
 ---
 
 # PF550_Z Rowing Coach Analysis Workflow
@@ -16,7 +16,7 @@ description: >-
 - **Analyzer CLI**: `tools/rowing_analyzer.py` (pure Python stdlib).
 - **Archived Coach Reports**: `tools/coach_reports/report_YYYYMMDD_HHMMSS.json`
 - **Index & Offline Bundle**: `tools/coach_reports/reports_index.json` and `tools/coach_reports/reports_bundle.js`
-- **Coach Web App**: `tools/rowing_coach.html` (launch via `.\tools\dev.ps1 coach`).
+- **Studio Web App**: `tools/pf550_studio.html` + `tools/studio/*.js` (launch via `.\tools\dev.ps1 studio` or `.\tools\dev.ps1 coach`).
 
 ## Step-by-Step Procedure
 

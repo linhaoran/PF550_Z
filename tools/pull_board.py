@@ -71,8 +71,11 @@ DEBUG_LIST_ROW_RE = re.compile(
     r"(\d+)\+(\d+)/(\d+)\s+(\d+)\s+\[([^\]]+)\]"
 )
 DUMP_HDR_RE = re.compile(
-    r"=== COACH Session #(\d+) \(Boot #(\d+), end=(\d+), rowerDisc=0x([0-9a-fA-F]+), periphDisc=0x([0-9a-fA-F]+)\) ==="
+    r"=== COACH Session #(\d+) \(Boot #(\d+), end=(\d+), rowerDisc=0x([0-9a-fA-F]+), "
+    r"periphDisc=0x([0-9a-fA-F]+)(?:, ver=(\d+))?\) ==="
 )
+COACH_DPCM2_LUT = (-18, -9, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 9, 18)
+COACH_DPCM2_MAX_PTS = 78
 DUMP_SUM_RE = re.compile(
     r"Summary:\s+(\d+)m \| (\d+)s \| (\d+) strokes \| avgW=(\d+) \| cal=(\d+) \| "
     r"HR=(\d+)/(\d+) \| drag=(\d+) \| rx=(\d+) tx=(\d+) drop=(\d+)/(\d+) skip=(\d+) \| "
@@ -205,12 +208,37 @@ def decode_curve40(hex_str: str, peak_raw: int) -> List[int]:
     return pts
 
 
+def decode_curve_dpcm2(curve_bytes: bytes, peak_raw: int, raw_pts_cnt: int) -> List[int]:
+    """Decode COACH v2 40-byte closed-loop 2nd-order 4-bit DPCM2 curve (up to 78 pts)."""
+    n = min(raw_pts_cnt, COACH_DPCM2_MAX_PTS) if raw_pts_cnt >= 2 else COACH_DPCM2_MAX_PTS
+    p2 = curve_bytes[0]
+    p1 = curve_bytes[1]
+    qs = [p2, p1]
+    for k in range(n - 2):
+        b = curve_bytes[2 + (k >> 1)]
+        nib = ((b >> 4) & 0x0F) if (k & 1) else (b & 0x0F)
+        pred = 2 * p1 - p2
+        if pred < 0:
+            pred = 0
+        elif pred > 255:
+            pred = 255
+        cur = pred + COACH_DPCM2_LUT[nib]
+        if cur < 0:
+            cur = 0
+        elif cur > 255:
+            cur = 255
+        qs.append(cur)
+        p2, p1 = p1, cur
+    return [int(round(peak_raw * q / 255.0)) for q in qs]
+
+
 def parse_coach_dump(text: str, pull_time: Optional[datetime] = None) -> Dict[str, Any]:
     """Parse `pf log dump <id>` output from COACH firmware into Force Curve Lab JSON + board meta."""
     now = pull_time or datetime.now()
     header: Dict[str, Any] = {}
     strokes: List[Dict[str, Any]] = []
     any_flags = 0
+    coach_ver = 1
 
     for raw in text.splitlines():
         line = strip_ansi(raw).strip()
@@ -218,13 +246,19 @@ def parse_coach_dump(text: str, pull_time: Optional[datetime] = None) -> Dict[st
             continue
         m = DUMP_HDR_RE.search(line)
         if m:
+            coach_ver = int(m.group(6) or 1)
             header.update({
                 "session_id": int(m.group(1)),
                 "boot_seq": int(m.group(2)),
+                "version": coach_ver,
                 "end_reason": int(m.group(3)),
                 "rower_disc_reason": int(m.group(4), 16),
                 "periph_disc_reason": int(m.group(5), 16),
             })
+            continue
+        if line.endswith(",curve_v2_hex"):
+            coach_ver = 2
+            header["version"] = 2
             continue
         m = DUMP_SUM_RE.search(line)
         if m:
@@ -267,17 +301,23 @@ def parse_coach_dump(text: str, pull_time: Optional[datetime] = None) -> Dict[st
             peak_raw = int(m.group(8))
             drive_ms = int(m.group(10))
             max_pos = int(m.group(11))
+            raw_pts_cnt = int(m.group(12))
             gap_cnt = int(m.group(13))
             interp_cnt = int(m.group(14))
             flags = int(m.group(15), 16)
             curve_hex = m.group(16)
             any_flags |= flags
 
-            raw_pts = decode_curve40(curve_hex, peak_raw)
+            if coach_ver >= 2:
+                raw_pts = decode_curve_dpcm2(bytes.fromhex(curve_hex), peak_raw, raw_pts_cnt)
+                src_label = f"nRF52840 COACH Flash (v2 {len(raw_pts)}pt)"
+            else:
+                raw_pts = decode_curve40(curve_hex, peak_raw)
+                src_label = "nRF52840 COACH Flash (40pt)"
             t_label = (datetime(2000, 1, 1) + timedelta(seconds=rel_sec)).strftime("%H:%M:%S")
             strokes.append({
                 "id": len(strokes) + 1,
-                "source": "nRF52840 COACH Flash (40pt)",
+                "source": src_label,
                 "capturedAt": t_label,
                 "driveMs": drive_ms,
                 "pm5DriveMs": drive_ms,
@@ -467,6 +507,7 @@ def unpack_coach_binary(
 
     strokes: List[Dict[str, Any]] = []
     any_flags = 0
+    coach_ver = int(header.get("version") or 1)
     for i in range(rec_count):
         off = i * 64
         (
@@ -475,11 +516,16 @@ def unpack_coach_binary(
         ) = struct.unpack_from("<HHHHHHHHBBBBBBH", rec_bytes, off)
         curve_u8 = rec_bytes[off + 24 : off + 64]
         any_flags |= flags
-        raw_pts = [int(round(peak_raw * q / 255.0)) for q in curve_u8]
+        if coach_ver >= 2:
+            raw_pts = decode_curve_dpcm2(curve_u8, peak_raw, raw_pts_cnt)
+            src_label = f"nRF52840 COACH BLE Sync (v2 {len(raw_pts)}pt)"
+        else:
+            raw_pts = [int(round(peak_raw * q / 255.0)) for q in curve_u8]
+            src_label = "nRF52840 COACH BLE Sync (40pt)"
         t_label = (datetime(2000, 1, 1) + timedelta(seconds=rel_sec)).strftime("%H:%M:%S")
         strokes.append({
             "id": i + 1,
-            "source": "nRF52840 COACH BLE Sync (40pt)",
+            "source": src_label,
             "capturedAt": t_label,
             "driveMs": drive_ms,
             "pm5DriveMs": drive_ms,

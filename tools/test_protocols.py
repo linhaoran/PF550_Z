@@ -658,11 +658,16 @@ def test_ant_fec_independent_state_and_monotonic_course_rollover():
 def test_force_curve_lab_trace_format_and_html_present():
     import re
 
-    lab_html = TOOLS_DIR / "force_curve_lab.html"
-    assert lab_html.exists(), "tools/force_curve_lab.html missing"
-    src = lab_html.read_text(encoding="utf-8")
-    for marker in ("FC_FRAG ", "FC_POS ", "FC_PM5_HDR ", "FC_PM5_DAT ", "pf curve on", "navigator.serial", "navigator.bluetooth"):
-        assert marker in src, f"Expected marker {marker!r} in force_curve_lab.html"
+    studio_html = TOOLS_DIR / "pf550_studio.html"
+    assert studio_html.exists(), "tools/pf550_studio.html missing"
+    studio_src = (
+        studio_html.read_text(encoding="utf-8")
+        + (TOOLS_DIR / "studio" / "store.js").read_text(encoding="utf-8")
+        + (TOOLS_DIR / "studio" / "curve_lab.js").read_text(encoding="utf-8")
+        + (TOOLS_DIR / "studio" / "device_sync.js").read_text(encoding="utf-8")
+    )
+    for marker in ("FC_FRAG ", "FC_POS ", "FC_PM5_HDR ", "FC_PM5_DAT ", "pf curve on", "'serial' in navigator", "'bluetooth' in navigator"):
+        assert marker in studio_src, f"Expected marker {marker!r} in PF550_Z Studio"
 
     # Verify firmware FC_FRAG + FC_PM5_DAT round-trip math matches pm5_service.c
     raw_pts = [20, 65, 130, 210, 275, 310, 290, 230, 160, 95, 45, 15]
@@ -818,18 +823,20 @@ def test_pm5_force_curve_gap_clear_and_linear_interpolation():
 
 
 def test_rowing_coach_analyzer_and_dashboard_present(tmp_path):
-    """Verify standalone AI Rowing Coach HTML, skill, analyzer extract/index flow."""
+    """Verify unified PF550_Z Studio HTML/JS, workflow guide, skill, analyzer extract/index flow."""
     import importlib.util
     import json
 
     repo = Path(__file__).resolve().parent.parent
-    coach_html = (repo / "tools" / "rowing_coach.html").read_text(encoding="utf-8")
+    studio_html = (repo / "tools" / "pf550_studio.html").read_text(encoding="utf-8")
+    coach_js = (repo / "tools" / "studio" / "coach_view.js").read_text(encoding="utf-8")
     skill_md = (repo / ".agents" / "skills" / "rowing-coach-analysis" / "SKILL.md").read_text(encoding="utf-8")
     analyzer_path = repo / "tools" / "rowing_analyzer.py"
 
-    assert "PF550_Z 划船 AI 复盘教练" in coach_html
-    assert "reports_bundle.js" in coach_html
-    assert "generativelanguage.googleapis.com" in coach_html
+    assert "PF550_Z Studio" in studio_html
+    assert "reports_bundle.js" in studio_html
+    assert "coachGuideCard" in studio_html and "G:\\我的云端硬盘\\中转\\划船机\\" in studio_html
+    assert "generativelanguage.googleapis.com" in coach_js
     assert "rowing-coach-analysis" in skill_md
 
     spec = importlib.util.spec_from_file_location("rowing_analyzer", analyzer_path)
@@ -954,15 +961,19 @@ def test_ble_sync_binary_unpack_crc32_and_8s_countdown():
     repo = Path(__file__).resolve().parent.parent
     sync_c = (repo / "src" / "ble_sync.c").read_text(encoding="utf-8")
     fl_c = (repo / "src" / "flight_log.c").read_text(encoding="utf-8")
-    coach_html = (repo / "tools" / "rowing_coach.html").read_text(encoding="utf-8")
+    studio_all = (
+        (repo / "tools" / "pf550_studio.html").read_text(encoding="utf-8")
+        + (repo / "tools" / "studio" / "store.js").read_text(encoding="utf-8")
+        + (repo / "tools" / "studio" / "device_sync.js").read_text(encoding="utf-8")
+    )
     assert "SYNC_EXIT_WARN_MS         8000u" in sync_c
     assert "SYNC_MODE2_STOP_DELAY_MS  30000u" in sync_c
     assert "SYNC_MODE3_IDLE_DELAY_MS  60000u" in sync_c
     assert "SYNC_REARM_COOLDOWN_MS    1500u" in sync_c
     assert "ATT MTU too small" in sync_c
     assert "stop rowing before CLEAR" in fl_c
-    assert "PF550-Sync" in coach_html and "btnBleHoldConn" in coach_html and "btnBleExitNow" in coach_html
-    assert "crc32Ieee" in coach_html and "let hr = +(m.hr || 0);" in coach_html
+    assert "PF550-Sync" in studio_all and "btnBleHoldConn" in studio_all and "btnBleExitNow" in studio_all
+    assert "crc32Ieee" in studio_all and "let hr = +(m.hr || 0);" in studio_all
 
     spec = importlib.util.spec_from_file_location("pull_board", repo / "tools" / "pull_board.py")
     pb = importlib.util.module_from_spec(spec)
@@ -1003,3 +1014,133 @@ def test_ble_sync_binary_unpack_crc32_and_8s_countdown():
     assert len(obj["strokes"]) == 2
     assert obj["strokes"][1]["meta"]["hr"] == 148
     assert max(obj["strokes"][1]["rawPts"]) == 740
+
+
+def test_coach_v2_dpcm2_78pt_codec_and_v1_compat(tmp_path):
+    """Verify COACH v2 64B 2nd-order 4-bit DPCM2 (up to 78 pts) round-trip + v1 compat + board_session extract."""
+    import importlib.util
+    import json
+    import math
+    import struct
+    import zlib
+
+    repo = Path(__file__).resolve().parent.parent
+    fl_c = (repo / "src" / "flight_log.c").read_text(encoding="utf-8")
+    sync_js = (repo / "tools" / "studio" / "device_sync.js").read_text(encoding="utf-8")
+    assert "#define FL_COACH_VERSION       2u" in fl_c
+    assert "#define FL_COACH_DPCM2_MAX_PTS 78u" in fl_c
+    assert "-18, -9, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 9, 18" in fl_c
+    assert "-18, -9, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 9, 18" in sync_js
+
+    lut = (-18, -9, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 9, 18)
+
+    # Exact integer encoder matching src/flight_log.c coach_finalize_curve_locked()
+    def encode_dpcm2(raw_pts):
+        peak = max(raw_pts)
+        raw_cnt = len(raw_pts)
+        n_pts = min(raw_cnt, 78)
+        if raw_cnt <= 78:
+            q_buf = [min(255, (v * 255 + peak // 2) // peak) for v in raw_pts]
+        else:
+            denom = n_pts - 1
+            q_buf = []
+            for i in range(n_pts):
+                num = i * (raw_cnt - 1)
+                i0 = num // denom
+                rem = num % denom
+                i1 = i0 + 1 if i0 + 1 < raw_cnt else i0
+                v = (raw_pts[i0] * (denom - rem) + raw_pts[i1] * rem + denom // 2) // denom
+                q_buf.append(min(255, (v * 255 + peak // 2) // peak))
+        out = bytearray(40)
+        out[0] = q_buf[0]
+        out[1] = q_buf[1]
+        p2, p1 = q_buf[0], q_buf[1]
+        for i in range(2, n_pts):
+            pred = max(0, min(255, 2 * p1 - p2))
+            target = q_buf[i]
+            best_nib, best_err, best_val = 8, 1000, pred
+            for nib, step in enumerate(lut):
+                cand = max(0, min(255, pred + step))
+                err = abs(cand - target)
+                if err < best_err:
+                    best_err, best_nib, best_val = err, nib, cand
+                    if err == 0:
+                        break
+            k = i - 2
+            b_idx = 2 + (k >> 1)
+            if (k & 1) == 0:
+                out[b_idx] = best_nib
+            else:
+                out[b_idx] |= (best_nib << 4)
+            p2, p1 = p1, best_val
+        return peak, bytes(out)
+
+    # 1) 73-pt realistic double-hump stroke (native 1:1 <= 78 pts)
+    raw_73 = [
+        int(95 + 625 * (i / 21.0)) if i < 21 else
+        (720 - int((i - 21) * 7.5) if i < 27 else
+         (675 + int((i - 27) * 7.5) if i < 33 else
+          max(70, 720 - (i - 33) * 16)))
+        for i in range(73)
+    ]
+    pk73, b73 = encode_dpcm2(raw_73)
+
+    # 2) 80-pt long stroke (> 78 -> resampled to 78 pts)
+    raw_80 = [int(80 + 680 * math.sin(math.pi * i / 79.0)) for i in range(80)]
+    pk80, b80 = encode_dpcm2(raw_80)
+
+    spec = importlib.util.spec_from_file_location("pull_board", repo / "tools" / "pull_board.py")
+    pb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pb)
+
+    rec1 = struct.pack("<HHHHHHHHBBBBBBH", 3, 12, 185, 123, pk73, 490, 610, 1120, 21, 145, 129, 73, 0, 0, 0x0017) + b73
+    rec2 = struct.pack("<HHHHHHHHBBBBBBH", 6, 24, 192, 121, pk80, 510, 640, 1140, 21, 148, 129, 80, 0, 0, 0x0017) + b80
+    payload = rec1 + rec2
+    dcrc = zlib.crc32(payload) & 0xFFFFFFFF
+
+    hdr_wo_crc = struct.pack(
+        "<IIIHHHHHHHBBBBBBIIHHHHBBHII",
+        0x50464331, 9, 16, 2, 0, 600, 2500, 220, 188, 195, 147, 168, 70, 32, 0, 0,
+        12000, 11900, 0, 0, 0, 2, 0, 0, 0, (0 | (129 << 16)), dcrc,
+    )
+    hdr64 = hdr_wo_crc + struct.pack("<I", zlib.crc32(hdr_wo_crc) & 0xFFFFFFFF)
+
+    obj = pb.unpack_coach_binary(hdr64, payload, 2, dcrc)
+    assert obj["board_session"]["version"] == 2
+    s1_pts = obj["strokes"][0]["rawPts"]
+    s2_pts = obj["strokes"][1]["rawPts"]
+    assert len(s1_pts) == 73
+    assert len(s2_pts) == 78
+    rmse_pct = math.sqrt(sum(((a - b) / pk73 * 100.0) ** 2 for a, b in zip(raw_73, s1_pts)) / 73.0)
+    assert rmse_pct < 0.25
+    # Verify exact mid-stroke dip preserved without shaving
+    gt_dip = (max(raw_73) - min(raw_73[22:32])) / max(raw_73) * 100.0
+    rec_dip = (max(s1_pts) - min(s1_pts[22:32])) / max(s1_pts) * 100.0
+    assert abs(gt_dip - rec_dip) < 0.4
+
+    # Verify USB text dump parser handles ver=2 + curve_v2_hex
+    dump_v2 = f"""
+=== COACH Session #9 (Boot #16, end=0, rowerDisc=0x00, periphDisc=0x00, ver=2) ===
+Summary: 2500m | 600s | 220 strokes | avgW=188 | cal=195 | HR=147/168 | drag=129 | rx=12000 tx=11900 drop=0/0 skip=0 | gapS=0 interpP=0
+Faults : [OK] | minDrx=70 | maxStrokeDt=3.2s | records=1
+sec,m,W,pace,spm,hr,drag,peak,avg,driveMs,maxPos,rawPts,gap,interp,flags,curve_v2_hex
+3,12,185,123,21,145,129,{pk73},490,610,1120,73,0,0,0x0017,{b73.hex()}
+=== END COACH Session #9 ===
+"""
+    parsed_v2 = pb.parse_coach_dump(dump_v2)
+    assert parsed_v2["board_session"]["version"] == 2
+    assert parsed_v2["strokes"][0]["rawPts"] == s1_pts
+
+    # Verify rowing_analyzer.extract_session_report() natively populates board_session & firmware_health
+    spec_ra = importlib.util.spec_from_file_location("rowing_analyzer", repo / "tools" / "rowing_analyzer.py")
+    ra = importlib.util.module_from_spec(spec_ra)
+    spec_ra.loader.exec_module(ra)
+    ble_json = tmp_path / "pf550_ble_B016_S009_20261226_180000.json"
+    obj["board_session"]["fw_version"] = "FW   : PF550_Z v3.4.2 [COACH]"
+    ble_json.write_text(json.dumps(obj), encoding="utf-8")
+    rep = ra.extract_session_report(ble_json)
+    assert rep["session_id"] == "20261226_B016_S009"
+    assert rep["summary"]["calories"] == 195
+    assert rep["firmware_health"]["available"] is True
+    assert rep["firmware_health"]["health_grade"] == "EXCELLENT"
+    assert rep["firmware_health"]["fw_version"] == "PF550_Z v3.4.2 [COACH]"

@@ -16,6 +16,7 @@
 #endif
 
 #include "app_config.h"
+#include "pf550_ver_info.h"
 #include "dual_adv.h"
 #include "pf550_service.h"
 #include "pm5_service.h"

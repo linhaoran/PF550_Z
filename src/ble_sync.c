@@ -1,5 +1,6 @@
 #include "ble_sync.h"
 #include "app_config.h"
+#include "pf550_ver_info.h"
 #include "dual_adv.h"
 #include "flight_log.h"
 

@@ -1,5 +1,6 @@
 #include "flight_log.h"
 #include "app_config.h"
+#include "pf550_ver_info.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -30,12 +31,14 @@ LOG_MODULE_REGISTER(flight_log, LOG_LEVEL_INF);
 #define FL_MAX_RAM_SAMPLES    1408u       /* 1408 * 16 B = 22,528 B (22 KB -> 117 min @ 5s) */
 #define FL_MAX_SESS_PAGES     6u          /* 6 * 4096 = 24,576 B >= 64 + 22,528 B */
 
-#define FL_COACH_MAGIC        0x50464331u /* "PFC1" (COACH 64B/stroke force-curve session) */
-#define FL_COACH_VERSION      1u
-#define FL_COACH_PAGES        (FL_B1_PAGES + FL_B2_PAGES) /* 20 + 12 = 32 pages (128 KB) */
-#define FL_COACH_CURVE_PTS    40u
-#define FL_COACH_MAX_STROKES  640u        /* 640 * 64 B = 40,960 B (40 KB -> ~7,000m / 32 min) */
-#define FL_COACH_MAX_SESS_PGS 11u         /* 11 * 4096 = 45,056 B >= 64 + 40,960 B */
+#define FL_COACH_MAGIC         0x50464331u /* "PFC1" (COACH 64B/stroke force-curve session) */
+#define FL_COACH_VERSION_V1    1u          /* v1: 40-pt linear uint8 curve (legacy read-compat) */
+#define FL_COACH_VERSION       2u          /* v2: 2nd-order 4-bit DPCM2 (up to 78 pts in 40B) */
+#define FL_COACH_PAGES         (FL_B1_PAGES + FL_B2_PAGES) /* 20 + 12 = 32 pages (128 KB) */
+#define FL_COACH_CURVE_BYTES   40u
+#define FL_COACH_DPCM2_MAX_PTS 78u         /* 2B (y0, y1) + 38B (76 x 4-bit residuals) = 78 pts */
+#define FL_COACH_MAX_STROKES   640u        /* 640 * 64 B = 40,960 B (40 KB -> ~7,000m / 32 min) */
+#define FL_COACH_MAX_SESS_PGS  11u         /* 11 * 4096 = 45,056 B >= 64 + 40,960 B */
 #define FL_CURVE_MAX_PTS      128u
 #define FL_CURVE_MISSING_VAL  0xFFFFu
 
@@ -72,7 +75,8 @@ struct fl_sample {
 };
 BUILD_ASSERT(sizeof(struct fl_sample) == 16u, "fl_sample must be 16B");
 
-/* 64-byte per-stroke telemetry + 40-point normalized force curve (COACH profile)
+/* 64-byte per-stroke telemetry + 40B encoded force curve (COACH profile)
+ * v1: 40 x uint8 resampled points; v2: 2nd-order 4-bit DPCM2 (up to 78 points).
  * Exact divisor of 4096B Flash page & 512B IO buffer -> zero cross-page struct split. */
 struct fl_coach_stroke {
 	uint16_t rel_sec;
@@ -90,7 +94,7 @@ struct fl_coach_stroke {
 	uint8_t  gap_cnt;
 	uint8_t  interp_cnt;
 	uint16_t flags;
-	uint8_t  curve[FL_COACH_CURVE_PTS];
+	uint8_t  curve[FL_COACH_CURVE_BYTES];
 };
 BUILD_ASSERT(sizeof(struct fl_coach_stroke) == 64u, "fl_coach_stroke must be 64B");
 
@@ -634,7 +638,8 @@ static bool coach_verify_session(const struct coach_fa *cf, uint8_t start_page,
 	if (coach_fa_read(cf, start_page, 0u, &h, sizeof(h)) != 0) {
 		return false;
 	}
-	if (h.magic != FL_COACH_MAGIC || h.version != FL_COACH_VERSION ||
+	if (h.magic != FL_COACH_MAGIC ||
+	    (h.version != FL_COACH_VERSION_V1 && h.version != FL_COACH_VERSION) ||
 	    h.sample_count > FL_COACH_MAX_STROKES) {
 		return false;
 	}
@@ -879,17 +884,80 @@ static void coach_finalize_curve_locked(uint32_t now_ms)
 	rec.interp_cnt = interp_cnt;
 	rec.flags = sflags;
 
-	/* Evenly resample raw_cnt points -> 40 uint8 points normalized to peak_raw (0..255) */
-	const uint32_t denom = FL_COACH_CURVE_PTS - 1u; /* 39 */
-	for (uint8_t i = 0u; i < FL_COACH_CURVE_PTS; i++) {
-		uint32_t num = (uint32_t)i * (uint32_t)(raw_cnt - 1u);
-		uint8_t i0 = (uint8_t)(num / denom);
-		uint32_t rem = num % denom;
-		uint8_t i1 = (i0 + 1u < raw_cnt) ? (uint8_t)(i0 + 1u) : i0;
-		uint32_t v = ((uint32_t)fl_c_buf[i0] * (denom - rem) +
-			      (uint32_t)fl_c_buf[i1] * rem + denom / 2u) / denom;
-		uint32_t q = (v * 255u + peak_raw / 2u) / peak_raw;
-		rec.curve[i] = (uint8_t)(q > 255u ? 255u : q);
+	/* Non-uniform 16-level 2nd-order DPCM residual table on normalized 0..255 scale:
+	 * exact 1:1 coverage for |d2| <= 5 (~99% of real rowing samples) + steep catch leaps. */
+	static const int8_t dpcm2_lut[16] = {
+		-18, -9, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 9, 18
+	};
+
+	/* Encode up to 78 points into 40B via closed-loop 2nd-order 4-bit DPCM2:
+	 * curve[0]=q[0], curve[1]=q[1], curve[2..39]=76 packed 4-bit residuals (low nibble first).
+	 * Preserves 1:1 native sampling for <=78 pts; linearly caps >78 pts to 78 pts. */
+	uint8_t n_pts = raw_cnt <= FL_COACH_DPCM2_MAX_PTS ? raw_cnt : FL_COACH_DPCM2_MAX_PTS;
+	uint8_t q_buf[FL_COACH_DPCM2_MAX_PTS];
+	if (raw_cnt <= FL_COACH_DPCM2_MAX_PTS) {
+		for (uint8_t i = 0u; i < n_pts; i++) {
+			uint32_t q = ((uint32_t)fl_c_buf[i] * 255u + (uint32_t)peak_raw / 2u) / (uint32_t)peak_raw;
+			q_buf[i] = (uint8_t)(q > 255u ? 255u : q);
+		}
+	} else {
+		const uint32_t denom = (uint32_t)(n_pts - 1u);
+		for (uint8_t i = 0u; i < n_pts; i++) {
+			uint32_t num = (uint32_t)i * (uint32_t)(raw_cnt - 1u);
+			uint8_t i0 = (uint8_t)(num / denom);
+			uint32_t rem = num % denom;
+			uint8_t i1 = (i0 + 1u < raw_cnt) ? (uint8_t)(i0 + 1u) : i0;
+			uint32_t v = ((uint32_t)fl_c_buf[i0] * (denom - rem) +
+				      (uint32_t)fl_c_buf[i1] * rem + denom / 2u) / denom;
+			uint32_t q = (v * 255u + (uint32_t)peak_raw / 2u) / (uint32_t)peak_raw;
+			q_buf[i] = (uint8_t)(q > 255u ? 255u : q);
+		}
+	}
+
+	rec.curve[0] = q_buf[0];
+	rec.curve[1] = q_buf[1];
+	int32_t p2 = (int32_t)q_buf[0];
+	int32_t p1 = (int32_t)q_buf[1];
+	for (uint8_t i = 2u; i < n_pts; i++) {
+		int32_t pred = 2 * p1 - p2;
+		if (pred < 0) {
+			pred = 0;
+		} else if (pred > 255) {
+			pred = 255;
+		}
+		int32_t target = (int32_t)q_buf[i];
+		uint8_t best_nib = 8u; /* dpcm2_lut[8] == 0 */
+		int32_t best_err = 1000;
+		int32_t best_val = pred;
+		for (uint8_t nib = 0u; nib < 16u; nib++) {
+			int32_t cand = pred + (int32_t)dpcm2_lut[nib];
+			if (cand < 0) {
+				cand = 0;
+			} else if (cand > 255) {
+				cand = 255;
+			}
+			int32_t err = cand - target;
+			if (err < 0) {
+				err = -err;
+			}
+			if (err < best_err) {
+				best_err = err;
+				best_nib = nib;
+				best_val = cand;
+				if (err == 0) {
+					break;
+				}
+			}
+		}
+		uint8_t k = (uint8_t)(i - 2u);
+		uint8_t byte_idx = (uint8_t)(2u + (k >> 1));
+		if ((k & 1u) == 0u) {
+			rec.curve[byte_idx] = best_nib;
+		} else {
+			rec.curve[byte_idx] |= (uint8_t)(best_nib << 4);
+		}
+		p2 = p1;
+		p1 = best_val;
 	}
 
 	ram_strokes[live.head] = rec;
@@ -1987,12 +2055,12 @@ int flight_log_shell_events(const struct shell *sh, size_t max_count)
 static void print_coach_stroke_line(const struct shell *sh, const struct fl_coach_stroke *st)
 {
 	static const char hex_dig[] = "0123456789abcdef";
-	char hex[FL_COACH_CURVE_PTS * 2u + 1u];
-	for (uint8_t j = 0u; j < FL_COACH_CURVE_PTS; j++) {
+	char hex[FL_COACH_CURVE_BYTES * 2u + 1u];
+	for (uint8_t j = 0u; j < FL_COACH_CURVE_BYTES; j++) {
 		hex[j * 2u]      = hex_dig[st->curve[j] >> 4];
 		hex[j * 2u + 1u] = hex_dig[st->curve[j] & 0x0Fu];
 	}
-	hex[FL_COACH_CURVE_PTS * 2u] = '\0';
+	hex[FL_COACH_CURVE_BYTES * 2u] = '\0';
 
 	shell_print(sh, "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,0x%04x,%s",
 		    st->rel_sec, st->meters, st->watts, st->pace_s, st->spm, st->hr,
@@ -2078,8 +2146,9 @@ int flight_log_shell_dump(const struct shell *sh, const char *arg1, const char *
 
 		char fstr[80];
 		format_fault_mask(fmask, fstr, sizeof(fstr));
-		shell_print(sh, "=== LIVE COACH RAM Buffer (%u strokes, faults=[%s]) ===", cnt, fstr);
-		shell_print(sh, "sec,m,W,pace,spm,hr,drag,peak,avg,driveMs,maxPos,rawPts,gap,interp,flags,curve40hex");
+		shell_print(sh, "=== LIVE COACH RAM Buffer (%u strokes, ver=%u, faults=[%s]) ===",
+			    cnt, FL_COACH_VERSION, fstr);
+		shell_print(sh, "sec,m,W,pace,spm,hr,drag,peak,avg,driveMs,maxPos,rawPts,gap,interp,flags,curve_v2_hex");
 		for (uint16_t i = 0; i < cnt; i++) {
 			struct fl_coach_stroke st = ram_strokes[(start + i) % FL_COACH_MAX_STROKES];
 			print_coach_stroke_line(sh, &st);
@@ -2125,16 +2194,17 @@ int flight_log_shell_dump(const struct shell *sh, const char *arg1, const char *
 	uint16_t int_p = (uint16_t)(h.reserved2 & 0xFFFFu);
 	uint8_t  avg_d = (uint8_t)((h.reserved2 >> 16) & 0xFFu);
 
-	shell_print(sh, "=== COACH Session #%u (Boot #%u, end=%u, rowerDisc=0x%02x, periphDisc=0x%02x) ===",
+	shell_print(sh, "=== COACH Session #%u (Boot #%u, end=%u, rowerDisc=0x%02x, periphDisc=0x%02x, ver=%u) ===",
 		    h.session_id, h.boot_seq, h.end_reason,
-		    h.rower_disc_reason, h.periph_disc_reason);
+		    h.rower_disc_reason, h.periph_disc_reason, h.version);
 	shell_print(sh, "Summary: %um | %us | %u strokes | avgW=%u | cal=%u | HR=%u/%u | drag=%u | rx=%u tx=%u drop=%u/%u skip=%u | gapS=%u interpP=%u",
 		    h.meters, h.duration_s, h.strokes, h.avg_watts, h.cal, h.avg_hr, h.max_hr, avg_d,
 		    h.rx_total, h.tx_total, h.row_drops, h.aux_drops, h.pf550_skips, gap_s, int_p);
 	shell_print(sh, "Faults : [%s] | minDrx=%u | maxStrokeDt=%u.%us | records=%u%s",
 		    fstr, h.min_drx, h.max_stroke_dt_ds / 10u, h.max_stroke_dt_ds % 10u,
 		    h.sample_count, h.samples_wrapped ? " (wrapped)" : "");
-	shell_print(sh, "sec,m,W,pace,spm,hr,drag,peak,avg,driveMs,maxPos,rawPts,gap,interp,flags,curve40hex");
+	shell_print(sh, "sec,m,W,pace,spm,hr,drag,peak,avg,driveMs,maxPos,rawPts,gap,interp,flags,%s",
+		    h.version == FL_COACH_VERSION ? "curve_v2_hex" : "curve40hex");
 
 	uint8_t cur_pg = (uint8_t)found_pg;
 	uint32_t pg_off = sizeof(struct fl_sess_hdr);

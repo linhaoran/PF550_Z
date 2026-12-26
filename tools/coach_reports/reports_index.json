@@ -1,7 +1,27 @@
 {
-  "updated_at": "2026-12-26T13:05:12",
-  "count": 3,
+  "updated_at": "2026-12-26T19:53:04",
+  "count": 4,
   "reports": [
+    {
+      "file": "report_20261226_B018_S001.json",
+      "session_id": "20261226_B018_S001",
+      "date": "2026-12-26",
+      "time_range": "00:00:00 – 00:08:17",
+      "distance_m": 1998,
+      "duration_str": "8:21",
+      "stroke_count": 178,
+      "avg_watts": 182.0,
+      "avg_pace_str": "2:05",
+      "avg_spm": 20.9,
+      "avg_hr": 103.0,
+      "watts_per_hr": 1.77,
+      "smooth_rate_pct": 80.9,
+      "overall_score": 83,
+      "ai_engine": "AGY Coach (Strict)",
+      "headline": "2000m 起步拖沓、加力抢背未除，别被虚高负配速骗了",
+      "fw_grade": "EXCELLENT",
+      "gap_strokes": 1
+    },
     {
       "file": "report_20261226_B014_S001.json",
       "session_id": "20261226_B014_S001",
@@ -18,7 +38,7 @@
       "smooth_rate_pct": 86.4,
       "overall_score": 94,
       "ai_engine": "AGY Coach",
-      "headline": "5000m 强力负配速完赛，光滑率飙升至 86.4%",
+      "headline": "5000m 教科书负配速，光滑率飙升至 86.4%",
       "fw_grade": "EXCELLENT",
       "gap_strokes": 3
     },

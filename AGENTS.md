@@ -28,7 +28,7 @@ This file defines mandatory project-level rules for AI coding agents working in 
   - `PROD` board: daily rower board; never push/merge to `main` or flash `PROD` unless explicitly requested by the user.
 - **Dual Log Profiles** (`Kconfig` `PF550_LOG_PROFILE`):
   - `DEBUG` (`boards/log_debug.conf`): 80 KB 5s snapshots + 48 KB fault vault + `INF` logs.
-  - `COACH` (`boards/log_coach.conf`): 128 KB unified 64B/stroke (40-pt force curve) blackbox + light debug (`WRN/ERR`).
+  - `COACH` (`boards/log_coach.conf`): 128 KB unified 64B/stroke (v2 2nd-order 4-bit DPCM2 up to 78-pt force curve, v1 40-pt read-compat) blackbox + light debug (`WRN/ERR`).
   - Whenever modifying `src/flight_log.c` or `src/main.c`, verify BOTH `-LogProfile coach` and `-LogProfile debug` compile cleanly with zero warnings, and run `.\tools\dev.ps1 test-unit`.
 - **Windows GBK Locale Safety**: Keep `PYTHONUTF8=1` and `PYTHONIOENCODING=utf-8` set in `tools/dev.ps1` `Invoke-Build` so Zephyr's `list_boards.py` never fails on Chinese Windows terminals.
 

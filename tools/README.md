@@ -10,9 +10,9 @@
 | --- | --- |
 | `dev.ps1` | 统一 PowerShell 入口（编译 / UF2 校验 / 自动刷机 / 串口监视 / PC 蓝牙自动化测试 / 协议单测） |
 | `serial_monitor.py` | 智能 USB-C 串口日志监视器（自动识别 `VID=0x2FE3`、掉线/重启/重刷自动重连、毫秒时间戳、彩色分级、正则过滤、自动保存纯净 UTF-8 日志到 `logs/`、退出时输出诊断汇总） |
-| `force_curve_lab.html` | PC 端单页力曲线诊断实验室（通过 `.\tools\dev.ps1 lab` 本地启动）：支持 **Web Serial 直连串口（方案 3）**、**Web Bluetooth 直连 PF-R550 / PM5（方案 1 & 2）**、**离线导入 `.json`/`.csv`/`.log`**，实时叠加对比表头原始点 / ErgData `0x003D` / 可调强平滑 / 手柄位移轴与分片完整性体检 |
+| `pf550_studio.html` + `studio/` | 统一单入口 Web 工作台（通过 `.\tools\dev.ps1 studio` 启动，默认落 **🔬 力曲线实验室**）：集 **🔬 力曲线逐桨实验室**、**📡 设备与日志采集（`PF550-Sync` 无线蓝牙拉取 + Web Serial 串口终端 + BLE 旁路 + 统一导入）** 与 **🏆 AI 复盘教练（单场/趋势 + 操作流指引 + Gemini 直连）** 于一体，共享同一会话库 |
 | `ble_verify.py` | Windows PC 端蓝牙三路自动化验证器（基于 `bleak`）：扫描三路 MAC 唯一性、断言三路 GATT 严格隔离、逐字节解析实时报文（`0x00FE` / `0x0140` / PM5 `0x0080` + `0x003D` + CSAFE / 标准 SIG FTMS `0x2AD1` + `0x2AD9`）、三路并发压力测试，输出 JSON 报告 |
-| `test_protocols.py` | 离线 `pytest` 单元测试（15 项）：校验 PF-R550 / PM5 Mux & 0.1s 平均配速 / 完训帧匹配 / CSAFE 转义与异或校验 / SIG FTMS `0x2AD1`（严格 20B）与 `0x2ACC` / UF2 固件基址（`0x00031000`）与 FamilyID（`0xADA52840`） |
+| `test_protocols.py` | 离线 `pytest` 单元测试（26 项）：校验 PF-R550 / PM5 Mux & 0.1s 平均配速 / 完训帧匹配 / CSAFE 转义与异或校验 / SIG FTMS `0x2AD1`（严格 20B）与 `0x2ACC` / COACH v2 DPCM2 78 点编解码与 v1 兼容 / BLE Sync CRC32 / UF2 固件基址（`0x00031000`）与 FamilyID（`0xADA52840`） |
 | `requirements.txt` | 锁定的 Python 依赖（`pyserial` / `bleak` / `pytest`），运行于隔离虚拟环境 `tools/.venv/` |
 
 ---
@@ -113,12 +113,16 @@
 - `pf dump on|off` — 动态开关原始 HEX 报文抓包（平时静默，排障时秒开）
 - `pf curve on|off` — 动态开关力曲线诊断流（每桨输出 `FC_FRAG` 原始分片、`FC_POS` 50Hz 手柄位移轨迹与 `FC_PM5_HDR/DAT` 实发 `0x003D` 点阵，配合 `.\tools\dev.ps1 lab` 实时画图分析）
 
-## 划船 AI 复盘教练 (`rowing_coach.html` + `rowing_analyzer.py`)
+## 统一 Web 工作台 (`pf550_studio.html` + `studio/*.js` + `rowing_analyzer.py`)
 
-独立于硬件采集端 (`force_curve_lab.html`) 的训练复盘与历史趋势展示应用：
+集成实时力曲线实验室、无线/有线硬件采集与 AI 复盘教练的统一单入口 Web 应用：
 
 ```powershell
-# 启动独立 AI 复盘教练看板 (默认 http://127.0.0.1:8766/rowing_coach.html)
+# 启动统一 PF550_Z Studio（默认 http://127.0.0.1:8765/pf550_studio.html#lab）
+.\tools\dev.ps1 studio
+
+# 也可直接跳转到对应 Tab
+.\tools\dev.ps1 lab
 .\tools\dev.ps1 coach
 
 # 免拔插无线蓝牙拉取 PF550-Sync 日志 (或 USB 串口拉取)
@@ -126,5 +130,6 @@
 .\tools\dev.ps1 pull [-Port COM14] [-SessionId N]
 ```
 
-- **AGY 驱动**：项目已内置 `.agents/skills/rowing-coach-analysis/SKILL.md`，直接对 Antigravity 说「分析最新划船日志」即可自动定量分析、生成结构化教练报告并刷新看板。
-- **Gemini API 补充**：看板右上角自带「⚡ 网页直调 Gemini 分析」，可脱离 IDE 直接拖入原始导出文件并生成同格式报告。
+- **共享会话库**：在「📡 设备与日志采集」拉取或录制的场次可直接在「🔬 力曲线实验室」与「🏆 AI 复盘教练」之间无感切换与精查。
+- **AGY 驱动**：项目已内置 `.agents/skills/rowing-coach-analysis/SKILL.md`，直接对 Antigravity 说「分析最新的划船日志」即可自动定量分析、生成结构化教练报告并刷新看板。
+- **Gemini API 补充**：在「🏆 AI 复盘教练」顶部自带「⚡ 网页直调 Gemini 分析」与「📖 AI 复盘操作说明」，支持对当前已拉取场次或本地文件现场生成报告。

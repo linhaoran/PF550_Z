@@ -37,7 +37,7 @@
 | [src/status_led.c](file:///c:/Users/linha/Codex/PF550_Z/src/status_led.c) | 11 态高区分度硬件 PWM 柔光状态蓝灯 |
 | [src/main.c](file:///c:/Users/linha/Codex/PF550_Z/src/main.c) | 主分发循环（`row_frame_q` + `aux_frame_q`）、四路同步 STOP、15m 休眠生命周期、USB Shell (`pf`) |
 | `boards/nice_nano_v2.*` | `nice!nano v2` 板级定义与分区覆盖（保留 Adafruit UF2 + S340 6.1.1，App 基址 `0x00031000`） |
-| [tools/](file:///c:/Users/linha/Codex/PF550_Z/tools/README.md) | 统一开发/烧录/日志/自动化测试脚本 `dev.ps1`、`serial_monitor.py`、`ble_verify.py`、`test_protocols.py`、`force_curve_lab.html`、`rowing_coach.html`、`pull_board.py` |
+| [tools/](file:///c:/Users/linha/Codex/PF550_Z/tools/README.md) | 统一开发/烧录/日志/自动化测试脚本 `dev.ps1`、`serial_monitor.py`、`ble_verify.py`、`test_protocols.py`、`pf550_studio.html`（+ `studio/*.js`）、`pull_board.py`、`rowing_analyzer.py` |
 | [USER_MANUAL.md](file:///c:/Users/linha/Codex/PF550_Z/USER_MANUAL.md) | **完整操作手册**（刷机、双板/双 Profile 切换、设备连接、故障排查、日志导出与 AI 训练分析） |
 | [AGENTS.md](file:///c:/Users/linha/Codex/PF550_Z/AGENTS.md) | Agent 协作与文档同步规范（要求需求/操作变更同步更新 `USER_MANUAL.md`） |
 | [TEST_PLAN.md](file:///c:/Users/linha/Codex/PF550_Z/TEST_PLAN.md) | 完整硬件与桌面分阶段测试手册 |

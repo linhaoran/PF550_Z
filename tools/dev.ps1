@@ -12,9 +12,10 @@
       releases    List all archived local releases in releases/
       flash       Flash UF2 with dual-board safety guard (-Target auto|dev|prod, -Version vX.Y.Z|latest, -Force)
       monitor     Start smart USB-C serial log monitor (auto-detect VID=0x2FE3, auto-reconnect, save logs/)
-      lab         Start local HTTP server and open Force Curve Lab Web App (Web Serial + Web Bluetooth)
-      coach       Start local HTTP server and open AI Rowing Coach Dashboard (tools/rowing_coach.html)
-      pull        Pull offline COACH sessions from nRF52840 USB Flash into coach_reports/
+      studio      Start unified PF550_Z Studio Web App (tools/pf550_studio.html, default #lab)
+      lab         Open PF550_Z Studio directly on Force Curve Lab tab (#lab)
+      coach       Open PF550_Z Studio directly on AI Rowing Coach tab (#coach)
+      pull        Pull offline COACH/DEBUG sessions from nRF52840 USB or BLE (PF550-Sync) into coach_reports/
       test-ble    Run Windows PC BLE automated tri-identity verification (scan/gatt/data/concurrent/all)
       test-unit   Run offline pytest suite (tools\test_protocols.py)
       help        Show usage examples
@@ -23,7 +24,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("setup", "build", "verify", "board", "release", "releases", "flash", "monitor", "lab", "coach", "pull", "test-ble", "test-unit", "help")]
+    [ValidateSet("setup", "build", "verify", "board", "release", "releases", "flash", "monitor", "studio", "lab", "coach", "pull", "test-ble", "test-unit", "help")]
     [string]$Command = "help",
 
     # build / release options
@@ -342,7 +343,7 @@ function Invoke-Verify([string]$TargetUf2 = "") {
     }
 }
 
-function Invoke-Build {
+function Invoke-Build([switch]$ForceReconfigure) {
     if (-not (Test-Path $NrfUtil)) {
         Write-Err "nrfutil not found at $NrfUtil"
         exit 1
@@ -364,9 +365,25 @@ function Invoke-Build {
         Write-Info "Mode: REAL rower passthrough + LogProfile=$($LogProfile.ToUpperInvariant()) (dir=build_$buildTag, conf=$($extraConfs -join ';'))"
     }
 
-    $westArgs = @("west", "build", "-b", "nice_nano_v2", "--no-sysbuild", "-d", $profileBuildDir, $RepoRoot)
-    if ($Pristine) { $westArgs += @("-p", "always") }
-    $westArgs += @("--", ("-DEXTRA_CONF_FILE=" + ($extraConfs -join ";")))
+    $extraConfStr = $extraConfs -join ";"
+    $ninjaFile = Join-Path $profileBuildDir "build.ninja"
+    $cacheFile = Join-Path $profileBuildDir "CMakeCache.txt"
+    $canFastIncremental = $false
+    if (-not $Pristine -and -not $ForceReconfigure -and (Test-Path $ninjaFile) -and (Test-Path $cacheFile)) {
+        $cacheLine = Select-String -Path $cacheFile -Pattern '^EXTRA_CONF_FILE:[^=]*=(.*)$' -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($cacheLine -and ($cacheLine.Matches[0].Groups[1].Value.Trim() -eq $extraConfStr)) {
+            $canFastIncremental = $true
+        }
+    }
+
+    if ($canFastIncremental) {
+        Write-Info "Fast incremental build (reusing CMake cache; Ninja auto-reconfigures on conf/dts/git changes)"
+        $westArgs = @("west", "build", "-d", $profileBuildDir)
+    } else {
+        $westArgs = @("west", "build", "-b", "nice_nano_v2", "--no-sysbuild", "-d", $profileBuildDir, $RepoRoot)
+        if ($Pristine) { $westArgs += @("-p", "always") }
+        $westArgs += @("--", ("-DEXTRA_CONF_FILE=" + $extraConfStr))
+    }
 
     Push-Location $ncsWorkspace
     $prevPyUtf8 = $env:PYTHONUTF8
@@ -488,7 +505,7 @@ function Invoke-Release {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Info "Step 2/3: Building & verifying firmware..."
-    Invoke-Build
+    Invoke-Build -ForceReconfigure
     $vinfo = Invoke-Verify $Uf2Path
 
     Write-Info "Step 3/3: Archiving verified UF2 to releases\$tag ..."
@@ -695,15 +712,15 @@ function Invoke-Monitor {
     exit $LASTEXITCODE
 }
 
-function Invoke-Lab {
+function Invoke-Studio([string]$DefaultTab = "lab") {
     Ensure-Venv
-    $html = Join-Path $ToolsDir "force_curve_lab.html"
+    $html = Join-Path $ToolsDir "pf550_studio.html"
     if (-not (Test-Path $html)) {
-        Write-Err "Force Curve Lab not found at $html"
+        Write-Err "PF550_Z Studio not found at $html"
         exit 1
     }
-    $url = "http://127.0.0.1:$LabPort/force_curve_lab.html"
-    Write-Info "Serving PF550_Z Force Curve Lab at $url (Press Ctrl+C to stop)"
+    $url = "http://127.0.0.1:$LabPort/pf550_studio.html#$DefaultTab"
+    Write-Info "Serving PF550_Z Studio at $url (Press Ctrl+C to stop)"
     if (-not $NoBrowser) {
         Start-Process $url
     }
@@ -711,21 +728,12 @@ function Invoke-Lab {
     exit $LASTEXITCODE
 }
 
+function Invoke-Lab {
+    Invoke-Studio -DefaultTab "lab"
+}
+
 function Invoke-Coach {
-    Ensure-Venv
-    $html = Join-Path $ToolsDir "rowing_coach.html"
-    if (-not (Test-Path $html)) {
-        Write-Err "AI Rowing Coach Dashboard not found at $html"
-        exit 1
-    }
-    $coachPort = if ($PSBoundParameters.ContainsKey("LabPort")) { $LabPort } else { 8766 }
-    $url = "http://127.0.0.1:$coachPort/rowing_coach.html"
-    Write-Info "Serving PF550_Z AI Rowing Coach Dashboard at $url (Press Ctrl+C to stop)"
-    if (-not $NoBrowser) {
-        Start-Process $url
-    }
-    & $VenvPython -m http.server $coachPort --bind 127.0.0.1 --directory $ToolsDir
-    exit $LASTEXITCODE
+    Invoke-Studio -DefaultTab "coach"
 }
 
 function Invoke-Pull {
@@ -781,8 +789,8 @@ Build, Verify & Flash:
 
 Debug & Testing:
   .\tools\dev.ps1 monitor [-Port COM14] [-Cmd "pf ver"] [-Duration 10]
-  .\tools\dev.ps1 lab [-LabPort 8765]            Open Force Curve Lab Web App (Web Serial + Web BLE)
-  .\tools\dev.ps1 coach [-LabPort 8766]          Open AI Rowing Coach Dashboard (training & AI reports)
+  .\tools\dev.ps1 studio [-LabPort 8765]         Open unified PF550_Z Studio Web App (Lab + Device Sync + AI Coach)
+  .\tools\dev.ps1 lab / coach                    Open PF550_Z Studio directly on #lab or #coach tab
   .\tools\dev.ps1 pull [-Ble] [-Events 50] [-AutoHold] [-SessionId N]
                                                  Pull COACH/DEBUG sessions over USB or wireless BLE (PF550-Sync)
   .\tools\dev.ps1 test-unit                      Run offline protocol + UF2 unit tests (pytest)
@@ -800,6 +808,7 @@ switch ($Command) {
     "releases"  { Invoke-Releases }
     "flash"     { Invoke-Flash }
     "monitor"   { Invoke-Monitor }
+    "studio"    { Invoke-Studio -DefaultTab "lab" }
     "lab"       { Invoke-Lab }
     "coach"     { Invoke-Coach }
     "pull"      { Invoke-Pull }
