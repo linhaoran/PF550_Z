@@ -1,7 +1,8 @@
 # PF550_Z 操作手册（刷机 · 版本 · 连接 · 调试 · 日志 · 训练分析）
 
 > 适用硬件：单颗 nRF52840（`nice!nano v2`，Bootloader `0.11.0 + S340 6.1.1`，App 基址 `0x00031000`）  
-> 适用固件：PF550_Z V3.4.2+（支持 `DEBUG` / `COACH` 双日志 Profile 与独立 AI 复盘系统）  
+> 适用固件：PF550_Z V3.4.2+（支持 `DEBUG` / `COACH v2` 双日志 Profile、无线 `PF550-Sync` 与双版本 AI 复盘系统）  
+> 线上 Web 工作台（GitHub Pages HTTPS，手机蓝牙无线拉取 / 力曲线实验室）：https://linhaoran.github.io/PF550_Z/#device  
 > 所有命令默认在仓库根目录 `c:\Users\linha\Codex\PF550_Z` 的 PowerShell 中执行。
 
 ---
@@ -246,21 +247,28 @@ git commit -m "chore: bump version to vX.Y.Z"
 | **板子意外重启** | `pf log events` | 看 `BOOT #N ... rst=0x... [FAULT:MCU_RESET]`，确认是否看门狗（10s WDT）或供电瞬间跌落 |
 | **怀疑 ErgData 力曲线异常/锯齿** | `.\tools\dev.ps1 lab` | 连上串口自动开启 `pf curve on` 实测，核对：<br>• `gap` 与 `interp`：是否蓝牙丢片触发了线性插值<br>• `pm5MaxDiff`：转换误差应为 `0`<br>• 打开页面顶部「放大镜」切 `ErgData 手机比例 (1.5:1)` + `中上段放大`，区分真实生理双峰与传输问题 |
 | **ErgData 完赛未保存或卡住** | `pf stat` / `pf log events` | 确认完赛时出现 `GLOBAL STOP` 与 `PM5 SUMMARY SENT`；若未同步，检查 ErgData 是否订阅 `0x0080` Mux |
-| **三路蓝牙/ANT+ 自动化回归验证** | `.\tools\dev.ps1 test-unit`<br>`.\tools\dev.ps1 test-ble` | `test-unit` 跑 26 项离线协议/UF2/分析器单测；`test-ble` 在 Windows 上自动扫描校验三路 BLE 服务与并发数据（需板子开启 `pf sim on` 或连接真机） |
+| **三路蓝牙/ANT+ 自动化回归验证** | `.\tools\dev.ps1 test-unit`<br>`.\tools\dev.ps1 test-ble` | `test-unit` 跑 27 项离线协议/UF2/分析器/体能同步单测；`test-ble` 在 Windows 上自动扫描校验三路 BLE 服务与并发数据（需板子开启 `pf sim on` 或连接真机） |
 
-### 5.4 统一 Web 工作台：`PF550_Z Studio`（单入口集成三大模块）
+### 5.4 统一 Web 工作台：`PF550_Z Studio`（本地 + GitHub Pages 线上 HTTPS 版）
 
-所有 PC 端实时看曲线、无线/有线拉日志与 AI 复盘已整合为单一入口 [tools/pf550_studio.html](file:///c:/Users/linha/Codex/PF550_Z/tools/pf550_studio.html)：
+所有 PC 端实时看曲线、无线/有线拉日志与 AI 复盘已整合为单一入口 [tools/pf550_studio.html](tools/pf550_studio.html)，同时支持**本地运行**与 **GitHub Pages 线上 HTTPS 访问**：
 
-```powershell
-.\tools\dev.ps1 studio   # 自动启动并打开 http://127.0.0.1:8765/pf550_studio.html#lab（默认落「🔬 力曲线实验室」）
-```
+- **本地完整版（推荐 PC 复盘，自动加载全部历史报告）**：
+  ```powershell
+  .\tools\dev.ps1 studio   # 自动启动并打开 http://127.0.0.1:8765/pf550_studio.html#lab（默认落「🔬 力曲线实验室」）
+  ```
+  *(也兼容 `.\tools\dev.ps1 lab` / `.\tools\dev.ps1 coach`，分别直接打开对应 Tab；不启本地服务直接双击 `tools/pf550_studio.html` 也可离线浏览 `reports_bundle.js`。)*
+- **GitHub Pages 线上 HTTPS 版（推荐手机近距离蓝牙抓包，解决 PC >10m 信号衰减）**：
+  - 仓库已配置 [.github/workflows/pages.yml](.github/workflows/pages.yml)，每次合并推送至 `main` 后约 30 秒自动发布纯静态前端（仅打包 `index.html` / `pf550_studio.html` 与 `studio/*.js`，**自动排除 `tools/coach_reports/` 个人训练数据与固件源码**，保护隐私）。
+  - **在线入口（已强制 HTTPS，原生支持 Web Bluetooth）**：
+    - 蓝牙拉取页（推荐手机「添加到主屏幕」）：`https://linhaoran.github.io/PF550_Z/#device`
+    - 逐桨力曲线实验室：`https://linhaoran.github.io/PF550_Z/#lab`
+  - **手机端浏览器要求**：**Android** 直接使用 Chrome / Edge（首次需授予蓝牙/附近设备权限）；**iPhone (iOS)** 请使用支持 Web Bluetooth 的 **Bluefy – Web BLE Browser** 打开上述链接。
 
-*(也兼容 `.\tools\dev.ps1 lab` / `.\tools\dev.ps1 coach`，分别直接打开对应 Tab。)*
-
-- **默认 Tab 1 — `🔬 力曲线实验室`**：实时查看每一桨力曲线与视觉放大镜（`ErgData 1.5:1` / `1:1` / 纵轴放大 / 红蓝差值带 / 峰谷标注 / 分片体检表），并内置**理想基准曲线（Benchmark）对比**（支持「经典圆拱单峰 / 前驱饱满型 / 有氧稳态型」3 种模板、「按峰值 / 按均力等功」双对齐方式、±5% 理想通道带、理想贴合度定量卡片与「相对理想偏差」辅助图）；顶部快捷栏可直接连串口实时抓包、切换数据集或一键跳转蓝牙拉取。
+三大功能 Tab 一览：
+- **默认 Tab 1 — `🔬 力曲线实验室`**：实时查看每一桨力曲线与视觉放大镜（`ErgData 1.5:1` / `1:1` / 纵轴放大 / 红蓝差值带 / 峰谷标注 / 分片体检表），支持**横轴同步显示采样点序 + 10% 细粒度进度百分比**（鼠标悬停同步显示精确进度 %），并内置**理想基准曲线（Benchmark）对比**（支持「经典圆拱单峰 / 前驱饱满型 / 有氧稳态型」3 种模板、「按峰值 / 按均力等功」双对齐方式、±5% 理想通道带、理想贴合度定量卡片与「相对理想偏差」辅助图）；顶部快捷栏可直接连串口实时抓包、切换数据集或一键跳转蓝牙拉取。
 - **Tab 2 — `📡 设备与日志采集`**：所有硬件入口收口于此——包含 `PF550-Sync` 无线蓝牙拉取板载黑匣子（带全局 8 秒倒计时横幅）、USB 串口交互终端（`pf curve on/off`、`pf sim`、`pf stat`、`pf log events`）、BLE PF-R550 / PM5 旁路直连与统一本地文件导入。
-- **Tab 3 — `🏆 AI 复盘教练`**：共享同一会话库，包含单场深度复盘、多场历史趋势、内置「📖 AI 复盘操作说明」（Google Drive 归档路径与反传指引）与网页直调 Gemini API。
+- **Tab 3 — `🏆 AI 复盘教练`**：共享同一会话库，包含**常规 / 严肃双版本 Tab 切换**、单场深度复盘、多场历史趋势、内置「📖 AI 复盘操作说明」（Google Drive 归档路径与反传指引）与网页直调 Gemini API（支持一次生成双版本）。
 
 ---
 
@@ -293,9 +301,11 @@ git commit -m "chore: bump version to vX.Y.Z"
 .\tools\dev.ps1 studio
 ```
 
-**手机端近距离无线拉取（解决 PC 距离 >10m 扫不到信号的问题）**：
-- 仓库已配置 [.github/workflows/pages.yml](file:///c:/Users/linha/Codex/PF550_Z/.github/workflows/pages.yml)，自动将纯前端 `PF550_Z Studio`（仅含 `pf550_studio.html` 与 `studio/*.js`，自动排除 `tools/coach_reports/` 个人训练数据）发布到带 HTTPS 的 GitHub Pages：`https://linhaoran.github.io/PF550_Z/#device`。
-- **Android 手机**使用 **Chrome / Edge** 打开该地址（可「添加到主屏幕」），走到划船机旁连接 `PF550-Sync` → 「⬇ 拉取全部场次」 → 「💾 导出原始 JSON 存档」，将下载的 `pf550_ble_*.json` 分享保存到 Google Drive `中转/划船机/` 即可自动同步回 PC。
+**手机端近距离无线拉取（GitHub Pages 线上版，解决 PC >10m 扫不到信号的问题）**：
+- `nice!nano v2` 室内隔墙/水箱遮挡有效距离约 8–12m；当 PC 距划船机超过 10m 搜不到 `PF550-Sync` 时，直接用手机打开线上 HTTPS 页面 `https://linhaoran.github.io/PF550_Z/#device`（部署流程见 5.4 节与 [.github/workflows/pages.yml](.github/workflows/pages.yml)）：
+  1. **Android 手机**用 **Chrome / Edge**（建议「添加到主屏幕」；iPhone 用 **Bluefy**）走到划船机旁 1–3 米内；
+  2. 点击 **「🔌 连接 PF550-Sync」** → **「⬇ 拉取全部场次」** → **「💾 导出原始 JSON 存档」**，得到 `pf550_ble_*.json`；
+  3. 直接把该 `.json` 分享保存到手机 **Google Drive App → `中转/划船机/`**，PC 端 `G:\我的云端硬盘\中转\划船机\` 自动同步到位即可分析。
 
 ### 6.2 方式二：USB 串口一键拉取（`COACH` 版）
 
@@ -352,15 +362,38 @@ git commit -m "chore: bump version to vX.Y.Z"
    - 项目已配置专属 Skill：[rowing-coach-analysis](file:///c:/Users/linha/Codex/PF550_Z/.agents/skills/rowing-coach-analysis/SKILL.md)。
    - 将无线拉取的 `pf550_ble_*.json`（或串口录制的 `pf550_curves_*.json` + `pf550_serial_*.log`）放入 `G:\我的云端硬盘\中转\划船机\`（或执行完 `.\tools\dev.ps1 pull -Ble`）后，直接对 Antigravity 说：
      > **「分析最新的划船日志」**
-   - AGY 会自动执行 `rowing_analyzer.py` 精确计算全部定量指标、对比历史场次、**同时生成「常规教练版（`standard`）」与「严肃教练版（`strict`）」两版点评**写入 `tools/coach_reports/report_*.json` 并重建 `reports_bundle.js`——**刷新浏览器页面即可直接切换查看双版本报告**。
-   - **可选：接入 Intervals.icu + Garmin 全景体能/恢复上下文**：将本地密钥填入已加入 `.gitignore` 的 [tools/.secrets.local.json](file:///c:/Users/linha/Codex/PF550_Z/tools/.secrets.local.json)（模板见 [tools/secrets.example.json](file:///c:/Users/linha/Codex/PF550_Z/tools/secrets.example.json)）：
-     - 首次运行 `.\tools\dev.ps1 wellness-init`（默认回溯 5 年全量运动 + Intervals.icu 多年体能/健康曲线 + Garmin 官方个人 API 多年活动/Body Battery/90 天深睡分期，支持断点续传）生成 `logs/wellness_history.json` 与长期基线 `logs/wellness_baseline.json`；
-     - 日常可运行 `.\tools\dev.ps1 wellness` 本地刷新，或将 [tools/gas_wellness_sync.gs](file:///c:/Users/linha/Codex/PF550_Z/tools/gas_wellness_sync.gs) 部署到 Google Apps Script 实现 24/7 云端定时自动更新至 `G:\我的云端硬盘\中转\划船机\wellness\`（增量维护 `wellness_context.json` / `wellness_history.json` / `wellness_baseline.json`），AGY 分析划船日志时会自动优先读取最新快照。
+   - AGY 会自动执行 `rowing_analyzer.py` 精确计算全部定量指标、对比历史场次、融合你的 Intervals.icu + Garmin 生理恢复上下文，**同时生成「常规教练版（`standard`）」与「严肃教练版（`strict`）」两版点评**写入 `tools/coach_reports/report_*.json` 并重建 `reports_bundle.js`——**刷新浏览器页面即可直接切换查看双版本报告**。
 2. **方式 B：手动反传 JSON 或网页端直调 Gemini API**
    - 若外部会话/工具已生成结构化 `report_*.json`，直接**拖入 `PF550_Z Studio` 页面任意位置**或点「📂 导入报告 JSON」即可立即渲染；
-   - 也可在「🏆 AI 复盘教练」点右上角 **`⚡ 网页直调 Gemini 分析`**，直接对刚蓝牙拉取的场次（或本地原始 JSON）现场生成点评，再点 `💾 导出当前报告` 保存至 `tools/coach_reports/`。
+   - 也可在「🏆 AI 复盘教练」点右上角 **`⚡ 网页直调 Gemini 分析`**（支持一次生成双版本），直接对刚蓝牙拉取的场次（或本地原始 JSON）现场生成点评，再点 `💾 导出当前报告` 保存至 `tools/coach_reports/`。
 
-### 7.3 关键生物力学指标怎么看？
+### 7.3 接入 Intervals.icu + Garmin 全景体能与恢复基线（本地 + 云端 24/7 自动更新）
+
+将跨项目训练负荷（骑行/跑步/力量/划船）与每日恢复指标接入后，AI 教练可精准区分“全身真疲劳”与“局部肌群/专项技术问题”，并结合日常步数（NEAT）与体重变化给出更科学的减脂与恢复建议。
+
+#### 1. 配置本地密钥（纯标准库零额外依赖，已被 `.gitignore` 忽略）
+参考模板 [tools/secrets.example.json](tools/secrets.example.json)，在本地填写 `tools/.secrets.local.json`（永不进 Git、永不打印）：
+- **`intervals.api_key`**：填入 Intervals.icu 个人 API Key（`athlete_id` 保持 `"0"` 自动识别）；
+- **`garmin.api_key`**：填入 Garmin Connect 国际区（`connect.garmin.com → 设置 → 个人 API 密钥`）生成的官方个人 API 密钥（自动走 `personal.connectapi.garmin.com` 24h JWT 换取；中国区设 `is_cn: true`）。
+
+#### 2. 首次多年历史初始化 & 日常本地同步
+```powershell
+# 首次运行：回溯多年 Intervals.icu + Garmin 全量活动/Body Battery/HRV + 90 天深睡/REM 分期（断点续传）
+# 自动产出 logs/wellness_history.json、个人 30/90/365 天基线 logs/wellness_baseline.json 与近 14 天上下文
+.\tools\dev.ps1 wellness-init [-Years 5] [-GarminWellnessDays 90]
+
+# 日常刷新最近 14 天双源就绪度（约 10 秒）
+.\tools\dev.ps1 wellness [-Days 14]
+```
+
+#### 3. Google Apps Script 24/7 云端自动更新到 Google Drive（免开电脑）
+项目提供开箱即用的云端定时脚本 [tools/gas_wellness_sync.gs](tools/gas_wellness_sync.gs)，与本机脚本输出 100% 同构：
+1. 打开 `https://script.google.com` 新建项目，将 `tools/gas_wellness_sync.gs` 全文粘贴到 `Code.gs` 并保存；
+2. 进入「项目设置 → 脚本属性」添加：`INTERVALS_API_KEY`、`INTERVALS_ATHLETE_ID`（`0`）、`GARMIN_API_KEY`、`GARMIN_IS_CN`（`false`）、`DRIVE_FOLDER_PATH`（`中转/划船机/wellness`）；
+3. 切回编辑器先运行一次 `testRunNow` 完成授权测试，再运行一次 `setupDailyTrigger` 即可自动创建每天 **07:30** 与 **21:30** 定时更新任务；
+4. 首次将本机 `logs/wellness_*.json` 拷贝到 `G:\我的云端硬盘\中转\划船机\wellness\` 后，云端脚本会持续增量维护多年历史与长期基线，AGY 每次复盘会自动优先读取最新快照。
+
+### 7.4 关键生物力学指标怎么看？
 
 | 指标 | 健康参考 | 偏离时代表什么 |
 | :--- | :--- | :--- |
@@ -388,7 +421,7 @@ git commit -m "chore: bump version to vX.Y.Z"
 # --- 调试与验证 ---
 .\tools\dev.ps1 monitor                            # 打开串口日志与 pf550> 交互终端
 .\tools\dev.ps1 studio                             # 打开统一 PF550_Z Studio（默认 #lab，含采集与复盘）
-.\tools\dev.ps1 test-unit                          # 运行 26 项离线单元测试
+.\tools\dev.ps1 test-unit                          # 运行 27 项离线单元测试
 .\tools\dev.ps1 test-ble -Seconds 8                # 运行 Windows 三路 BLE 自动化验证
 
 # --- 离线拉取与 AI 训练复盘 ---

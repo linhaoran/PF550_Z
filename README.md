@@ -1,24 +1,32 @@
-# PF550_Z — 单颗 nRF52840 三路 BLE + ANT+ FE-C 划船机中继（Zephyr / NCS v2.9.3）
+# PF550_Z — 单颗 nRF52840 四身份 BLE + ANT+ FE-C 划船机中继与 AI 教练平台
 
-本项目基于 **nRF Connect SDK v2.9.3（Zephyr RTOS + Nordic SoftDevice Controller + MPSL + Garmin `sdk-ant` v2.0.0）**，在**单颗 nRF52840（`nice!nano v2`）** 上作为 BLE Central 接入物理 PF-R550 划船机表头，利用 BLE 5.0 多广播实例（Legacy 可连接广播，3 个独立静态随机 MAC）与 MPSL 射频共存，同时对外提供 **3 路 GATT 严格隔离的 BLE 信号 + 1 路 ANT+ FE-C 信号**：
+本项目基于 **nRF Connect SDK v2.9.3（Zephyr RTOS + Nordic SoftDevice Controller + MPSL + Garmin `sdk-ant` v2.0.0）**，在**单颗 nRF52840（`nice!nano v2`）** 上作为 BLE Central 接入物理 PF-R550 划船机表头，利用 BLE 5.0 多广播实例（4 个独立静态随机 MAC）与 MPSL 射频共存，同时对外提供 **3 路严格隔离的业务 BLE 信号 + 1 路非运动态无线日志同步通道 + 1 路 ANT+ FE-C 信号**，并配套统一 Web 工作台（支持 **GitHub Pages 手机端直连**）、板载 128 KB 逐桨黑匣子与 **Intervals.icu + Garmin 全景 AI 复盘教练**。
 
 ```text
 物理 PF-R550 表头 (PF-R550-0200011)
         │  BLE Central (30ms / lat=5 / to=5000ms / 2M PHY / +8dBm / MTU=200 / DLE=204B)
         ▼
-  单颗 nRF52840 (PF550_Z V3.0 / Zephyr + MPSL)
+  单颗 nRF52840 (PF550_Z V3.4.2+ / Zephyr + MPSL + 128KB COACH v2 黑匣子)
    ├── BLE ID 0 (MAC A): PF-R550-0200012   ──► 船道 App (100% 双向透传 + 动态镜像版本 + 晚连 START 重放)
-   ├── BLE ID 1 (MAC B): PM5 430550012 Row ──► ErgData App (Concept2 PM5 + 0x0080 Mux + 0x003D 力曲线 + 0.1s 平均配速)
-   ├── BLE ID 2 (MAC C): PF550-FTMS-Row    ──► MyWhoosh 等标准 FTMS App (方案 B 纯从属，20B 0x2AD1 flags=0x08FC)
+   ├── BLE ID 1 (MAC B): PM5 430550012 Row ──► ErgData App (Concept2 PM5 + 0x0080 Mux + 0x003D 力曲线插值 + 完赛自动上传)
+   ├── BLE ID 2 (MAC C): PF550-FTMS-Row    ──► MyWhoosh / EXR 等标准 FTMS App (方案 B 纯从属，20B 0x2AD1)
+   ├── BLE ID 3 (MAC D): PF550-Sync        ──► PC / 手机 Web Bluetooth 无线免拔插拉取 128KB 黑匣子（运动时自动关闭）
    └── ANT+ FE-C (CH 0): Device #55000     ──► Garmin 手表/码表 (4Hz, 2457MHz, Page 16/22/80/81)
 ```
 
-### 核心特性（V3.0）
-- **三路 BLE GATT 严格隔离**：每路独立静态随机 MAC 与可见服务集，任意组合 1/2/3 路并发连接互不干扰。
-- **小米 15 同款高速低功耗 Central 参数**：锁死 `30.00ms` 间隔 + `2M PHY` + `+8dBm` + `MTU=200 / DLE=204B`，划船高速排空表头发送队列（33.3 Hz），空闲自动 `lat=5` 节省表头电量。
-- **四路同步启停（FTMS 方案 B）**：表头 / 船道 / ErgData 任一端停机即同步其余各端（2.5s 去重防回环）；FTMS 仅跟随全局启停，本地暂停/结束不影响其他设备。
-- **开机静默 + 10s 断连宽限 + 15 分钟真休眠（`WAIT_OFF`）**：无拉桨满 15 分钟自动保存 ErgData 摘要、关停 BLE×3 与 ANT+、**主动断开物理表头**并被动等待表头熄屏（≥20s 无广播），杜绝表头通宵亮屏；下次拉桨/开机自动秒连唤醒。
-- **11 态硬件 PWM 柔光蓝灯 + USB-C 交互 Shell (`pf550>`)**：单固件支持真机透传与串口 `pf sim on` 桌面模拟。
+### 核心特性
+- **四身份 BLE GATT 严格隔离**：3 路业务通道（船道 / ErgData / FTMS）+ 1 路按需无线同步通道（`PF550-Sync`，非运动态自动广播、8 秒倒计时保持保护、零射频干扰）。
+- **小米 15 同款高速低功耗 Central 参数**：锁死 `30.00ms` 间隔 + `2M PHY` + `+8dBm` + `MTU=200 / DLE=204B`，支持 0x0140 丢片清脏缓存 + 线性插值防尖峰。
+- **双板双 Profile 与 128 KB COACH v2 黑匣子**：`DEBUG`（5s 快照 + 故障保险箱）与 `COACH`（64B/桨，二阶 4-bit DPCM2 压缩每桨最高 78 点高精度力曲线，停桨后后台低优先级异步落盘，划船零擦写）。
+- **四路同步启停 + 15 分钟真休眠（`WAIT_OFF`）**：无拉桨满 15 分钟自动保存 ErgData 摘要、关停无线并主动断开表头等待其熄屏，杜绝表头通宵亮屏。
+- **统一 Web 工作台（`PF550_Z Studio`）+ GitHub Pages 手机端直连**：
+  - 线上 HTTPS 地址（由 [.github/workflows/pages.yml](.github/workflows/pages.yml) 自动发布纯前端静态页，排除个人训练报告）：
+    - **手机/PC 蓝牙无线拉取**：https://linhaoran.github.io/PF550_Z/#device （解决 PC 距划船机 >10m 扫不到蓝牙的问题，Android Chrome / iOS Bluefy 贴机直连导出）
+    - **逐桨力曲线实验室**：https://linhaoran.github.io/PF550_Z/#lab （3 套理想基准曲线 Benchmark、±5% 通道、横轴点序+10%进度百分比、放大镜、相对理想偏差副图）
+  - 本地完整复盘看板（`.\tools\dev.ps1 studio` / `coach`）：支持 **💬 常规教练版** 与 **🔥 严肃教练版** 双版本 Tab 切换、多场历史趋势、以及网页直调 Gemini API。
+- **AGY Skill + Intervals.icu & Garmin 全景体能/恢复联动**：
+  - 内置 [.agents/skills/rowing-coach-analysis/SKILL.md](.agents/skills/rowing-coach-analysis/SKILL.md)，基于 `tools/rowing_analyzer.py` 确定性定量指标自动产出双版本教练报告；
+  - 支持接入 **Intervals.icu**（多年 `CTL/ATL/TSB` + 跨项运动）与 **Garmin 官方个人 API**（Body Battery、睡眠分期、HRV 状态、压力），提供本地多年初始化回溯（`wellness-init`）及 **Google Apps Script 24/7 云端定时同步**（[tools/gas_wellness_sync.gs](tools/gas_wellness_sync.gs)）。
 
 ---
 
@@ -26,69 +34,61 @@
 
 | 文件 / 目录 | 作用 |
 | --- | --- |
-| [prj.conf](file:///c:/Users/linha/Codex/PF550_Z/prj.conf) / [Kconfig](file:///c:/Users/linha/Codex/PF550_Z/Kconfig) | NCS v2.9.3 核心配置（Tri-BLE、ANT+ FE-C `55000`、`2M PHY`、`+8dBm`、`MTU=200/DLE=204B`、`15m` 休眠） |
-| [src/app_config.h](file:///c:/Users/linha/Codex/PF550_Z/src/app_config.h) | PF-R550 / Concept2 PM5 / 标准 FTMS 全部 UUID 与协议常量 |
-| [src/dual_adv.c](file:///c:/Users/linha/Codex/PF550_Z/src/dual_adv.c) | 3 路静态随机 MAC 身份、3 路 Legacy 广播实例及连接/断线自动重广播 |
-| [src/rower_central.c](file:///c:/Users/linha/Codex/PF550_Z/src/rower_central.c) | BLE Central 扫描连接真机、小米 15 同款参数协商、DIS/电量镜像、`WAIT_OFF` 真休眠状态机 |
-| [src/pf550_service.c](file:///c:/Users/linha/Codex/PF550_Z/src/pf550_service.c) | PF-R550 全透传服务端（`1826`、`7bc4fec0`、`FD00`、`180F`、`180A`） |
-| [src/pm5_service.c](file:///c:/Users/linha/Codex/PF550_Z/src/pm5_service.c) | Concept2 PM5 服务端（`0x0000/0010/0020/0030`）、CSAFE、力曲线、`0x0080` Mux 与 8 步完训摘要 |
-| [src/ftms_service.c](file:///c:/Users/linha/Codex/PF550_Z/src/ftms_service.c) | 标准蓝牙 SIG FTMS 划船机（`2ACC/2AD1/2AD3/2AD9/2ADA`），方案 B 纯从属 |
-| [src/ant_fec.c](file:///c:/Users/linha/Codex/PF550_Z/src/ant_fec.c) | ANT+ FE-C 划船机（`dev=55000`, 4Hz） |
-| [src/status_led.c](file:///c:/Users/linha/Codex/PF550_Z/src/status_led.c) | 11 态高区分度硬件 PWM 柔光状态蓝灯 |
-| [src/main.c](file:///c:/Users/linha/Codex/PF550_Z/src/main.c) | 主分发循环（`row_frame_q` + `aux_frame_q`）、四路同步 STOP、15m 休眠生命周期、USB Shell (`pf`) |
-| `boards/nice_nano_v2.*` | `nice!nano v2` 板级定义与分区覆盖（保留 Adafruit UF2 + S340 6.1.1，App 基址 `0x00031000`） |
-| [tools/](file:///c:/Users/linha/Codex/PF550_Z/tools/README.md) | 统一开发/烧录/日志/自动化测试脚本 `dev.ps1`、`serial_monitor.py`、`ble_verify.py`、`test_protocols.py`、`pf550_studio.html`（+ `studio/*.js`）、`pull_board.py`、`rowing_analyzer.py` |
-| [USER_MANUAL.md](file:///c:/Users/linha/Codex/PF550_Z/USER_MANUAL.md) | **完整操作手册**（刷机、双板/双 Profile 切换、设备连接、故障排查、日志导出与 AI 训练分析） |
-| [AGENTS.md](file:///c:/Users/linha/Codex/PF550_Z/AGENTS.md) | Agent 协作与文档同步规范（要求需求/操作变更同步更新 `USER_MANUAL.md`） |
-| [TEST_PLAN.md](file:///c:/Users/linha/Codex/PF550_Z/TEST_PLAN.md) | 完整硬件与桌面分阶段测试手册 |
-| [HANDOFF.md](file:///c:/Users/linha/Codex/PF550_Z/HANDOFF.md) | 项目交接与版本演进记录 |
+| [prj.conf](prj.conf) / [Kconfig](Kconfig) | NCS v2.9.3 核心配置（4-ID BLE、ANT+ FE-C `55000`、`2M PHY`、`+8dBm`、`MTU=200/DLE=204B`、`DEBUG`/`COACH` Profile） |
+| [src/app_config.h](src/app_config.h) | PF-R550 / Concept2 PM5 / 标准 FTMS / `PF550-Sync` 全部 UUID 与协议常量 |
+| [src/dual_adv.c](src/dual_adv.c) | 4 路静态随机 MAC 身份、Legacy 广播实例及连接/断线自动重广播 |
+| [src/rower_central.c](src/rower_central.c) | BLE Central 扫描连接真机、小米 15 同款参数协商、DIS/电量/心率镜像、`WAIT_OFF` 真休眠状态机 |
+| [src/pf550_service.c](src/pf550_service.c) | PF-R550 全透传服务端（`1826`、`7bc4fec0`、`FD00`、`180F`、`180A`） |
+| [src/pm5_service.c](src/pm5_service.c) | Concept2 PM5 服务端、CSAFE、0x003D 力曲线（含丢片线性插值）、`0x0080` Mux 与 8 步完训摘要 |
+| [src/ftms_service.c](src/ftms_service.c) | 标准蓝牙 SIG FTMS 划船机（`2ACC/2AD1/2AD3/2AD9/2ADA`），方案 B 纯从属 |
+| [src/ble_sync.c](src/ble_sync.c) | 第 4 路 `PF550-Sync` 非运动态无线二进制日志拉取服务（CRC32 校验 + 8s 倒计时保持保护） |
+| [src/flight_log.c](src/flight_log.c) | 板载双区黑匣子（A 区持久事件 + B 区 `DEBUG` 5s 快照 / `COACH` v2 78 点 DPCM2 逐桨曲线） |
+| [src/ant_fec.c](src/ant_fec.c) | ANT+ FE-C 划船机（`dev=55000`, 4Hz） |
+| [src/status_led.c](src/status_led.c) | 11 态高区分度硬件 PWM 柔光状态蓝灯 |
+| [src/main.c](src/main.c) | 主分发循环（`row_frame_q` + `aux_frame_q`）、四路同步 STOP、15m 休眠生命周期、USB Shell (`pf`) |
+| `boards/` | `nice!nano v2` DTS/分区覆盖（保留 UF2 + S340 6.1.1，App 基址 `0x00031000`）、`log_coach.conf`、`log_debug.conf`、`boards.json` |
+| [tools/](tools/README.md) | `dev.ps1`、`pf550_studio.html`（+ `studio/*.js`）、`pull_board.py`、`rowing_analyzer.py`、`sync_wellness.py`、`init_wellness_history.py`、`gas_wellness_sync.gs`、`serial_monitor.py`、`ble_verify.py`、`test_protocols.py` |
+| [.github/workflows/pages.yml](.github/workflows/pages.yml) | GitHub Actions 自动部署纯前端 `PF550_Z Studio` 至 GitHub Pages（仅 `main` 触发，排除个人报告） |
+| [.agents/skills/rowing-coach-analysis/SKILL.md](.agents/skills/rowing-coach-analysis/SKILL.md) | AGY 划船复盘教练 Skill（自动定量提取 + 双版本点评 + 多源恢复上下文融合） |
+| [USER_MANUAL.md](USER_MANUAL.md) | **完整操作手册**（刷机、双板/双 Profile、连接、排障、GitHub Pages 手机抓取、Intervals+Garmin 云端同步与 AI 复盘） |
+| [AGENTS.md](AGENTS.md) | Agent 协作、硬件安全红线与文档同步规范 |
 
 ---
 
-## 快速编译、烧录与双板版本管理
-
-所有构建、校验、双板识别/防误刷、发布归档、串口日志和自动化测试均已封装至 [tools/dev.ps1](file:///c:/Users/linha/Codex/PF550_Z/tools/dev.ps1)（支持 Windows + `nice!nano v2` UF2 Bootloader `0.11.0` + `S340 6.1.1`）：
-
-- **分支与双板约定**（台账见 [boards/boards.json](file:///c:/Users/linha/Codex/PF550_Z/boards/boards.json)）：
-  - **`main` 分支 + `vX.Y.Z` 标签** → 归档至 `releases/vX.Y.Z/` → 专供 **PROD 日常用板（旧板）**；
-  - **`dev` 分支** → 日常开发/实验编译 → 专供 **DEV 开发板（新板 `0B7464E802311687`）**；
-  - 两块板使用完全一致的蓝牙/ANT+ 标识，零配置偏差；通过芯片唯一序列号防误刷（拦截未归档的开发版误刷到日常板）。
+## 高频命令速查（[tools/dev.ps1](tools/dev.ps1)）
 
 ```powershell
-# 1. 查看已登记双板与当前连接的板卡角色 / 首次插上旧板时登记为日常板
-.\tools\dev.ps1 board
-.\tools\dev.ps1 board -Register prod
+# --- 双板管理与固件编译/刷机 ---
+.\tools\dev.ps1 board                              # 查看 DEV/PROD 台账并识别当前连接板卡
+.\tools\dev.ps1 build -LogProfile coach            # 编译 COACH 128KB 逐桨黑匣子版（加 -LogProfile debug 编调试版）
+.\tools\dev.ps1 flash                              # 刷入 DEV 开发板（内置 PROD 防误刷保护）
+.\tools\dev.ps1 release -LogProfile coach          # (main 分支) 单测 + 编译 + 校验 + 归档 + 打 Tag
+.\tools\dev.ps1 flash -Target prod                 # 安全升级或回滚 PROD 日常用板
 
-# 2. 开发日常（在 dev 分支改代码 -> 编 -> 刷开发板 -> 串口看 pf ver / pf stat）
-.\tools\dev.ps1 build                     # 增量编译（改 prj.conf/Kconfig 加 -Pristine）
-.\tools\dev.ps1 flash                     # 自动识别 DEV 开发板并刷入 build/zephyr/zephyr.uf2
+# --- Web 工作台、无线拉取与多源体能同步 ---
+.\tools\dev.ps1 studio                             # 启动本地 PF550_Z Studio（默认 #lab，另支持 lab / coach）
+.\tools\dev.ps1 pull -Ble [-Events 50] [-AutoHold] # 无线蓝牙拉取 PF550-Sync 128KB 黑匣子并更新看板
+.\tools\dev.ps1 wellness-init [-Years 5]           # 首次回溯 Intervals.icu + Garmin 多年历史并生成个人基线
+.\tools\dev.ps1 wellness [-Days 14]                # 日常刷新近 14 天跨项负荷/睡眠/HRV/Body Battery
 
-# 3. 验证通过后发版（切回 main 合并 -> 更新 VERSION 与 CHANGELOG -> 提交 -> 一键归档+打 Tag）
-.\tools\dev.ps1 release                   # 单测 + 编译 + UF2 校验 + 归档 releases/vX.Y.Z + 打 tag
-.\tools\dev.ps1 releases                  # 查看所有本地可回滚的稳定版本
-
-# 4. 安全升级或一键回滚日常用板（PROD）
-.\tools\dev.ps1 flash -Target prod                    # 刷最新稳定归档版
-.\tools\dev.ps1 flash -Target prod -Version v3.4.2    # 刷入或回滚到指定版本
-
-# 5. 单独打开串口日志、单测与 PC 蓝牙自动化测试
-.\tools\dev.ps1 monitor
-.\tools\dev.ps1 test-unit
-.\tools\dev.ps1 test-ble -Seconds 8
+# --- 串口监视与自动化测试 ---
+.\tools\dev.ps1 monitor                            # 智能 USB 串口日志监视与 pf550> 交互终端
+.\tools\dev.ps1 test-unit                          # 运行 27 项离线协议/UF2/分析器/体能同步单测
+.\tools\dev.ps1 test-ble -Seconds 8                # 运行 Windows PC 三路 BLE 自动化验证
 ```
 
 ---
 
 ## USB-C 串口交互命令（`pf550>` Shell）
 
-在 `.\tools\dev.ps1 monitor` 窗口按回车即可直接输入：
+在 `.\tools\dev.ps1 monitor` 窗口按回车即可直接输入（完整列表见 [USER_MANUAL.md](USER_MANUAL.md#52-串口-shell-pf550-完整命令速查)）：
 
 | 命令 | 说明 |
 | --- | --- |
-| `pf ver` | 打印固件版本号、Git SHA、分支、编译时间、16 位芯片硬件序列号（`HW-ID`）及射频标识 |
-| `pf stat` | 打印版本/HW-ID、物理表头状态（`SCAN/DIAL/DISC/UP/WAIT_OFF`）、电量、休眠倒计时、三路 BLE、ANT+ 与灯效 |
-| `pf sim on\|off\|stop` | 动态开启/关闭桌面模拟划桨，或注入一次四路同步停机事件 |
-| `pf timeout <秒>` | 动态调整无拉桨真休眠时长（默认 `900` 秒 = 15 分钟，`0` 为禁用，调试可设 `15`） |
-| `pf wake` | 立即退出 `WAIT_OFF` 休眠状态，恢复主动扫描物理表头 |
-| `pf led <0..10\|auto>` | 遍历预览 11 态 PWM 柔光蓝灯效果，或恢复自动状态机 |
-| `pf dump on\|off` | 动态开关 PF-R550 原始报文 HEX 抓包 |
+| `pf ver` | 打印固件版本、`[COACH]`/`[DEBUG]` Profile、Git SHA、编译时间与 16 位 `HW-ID` |
+| `pf stat` | 打印物理表头状态、电量、心率、休眠倒计时、四路 BLE、ANT+ 与灯效 |
+| `pf log stat\|events\|list\|dump\|flush\|clear` | 管理板载 A/B 分区黑匣子事件与历史场次 |
+| `pf curve on\|off` | 开关实时力曲线诊断流（配合 `.\tools\dev.ps1 lab` 使用） |
+| `pf sim on\|off\|stop` | 桌面动态启停模拟划桨或注入四路同步停机事件 |
+| `pf timeout <秒>` / `pf wake` | 调整无拉桨自动休眠时长（默认 `900s`）或立即唤醒 |
+| `pf led <0..10\|auto>` / `pf dump on\|off` | 预览 11 态蓝灯或开关原始报文抓包 |
