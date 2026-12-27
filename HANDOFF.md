@@ -1,22 +1,23 @@
 # PF550_Z 交接文档（Handoff）
 
-更新时间：2026-12-23（**V3.4.2：双板（DEV/PROD）版本管理、固件版本/Git SHA/芯片 HW-ID 自报、`dev.ps1` 归档发版与日常板防误刷**）
+更新时间：2026-12-27（**V3.4.2+ 完整教练平台里程碑：COACH v2 78 点 DPCM2 黑匣子 + `PF550-Sync` 无线拉取 + 统一 `PF550_Z Studio`（理想基准曲线 / 横轴百分比 / 双版本 AI 复盘 Tab）+ GitHub Pages 手机端直连 + Intervals.icu & Garmin 6.6 年基线与 GAS 24/7 云端同步**）
 
 ---
 
 ## 1. 项目目标与最终架构
 
-基于 **nRF Connect SDK v2.9.3（Zephyr RTOS v3.7.99 + Nordic SoftDevice Controller + MPSL + Garmin `sdk-ant` v2.0.0）**，在**单颗 nRF52840（`nice!nano v2`）** 上同时作为 BLE Central 连接真实 PF-R550 划船机表头，对外输出 **3 路 GATT 严格隔离的独立 BLE 设备 + 1 路 ANT+ FE-C 划船机信号**：
+基于 **nRF Connect SDK v2.9.3（Zephyr RTOS v3.7.99 + Nordic SoftDevice Controller + MPSL + Garmin `sdk-ant` v2.0.0）**，在**单颗 nRF52840（`nice!nano v2`）** 上同时作为 BLE Central 连接真实 PF-R550 划船机表头，对外输出 **3 路业务 BLE 设备 + 1 路非运动态无线日志同步通道 + 1 路 ANT+ FE-C 划船机信号**，并配套 Web 工作台与多源 AI 教练平台：
 
 ```text
 物理 PF-R550 表头 (PF-R550-0200011, EF:85:99:1B:D4:4F, Nordic nRF52 BLE 5.0)
         │  BLE Central (21.25ms 素数间隔 / lat=0 / to=4000ms / 2M PHY / +8dBm / MTU=200 / DLE=204B)
         │  订阅 2AD1 + FEC2/FEC3/FEC4，动态镜像 180A DIS 与 2A19 电量
         ▼
-  单颗 nRF52840 (PF550_Z V3.4 / Zephyr + MPSL + 10s WDT + 双区 Flash 黑匣子)
+  单颗 nRF52840 (PF550_Z V3.4.2+ / Zephyr + MPSL + 10s WDT + DEBUG/COACH v2 双 Profile 黑匣子)
    ├── BLE ID 0 (MAC A): PF-R550-0200012   ──► 船道 App (100% 双向透明镜像 + 晚连 START 重放)
-   ├── BLE ID 1 (MAC B): PM5 430550012 Row ──► ErgData App (Concept2 PM5 + 0x0080 Mux + 0x003D 力曲线 + 8步完训摘要)
-   ├── BLE ID 2 (MAC C): PF550-FTMS-Row    ──► MyWhoosh 等标准 FTMS App (方案 B 纯从属，20B 0x2AD1 flags=0x08FC)
+   ├── BLE ID 1 (MAC B): PM5 430550012 Row ──► ErgData App (Concept2 PM5 + 0x0080 Mux + 0x003D 力曲线插值 + 8步完训摘要)
+   ├── BLE ID 2 (MAC C): PF550-FTMS-Row    ──► MyWhoosh 等标准 FTMS App (方案 B 纯从属，20B 0x2AD1)
+   ├── BLE ID 3 (MAC D): PF550-Sync        ──► PC / 手机 Web Bluetooth 无线二进制拉取 128KB 黑匣子（运动时 0 干扰关闭）
    └── ANT+ FE-C (CH 0): Device #55000     ──► Garmin 手表 (如 Forerunner 255，4Hz 2457MHz Page 16/22/80/81)
 ```
 
@@ -62,10 +63,15 @@
 | [src/ftms_service.c](file:///c:/Users/linha/Codex/PF550_Z/src/ftms_service.c) | 标准 SIG FTMS 划船机（`2ACC=0x00004A86`、20B `2AD1 flags=0x08FC`、`2AD3/2AD9/2ADA`），方案 B 纯从属 + `cp_ind_busy` 原子保护。 |
 | [src/ant_fec.c](file:///c:/Users/linha/Codex/PF550_Z/src/ant_fec.c) | Garmin `sdk-ant` FE-C 划船机（dev `55000`, type `17`, 4Hz, 2457MHz），`k_spinlock` 线程安全状态同步。 |
 | [src/status_led.c](file:///c:/Users/linha/Codex/PF550_Z/src/status_led.c) | 11 态高区分度硬件 PWM 柔光蓝灯状态机。 |
-| [src/flight_log.c](file:///c:/Users/linha/Codex/PF550_Z/src/flight_log.c) | V3.3 双区板载黑匣子日志模块（24 KB RAM 零阻塞缓冲 + A 区 28 KB 生命周期总账 + B1 80 KB 常规训练池 + B2 48 KB 异常保险箱 + 9 项 `fault_mask` 自动锁定 + MPSL 分片擦除 + `pf log` Shell 命令组）。 |
-| [src/main.c](file:///c:/Users/linha/Codex/PF550_Z/src/main.c) | 主分发循环（独立 `row_frame_q` + `aux_frame_q` 防 `bt_rx_wq` 死锁）、4 路同步 STOP 协调、晚连船道 START 帧重放、15m 真休眠生命周期、USB Shell (`pf stat/sim/led/dump/timeout/wake/log`)。 |
-| [tools/dev.ps1](file:///c:/Users/linha/Codex/PF550_Z/tools/dev.ps1) 等 | 一键 `build / verify / flash / monitor / test-unit / test-ble` PC 开发测试工具链（详见 [tools/README.md](file:///c:/Users/linha/Codex/PF550_Z/tools/README.md)）。 |
-| [TEST_PLAN.md](file:///c:/Users/linha/Codex/PF550_Z/TEST_PLAN.md) | 完整分阶段验证手册（Stage 0–3 + V3.0 专项验收项）。 |
+| [src/flight_log.c](file:///c:/Users/linha/Codex/PF550_Z/src/flight_log.c) | 双 Profile 板载黑匣子：`DEBUG`（80 KB 5s 快照 + 48 KB 故障箱）与 `COACH`（128 KB 统一环形仓，v2 每桨 64B = 24B 遥测 + 二阶 4-bit DPCM2 最高 78 点力曲线，兼容 v1 40 点），A 区 28 KB 持久事件，MPSL 分片擦除零干扰落盘。 |
+| [src/ble_sync.c](file:///c:/Users/linha/Codex/PF550_Z/src/ble_sync.c) | 第 4 路 BLE 身份 `PF550-Sync`（UUID `7bc45900-...`）：非运动态自动广播（无表头待机 / 课后 30s / 久歇 60s），二进制分包 + IEEE CRC32 校验 + 8 秒退出倒计时保持保护（最长 120s）。 |
+| [src/main.c](file:///c:/Users/linha/Codex/PF550_Z/src/main.c) | 主分发循环（独立 `row_frame_q` + `aux_frame_q` 防 `bt_rx_wq` 死锁）、4 路同步 STOP 协调、晚连船道 START 帧重放、15m 真休眠生命周期、USB Shell (`pf ver/stat/sim/led/dump/curve/timeout/wake/log`)。 |
+| [tools/pf550_studio.html](file:///c:/Users/linha/Codex/PF550_Z/tools/pf550_studio.html) + `tools/studio/*.js` | 统一单入口 Web 工作台（默认 `#lab` 力曲线实验室 + `#device` 设备与无线采集 + `#coach` AI 复盘教练）：支持理想基准曲线 3 模板、横轴点序/10% 百分比、双版本教练 Tab（`standard` / `strict`）与网页直调 Gemini。 |
+| [.github/workflows/pages.yml](file:///c:/Users/linha/Codex/PF550_Z/.github/workflows/pages.yml) | GitHub Actions 自动发布纯静态前端到 HTTPS GitHub Pages（仅 `main` 触发，排除个人 `coach_reports/`），供 Android Chrome / iOS Bluefy 近距离无线拉取板载日志。 |
+| [tools/pull_board.py](file:///c:/Users/linha/Codex/PF550_Z/tools/pull_board.py) / [tools/rowing_analyzer.py](file:///c:/Users/linha/Codex/PF550_Z/tools/rowing_analyzer.py) | USB / BLE (`PF550-Sync`) 板载黑匣子拉取器与确定性定量分析器（含 COACH v2 DPCM2 解码、双版本 `merge-ai` 与离线 `reports_bundle.js` 生成）。 |
+| [tools/sync_wellness.py](file:///c:/Users/linha/Codex/PF550_Z/tools/sync_wellness.py) / [tools/init_wellness_history.py](file:///c:/Users/linha/Codex/PF550_Z/tools/init_wellness_history.py) / [tools/gas_wellness_sync.gs](file:///c:/Users/linha/Codex/PF550_Z/tools/gas_wellness_sync.gs) | Intervals.icu + Garmin 官方 Personal API（24h JWT，纯标准库）日常同步、多年断点回溯基线生成，以及 Google Apps Script 24/7 云端定时同步脚本。 |
+| [.agents/skills/rowing-coach-analysis/SKILL.md](file:///c:/Users/linha/Codex/PF550_Z/.agents/skills/rowing-coach-analysis/SKILL.md) | AGY 划船复盘教练 Skill（自动定量提取 + 融合多源体能恢复基线 + 产出常规/严肃双版报告）。 |
+| [tools/dev.ps1](file:///c:/Users/linha/Codex/PF550_Z/tools/dev.ps1) / [USER_MANUAL.md](file:///c:/Users/linha/Codex/PF550_Z/USER_MANUAL.md) / [AGENTS.md](file:///c:/Users/linha/Codex/PF550_Z/AGENTS.md) | 统一命令行工具链、全量操作手册与 Agent 协作规范（详见 [tools/README.md](file:///c:/Users/linha/Codex/PF550_Z/tools/README.md)）。 |
 
 ---
 
@@ -130,15 +136,33 @@
   2. **固件编译期版本注入 + 硬件序列号自报**（[VERSION](file:///c:/Users/linha/Codex/PF550_Z/VERSION) / [CMakeLists.txt](file:///c:/Users/linha/Codex/PF550_Z/CMakeLists.txt) / [src/main.c](file:///c:/Users/linha/Codex/PF550_Z/src/main.c) / [src/flight_log.c](file:///c:/Users/linha/Codex/PF550_Z/src/flight_log.c)）：自动生成 `pf550_version.h`，新增 `pf ver` 命令并在启动日志、`pf stat` 与黑匣子 A 区 `BOOT` 记录中输出版本号、Git SHA、分支与 16 位芯片 `HW-ID`。
   3. **双板台账与防误刷发版工具**（[boards/boards.json](file:///c:/Users/linha/Codex/PF550_Z/boards/boards.json) / [tools/dev.ps1](file:///c:/Users/linha/Codex/PF550_Z/tools/dev.ps1)）：新板 `0B7464E802311687` 已升级至 `0.11.0 + S340 6.1.1` 并登记为 **DEV 开发板**，旧板为 **PROD 日常用板**（首次连电脑后运行 `.\tools\dev.ps1 board -Register prod` 登记序列号）；新增 `board`、`release`、`releases` 命令，`flash` 对 PROD 板默认强制只刷 `releases/` 归档稳定包。
 
+- **2026-12-25 ~ 2026-12-27 完整教练与云端同步里程碑（已合并至 `main`）**：
+  1. **PM5 力曲线丢片修复 + COACH v2 黑匣子（78 点 DPCM2）**：[src/pm5_service.c](file:///c:/Users/linha/Codex/PF550_Z/src/pm5_service.c) 实现丢片清脏缓存 + 线性插值；[src/flight_log.c](file:///c:/Users/linha/Codex/PF550_Z/src/flight_log.c) 新增 `COACH` Profile（128 KB 环形仓，v2 每桨 64B 二阶 4-bit DPCM2 压缩最高 78 点力曲线，RMSE ~0.12%，向下兼容 v1 40 点）。
+  2. **第 4 路 BLE 无线日志同步（`PF550-Sync`）**：[src/ble_sync.c](file:///c:/Users/linha/Codex/PF550_Z/src/ble_sync.c) + [tools/pull_board.py](file:///c:/Users/linha/Codex/PF550_Z/tools/pull_board.py)，实现免拔插无线二进制拉取（5000m 约 1.5–2.5s，CRC32 校验 + 8s 退出倒计时保持保护）。
+  3. **统一 Web 工作台 `PF550_Z Studio` + GitHub Pages 手机端直连**：
+     - 合并力曲线实验室（`#lab`）、设备与无线采集（`#device`）与 AI 复盘教练（`#coach`）为单入口 [tools/pf550_studio.html](file:///c:/Users/linha/Codex/PF550_Z/tools/pf550_studio.html)；
+     - 逐桨力曲线新增 **理想基准曲线（Benchmark）3 模板**（经典圆拱 / 前驱饱满 / 有氧稳态）、峰值/均力双对齐、±5% 理想通道带、贴合度卡片、相对理想偏差副图与 **横轴点序+10% 进度百分比**；
+     - 复盘教练新增 **`💬 常规教练版` / `🔥 严肃教练版` 双版本切换 Tab**（同步升级 `rowing_analyzer.py merge-ai` 与 AGY Skill 默认产出双版报告）；
+     - 新增 [.github/workflows/pages.yml](file:///c:/Users/linha/Codex/PF550_Z/.github/workflows/pages.yml)（仅 `main` 触发，自动排除个人 `coach_reports/`），线上 HTTPS 地址 `https://linhaoran.github.io/PF550_Z/#device` 已实测支持 Android Chrome 贴近划船机无线拉取并经 Google Drive 同步回 PC；为 `studio/*.js` 增加 `?v=` 防缓存机制。
+  4. **Intervals.icu + Garmin 官方个人 API 多源体能恢复基线 + GAS 24/7 云端更新**：
+     - 新增纯标准库 [tools/sync_wellness.py](file:///c:/Users/linha/Codex/PF550_Z/tools/sync_wellness.py) 与多年断点回溯 [tools/init_wellness_history.py](file:///c:/Users/linha/Codex/PF550_Z/tools/init_wellness_history.py)（原生对接 Garmin 国际区官方个人 API `personal.connectapi.garmin.com` 24h JWT + Intervals.icu REST v1，凭据严格保存在 `.gitignore` 的 `tools/.secrets.local.json`）；
+     - 已完成 6.6 年全量历史回溯（`2020-05-21 .. 2026-12-27`，2,412 天健康 + 1,993 条运动），生成 `logs/wellness_history.json`、`wellness_baseline.json`、`wellness_context.json` 并播种至 `G:\我的云端硬盘\中转\划船机\wellness\`；
+     - 新增 Google Apps Script 云端脚本 [tools/gas_wellness_sync.gs](file:///c:/Users/linha/Codex/PF550_Z/tools/gas_wellness_sync.gs)，支持在 `script.google.com` 每天 07:30 / 21:30 自动更新网盘中的 3 份 JSON（含 `rowing_history` 与 `monthly_rollups`）。
+
 ---
 
 ## 5. 当前状态、实测记录与已知细节备忘
 
-- **当前稳定版本**：`v3.4.2`（`releases/v3.4.2/`，`base=0x00031000`，`20/20` 单元测试全过），已刷入 **DEV 开发板（`0B7464E802311687`）** 验证通过。
-- **2520m 实测结果**（[logs/pf550_20261222_193320.log](file:///c:/Users/linha/Codex/PF550_Z/logs/pf550_20261222_193320.log)，10m44s，230 桨，12,466 帧）：
-  - **0 Errors / 0 Warnings / 0 Disconnects / `drop=0/0`**；
-  - 划桨期 126 个 5s 窗口收包率 `min=78 / p10=84 / med=92 / max=102`，230 桨到达间隔 `med=2.77s / p95=3.13s / max=3.29s`，主循环抖动 ≤8ms，**彻底消除 V3.1 的 100s 周期性堵死与表头重启**；
-  - Garmin F255 心率恢复正常（ANT+ Page 16 恒发 `0xFF` 切断回环），ErgData 正常保存完训日志（`2520m / 172W / 158kcal / avgHR=138 / maxHR=164`）。
+- **当前仓库与线上状态（2026-12-27）**：
+  - **`main` 与 `dev` 同步**，工作区干净（本地默认停留在 `dev` 分支）；
+  - **离线单元测试**：`.\tools\dev.ps1 test-unit` **27 / 27 全部通过**；
+  - **GitHub Pages**：`https://linhaoran.github.io/PF550_Z/` 自动构建绿色上线（仅含纯静态前端，不含个人训练数据）；
+  - **已归档复盘报告库**：`tools/coach_reports/` 共 **6 场**（含最新 `2026-12-27` 2K `B019_S003` 与结合 Intervals.icu + Garmin 基线校准的 5K 双版本报告 `B020_S004`）；
+  - **实测固件表现**：COACH v2 78 点 DPCM2 固件已连续完成 5000m（`B014`）、2000m（`B018`/`B019`）与 4999m（`B020`，23m42s / 26,072 帧五路全并发 `drop=0/0` / `0` 断连 / `faults=OK` / 661 KB 手机无线拉取零差错）。
+- **个人长期生理基线快照（2026-12-27 实测建库）**：
+  - 90 天窗口：总练 `92.2h`（近 1 年 `302h`，资深骑跑底子转划船）、Peak `CTL=58.9`、RHR 中位 `55.0`（`51–57`）、HRV 中位 `49.5`（`45–53`）、睡眠均 `7.09h`、Body Battery 峰均 `75.1`、日均步数 `8,248`、体重稳步 `89.9 → 87.4 kg`。
+- **历史 2520m 链路压测基准**（[logs/pf550_20261222_193320.log](file:///c:/Users/linha/Codex/PF550_Z/logs/pf550_20261222_193320.log)，10m44s，230 桨，12,466 帧）：
+  - **0 Errors / 0 Warnings / 0 Disconnects / `drop=0/0`**，彻底消除 V3.1 的 100s 周期性堵死与表头重启。
 
 ### 已知协议与链路细节备忘（后续排查参考）
 1. **PF-R550 `FEC2 (41 00)` Byte 8 为“当前分段平均心率”，非 1Hz 瞬时心率**：
@@ -148,6 +172,8 @@
 2. **手机端外设实际连接参数备忘**：
    - **ErgData（`id=1 PM5`）**：连接 5s 后会先接受我方请求的 `60.00ms`，但 0.75s 后下发 `sample_rate_code=2` 时会主动切回 **`15.00ms / lat=0 / to=5000ms / 2M PHY`**。在 Central 素数间隔 `21.25ms` 下无冲突。
    - **船道 App（`id=0 PF-R550`）**：握手稳定后手机端主动设为 **`30.00ms / lat=0 / to=420ms / 2M PHY`**。注意其 `to=420ms`（仅容忍连续丢 14 个间隔）较紧；若后续出现船道 App 偶发 `reason 0x08` 断连（而非表头断连），可优先从此项及船道手机后台省电/射频干扰入手排查。
-3. **非阻塞遗留项**：
-   - PC 端 MyWhoosh 不支持 ANT+ 心率带（属 MyWhoosh PC 客户端限制，优先级低）。
-   - 待择机补充验证：完整 5000m 课程 + 15 分钟真休眠（`pf timeout 15`）。
+3. **待跟进 / 下阶段可选事项**：
+   - 如尚未在 `script.google.com` 完成部署，按 [USER_MANUAL.md](file:///c:/Users/linha/Codex/PF550_Z/USER_MANUAL.md) 7.3 节将 [tools/gas_wellness_sync.gs](file:///c:/Users/linha/Codex/PF550_Z/tools/gas_wellness_sync.gs) 跑一次 `testRunNow` + `setupDailyTrigger` 即可开启 24/7 云端定时更新；
+   - 若未来想把 `v3.4.2+` COACH v2 正式打包固化为新版本号（如 `v3.5.0`）并升级 PROD 日常用板，切 `main` 更新 `VERSION`/`CHANGELOG.md` 后跑 `.\tools\dev.ps1 release -LogProfile coach` + `flash -Target prod`；
+   - 若后续需要消除船道/ErgData 心率的分段均值滞后，可在 nRF52840 增开 1 路 ANT+ Slave 通道直收 Garmin F255 心率广播；
+   - 若后续想把公开仓库中 `tools/coach_reports/` 脱敏并改走私有报告库同步（或浏览器 IndexedDB 本地持久化），可随时扩展 [tools/studio/store.js](file:///c:/Users/linha/Codex/PF550_Z/tools/studio/store.js)。
