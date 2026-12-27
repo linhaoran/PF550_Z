@@ -4,6 +4,8 @@ logs/
 modules/
 releases/
 src/ant_key_local.h
+tools/.secrets.local.json
+tools/.garth_tokens/
 tools/.venv/
 tools/__pycache__/
 .pytest_cache/

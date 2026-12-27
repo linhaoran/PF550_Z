@@ -16,6 +16,8 @@
       lab         Open PF550_Z Studio directly on Force Curve Lab tab (#lab)
       coach       Open PF550_Z Studio directly on AI Rowing Coach tab (#coach)
       pull        Pull offline COACH/DEBUG sessions from nRF52840 USB or BLE (PF550-Sync) into coach_reports/
+      wellness      Sync recent 14d Intervals.icu & Garmin load/recovery into logs/wellness_context.json
+      wellness-init Backfill multi-year Intervals.icu & Garmin history into logs/wellness_history.json + baseline
       test-ble    Run Windows PC BLE automated tri-identity verification (scan/gatt/data/concurrent/all)
       test-unit   Run offline pytest suite (tools\test_protocols.py)
       help        Show usage examples
@@ -24,7 +26,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("setup", "build", "verify", "board", "release", "releases", "flash", "monitor", "studio", "lab", "coach", "pull", "test-ble", "test-unit", "help")]
+    [ValidateSet("setup", "build", "verify", "board", "release", "releases", "flash", "monitor", "studio", "lab", "coach", "pull", "wellness", "wellness-init", "test-ble", "test-unit", "help")]
     [string]$Command = "help",
 
     # build / release options
@@ -66,6 +68,13 @@ param(
     # lab options
     [int]$LabPort = 8765,
     [switch]$NoBrowser,
+
+    # wellness sync / init options
+    [int]$Days = 14,
+    [int]$Years = 5,
+    [int]$GarminWellnessDays = 90,
+    [ValidateSet("all", "intervals", "garmin")]
+    [string]$Source = "all",
 
     # test-ble options
     [ValidateSet("all", "scan", "gatt", "data", "concurrent")]
@@ -750,6 +759,25 @@ function Invoke-Pull {
     exit $LASTEXITCODE
 }
 
+function Invoke-Wellness {
+    Ensure-Venv
+    $pyArgs = @((Join-Path $ToolsDir "sync_wellness.py"), "--days", "$Days", "--source", $Source)
+    & $VenvPython @pyArgs
+    exit $LASTEXITCODE
+}
+
+function Invoke-WellnessInit {
+    Ensure-Venv
+    $pyArgs = @(
+        (Join-Path $ToolsDir "init_wellness_history.py"),
+        "--years", "$Years",
+        "--garmin-wellness-days", "$GarminWellnessDays",
+        "--source", $Source
+    )
+    & $VenvPython @pyArgs
+    exit $LASTEXITCODE
+}
+
 function Invoke-TestBle {
     Ensure-Venv
     New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
@@ -793,6 +821,10 @@ Debug & Testing:
   .\tools\dev.ps1 lab / coach                    Open PF550_Z Studio directly on #lab or #coach tab
   .\tools\dev.ps1 pull [-Ble] [-Events 50] [-AutoHold] [-SessionId N]
                                                  Pull COACH/DEBUG sessions over USB or wireless BLE (PF550-Sync)
+  .\tools\dev.ps1 wellness [-Days 14] [-Source all|intervals|garmin]
+                                                 Sync Intervals.icu & Garmin recovery/cross-sport context into logs/
+  .\tools\dev.ps1 wellness-init [-Years 5] [-GarminWellnessDays 90] [-Source all|intervals|garmin]
+                                                 One-time multi-year backfill -> logs/wellness_history.json + baseline
   .\tools\dev.ps1 test-unit                      Run offline protocol + UF2 unit tests (pytest)
   .\tools\dev.ps1 test-ble [-Mode all] [-BleTarget all] [-Seconds 6]
   .\tools\dev.ps1 setup                          Create/update tools\.venv
@@ -812,7 +844,9 @@ switch ($Command) {
     "lab"       { Invoke-Lab }
     "coach"     { Invoke-Coach }
     "pull"      { Invoke-Pull }
-    "test-ble"  { Invoke-TestBle }
+    "wellness"      { Invoke-Wellness }
+    "wellness-init" { Invoke-WellnessInit }
+    "test-ble"      { Invoke-TestBle }
     "test-unit" { Invoke-TestUnit }
     default     { Show-Help }
 }

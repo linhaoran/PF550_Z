@@ -338,7 +338,7 @@ git commit -m "chore: bump version to vX.Y.Z"
 
 看板核心模块：
 - **📖 内置操作流程说明卡**：可随时展开/收起，一键复制 Google Drive 中转目录与标准 AI 分析提示词，清楚列出“放哪些文件到网盘”以及“分析结果如何反传回看板”；
-- **AI 教练总评卡**：综合评分环 + 四维分项（抓水 / 连贯 / 配速 / 效率）+ 亮点 / 改进点 / 下次训练处方；
+- **AI 教练总评卡（双版本 Tab 切换）**：内置 **`💬 常规教练版`** 与 **`🔥 严肃教练版`** 切换标签，一键对比建设性常规点评与高标准竞技考核点评；包含综合评分环 + 四维分项（抓水 / 连贯 / 配速 / 效率）+ 亮点 / 改进点 / 下次训练处方；
 - **全程逐桨趋势图**：单图叠加功率（W）、心率（bpm）、桨频（spm）、凹陷深度（%）与丢片插值标记；
 - **分段节奏表**：自动按 500m（或 250m）统计配速、功率、心率、有氧效率（`W/bpm`）、峰值位置与凹陷率；
 - **典范桨 vs 问题桨 / 插值桨叠图**：直观对比最光滑的高功典范桨与凹陷最深的问题桨（支持 `理想基准` 叠图、`ErgData 比例` 与 `顶段放大`），并可点击 **`🔬 在实验室精查`** 一键跳到力曲线实验室放大细看；
@@ -352,7 +352,10 @@ git commit -m "chore: bump version to vX.Y.Z"
    - 项目已配置专属 Skill：[rowing-coach-analysis](file:///c:/Users/linha/Codex/PF550_Z/.agents/skills/rowing-coach-analysis/SKILL.md)。
    - 将无线拉取的 `pf550_ble_*.json`（或串口录制的 `pf550_curves_*.json` + `pf550_serial_*.log`）放入 `G:\我的云端硬盘\中转\划船机\`（或执行完 `.\tools\dev.ps1 pull -Ble`）后，直接对 Antigravity 说：
      > **「分析最新的划船日志」**
-   - AGY 会自动执行 `rowing_analyzer.py` 精确计算全部定量指标、对比历史场次、写入深度 AI 点评至 `tools/coach_reports/report_*.json` 并重建 `reports_bundle.js`——**刷新浏览器页面即可直接看到最新报告**。
+   - AGY 会自动执行 `rowing_analyzer.py` 精确计算全部定量指标、对比历史场次、**同时生成「常规教练版（`standard`）」与「严肃教练版（`strict`）」两版点评**写入 `tools/coach_reports/report_*.json` 并重建 `reports_bundle.js`——**刷新浏览器页面即可直接切换查看双版本报告**。
+   - **可选：接入 Intervals.icu + Garmin 全景体能/恢复上下文**：将本地密钥填入已加入 `.gitignore` 的 [tools/.secrets.local.json](file:///c:/Users/linha/Codex/PF550_Z/tools/.secrets.local.json)（模板见 [tools/secrets.example.json](file:///c:/Users/linha/Codex/PF550_Z/tools/secrets.example.json)）：
+     - 首次运行 `.\tools\dev.ps1 wellness-init`（默认回溯 5 年全量运动 + Intervals.icu 多年体能/健康曲线 + Garmin 官方个人 API 多年活动/Body Battery/90 天深睡分期，支持断点续传）生成 `logs/wellness_history.json` 与长期基线 `logs/wellness_baseline.json`；
+     - 日常可运行 `.\tools\dev.ps1 wellness` 本地刷新，或将 [tools/gas_wellness_sync.gs](file:///c:/Users/linha/Codex/PF550_Z/tools/gas_wellness_sync.gs) 部署到 Google Apps Script 实现 24/7 云端定时自动更新至 `G:\我的云端硬盘\中转\划船机\wellness\`（增量维护 `wellness_context.json` / `wellness_history.json` / `wellness_baseline.json`），AGY 分析划船日志时会自动优先读取最新快照。
 2. **方式 B：手动反传 JSON 或网页端直调 Gemini API**
    - 若外部会话/工具已生成结构化 `report_*.json`，直接**拖入 `PF550_Z Studio` 页面任意位置**或点「📂 导入报告 JSON」即可立即渲染；
    - 也可在「🏆 AI 复盘教练」点右上角 **`⚡ 网页直调 Gemini 分析`**，直接对刚蓝牙拉取的场次（或本地原始 JSON）现场生成点评，再点 `💾 导出当前报告` 保存至 `tools/coach_reports/`。
@@ -392,5 +395,7 @@ git commit -m "chore: bump version to vX.Y.Z"
 .\tools\dev.ps1 pull -Ble                          # 免拔插无线拉取 PF550-Sync 日志并更新看板
 .\tools\dev.ps1 pull -Ble -Events 50               # 无线拉取场次 + A 区事件日志
 .\tools\dev.ps1 pull                               # USB 串口从 COACH 板拉取离线场次并更新看板
+.\tools\dev.ps1 wellness-init [-Years 5]            # 首次多年历史初始化回溯 (生成长期基线 + 全量档案)
+.\tools\dev.ps1 wellness [-Days 14]                # 日常同步最近 14 天 Intervals.icu & Garmin 恢复/负荷
 .\tools\dev.ps1 coach                              # 直接打开 PF550_Z Studio AI 复盘教练看板 (:8765/#coach)
 ```

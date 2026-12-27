@@ -214,7 +214,7 @@
     applyMainCanvasAspect();
     const canvas = $('mainCanvas');
     const { ctx, w, h } = S.prepCanvas(canvas);
-    const pad = { l: 54, r: 22, t: 22, b: 30 };
+    const pad = { l: 54, r: 28, t: 22, b: 34 };
     const pw = w - pad.l - pad.r;
     const ph = h - pad.t - pad.b;
 
@@ -279,12 +279,18 @@
       ctx.textAlign = 'right';
       ctx.fillText(val.toFixed(unit === 'lbf' ? 1 : 0), pad.l - 7, y + 4);
     }
-    for (let g = 0; g <= 5; g++) {
-      const x = pad.l + (pw * g) / 5;
+    const xSteps = pw >= 620 ? 10 : 5;
+    for (let g = 0; g <= xSteps; g++) {
+      const frac = g / xSteps;
+      const x = pad.l + pw * frac;
+      ctx.strokeStyle = (xSteps === 10 && g % 2 === 1) ? '#141c29' : '#1b2434';
       ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, pad.t + ph); ctx.stroke();
-      const xv = xMin + ((xMax - xMin) * g) / 5;
-      ctx.textAlign = 'center';
-      ctx.fillText(xMode === 'index' ? Math.round(xv) : `${Math.round(xv)}%`, x, h - 10);
+      const xv = xMin + (xMax - xMin) * frac;
+      const pct = Math.round(frac * 100);
+      ctx.fillStyle = '#64748b';
+      ctx.textAlign = g === 0 ? 'left' : (g === xSteps ? 'right' : 'center');
+      const lbl = xMode === 'index' ? `${Math.round(xv)} (${pct}%)` : `${pct}%`;
+      ctx.fillText(lbl, x, h - 10);
     }
 
     ctx.fillStyle = 'rgba(251,191,36,0.035)';
@@ -347,7 +353,7 @@
       // Subtle ±5% ideal tolerance corridor behind benchmark line
       const bandHalf = idealInfo.idealPeak * 0.05;
       ctx.save();
-      ctx.fillStyle = 'rgba(251, 146, 60, 0.09)';
+      ctx.fillStyle = 'rgba(251, 146, 60, 0.11)';
       ctx.beginPath();
       for (let i = 0; i < idealY.length; i++) {
         const px = sx(xVals[i]), py = sy(idealY[i] + bandHalf);
@@ -362,7 +368,7 @@
       // Subtle vertical peak-position guide + hollow peak marker
       const pkX = sx(xVals[idealInfo.idealPeakIdx]);
       const pkY = sy(idealInfo.idealPeak);
-      ctx.strokeStyle = 'rgba(251, 146, 60, 0.28)';
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.32)';
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
@@ -371,7 +377,7 @@
       ctx.stroke();
       ctx.restore();
 
-      drawLine(idealY, xVals, '#fb923c', 2.2, [8, 4, 2, 4]);
+      drawLine(idealY, xVals, '#fb923c', 2.4, [8, 4, 2, 4]);
 
       ctx.save();
       ctx.fillStyle = '#090e16';
@@ -519,6 +525,19 @@
       $('subSummary').textContent = lab.subMode === 'residual'
         ? `最大残差 ±${Math.max(...series.map(Math.abs)).toFixed(1)} ${unitLabel(unit)}`
         : `最大单步跳变 ±${Math.max(...series.map(Math.abs)).toFixed(1)} ${unitLabel(unit)}/点`;
+    }
+
+    const xSteps = pw >= 620 ? 10 : 5;
+    for (let g = 0; g <= xSteps; g++) {
+      const frac = g / xSteps;
+      const x = pad.l + pw * frac;
+      ctx.strokeStyle = (xSteps === 10 && g % 2 === 1) ? '#141c29' : '#1b2434';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, pad.t + ph); ctx.stroke();
+      ctx.fillStyle = '#64748b';
+      ctx.font = '10px ui-monospace, monospace';
+      ctx.textAlign = g === 0 ? 'left' : (g === xSteps ? 'right' : 'center');
+      ctx.fillText(`${Math.round(frac * 100)}%`, x, h - 7);
     }
 
     ctx.strokeStyle = '#334155'; ctx.lineWidth = 1;
@@ -710,7 +729,8 @@
     }
     const u = unitLabel(g.unit);
     const fmt = v => v == null ? '—' : v.toFixed(g.unit === 'lbf' ? 1 : 0);
-    const parts = [`点 #${best}`];
+    const pct = g.xVals.length > 1 ? ((best / (g.xVals.length - 1)) * 100).toFixed(1) : '0.0';
+    const parts = [`点 #${best} (${pct}%)`];
     if (g.rawY && g.rawY[best] != null) parts.push(`原始: ${fmt(g.rawY[best])} ${u}`);
     if (g.pm5Y && g.pm5Y[best] != null) parts.push(`PM5: ${fmt(g.pm5Y[best])} ${u}`);
     if (g.smoothY && g.smoothY[best] != null) parts.push(`强平滑: ${fmt(g.smoothY[best])} ${u}`);

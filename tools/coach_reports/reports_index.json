@@ -1,7 +1,58 @@
 {
-  "updated_at": "2026-12-26T19:53:04",
-  "count": 4,
+  "updated_at": "2026-12-27T11:22:05",
+  "count": 6,
   "reports": [
+    {
+      "file": "report_20261227_B020_S004.json",
+      "session_id": "20261227_B020_S004",
+      "date": "2026-12-27",
+      "time_range": "00:00:00 – 00:23:42",
+      "distance_m": 4999,
+      "duration_str": "23:42",
+      "stroke_count": 465,
+      "avg_watts": 129.0,
+      "avg_pace_str": "2:22",
+      "avg_spm": 19.6,
+      "avg_hr": 133.0,
+      "watts_per_hr": 0.97,
+      "smooth_rate_pct": 73.1,
+      "overall_score": 88,
+      "strict_score": 77,
+      "editions": [
+        "standard",
+        "strict"
+      ],
+      "ai_engine": "AGY Coach",
+      "headline": "满血体能降阻见效！5K 光滑率跃升至 73.1%，骑转划稳步推进",
+      "strict_headline": "满血生理数据剥掉疲劳借口：经济性差 + 两次停桨才是真硬伤",
+      "fw_grade": "EXCELLENT",
+      "gap_strokes": 19
+    },
+    {
+      "file": "report_20261227_B019_S003.json",
+      "session_id": "20261227_B019_S003",
+      "date": "2026-12-27",
+      "time_range": "00:00:00 – 00:09:03",
+      "distance_m": 1955,
+      "duration_str": "9:24",
+      "stroke_count": 177,
+      "avg_watts": 127.0,
+      "avg_pace_str": "2:24",
+      "avg_spm": 19.1,
+      "avg_hr": 125.0,
+      "watts_per_hr": 1.02,
+      "smooth_rate_pct": 63.3,
+      "overall_score": 81,
+      "strict_score": null,
+      "editions": [
+        "standard"
+      ],
+      "ai_engine": "AGY Coach",
+      "headline": "2000m 晨练低频抓水创新高，但慢拉暴露 31%–37% 双峰断链",
+      "strict_headline": "",
+      "fw_grade": "EXCELLENT",
+      "gap_strokes": 3
+    },
     {
       "file": "report_20261226_B018_S001.json",
       "session_id": "20261226_B018_S001",
@@ -17,8 +68,13 @@
       "watts_per_hr": 1.77,
       "smooth_rate_pct": 80.9,
       "overall_score": 83,
+      "strict_score": 83,
+      "editions": [
+        "strict"
+      ],
       "ai_engine": "AGY Coach (Strict)",
       "headline": "2000m 起步拖沓、加力抢背未除，别被虚高负配速骗了",
+      "strict_headline": "2000m 起步拖沓、加力抢背未除，别被虚高负配速骗了",
       "fw_grade": "EXCELLENT",
       "gap_strokes": 1
     },
@@ -37,8 +93,13 @@
       "watts_per_hr": 1.21,
       "smooth_rate_pct": 86.4,
       "overall_score": 94,
+      "strict_score": null,
+      "editions": [
+        "standard"
+      ],
       "ai_engine": "AGY Coach",
       "headline": "5000m 教科书负配速，光滑率飙升至 86.4%",
+      "strict_headline": "",
       "fw_grade": "EXCELLENT",
       "gap_strokes": 3
     },
@@ -57,8 +118,13 @@
       "watts_per_hr": 1.28,
       "smooth_rate_pct": 64.8,
       "overall_score": 91,
+      "strict_score": null,
+      "editions": [
+        "standard"
+      ],
       "ai_engine": "AGY Coach",
       "headline": "2000m 教科书式负配速，每桨走距跃升至 11.26m",
+      "strict_headline": "",
       "fw_grade": "EXCELLENT",
       "gap_strokes": 6
     },
@@ -77,8 +143,13 @@
       "watts_per_hr": 1.41,
       "smooth_rate_pct": 64.0,
       "overall_score": 89,
+      "strict_score": null,
+      "editions": [
+        "standard"
+      ],
       "ai_engine": "AGY Coach",
       "headline": "1000m 高效负配速冲刺，后半程越拉越顺",
+      "strict_headline": "",
       "fw_grade": "EXCELLENT",
       "gap_strokes": 0
     }

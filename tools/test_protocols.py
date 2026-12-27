@@ -840,8 +840,10 @@ def test_rowing_coach_analyzer_and_dashboard_present(tmp_path):
     assert "PF550_Z Studio" in studio_html
     assert "reports_bundle.js" in studio_html
     assert "coachGuideCard" in studio_html and "G:\\我的云端硬盘\\中转\\划船机\\" in studio_html
+    assert "tabEditionStd" in studio_html and "tabEditionStrict" in studio_html
     assert "generativelanguage.googleapis.com" in coach_js
-    assert "rowing-coach-analysis" in skill_md
+    assert "ai_coach_editions" in coach_js
+    assert "rowing-coach-analysis" in skill_md and '"strict"' in skill_md and '"standard"' in skill_md
 
     spec = importlib.util.spec_from_file_location("rowing_analyzer", analyzer_path)
     mod = importlib.util.module_from_spec(spec)
@@ -867,9 +869,17 @@ def test_rowing_coach_analyzer_and_dashboard_present(tmp_path):
 
     out_dir = tmp_path / "coach_reports"
     out_dir.mkdir()
+    rep["ai_coach_editions"] = {
+        "standard": {"engine": "AGY Coach", "headline": "标准点评", "scores": {"overall": 88}},
+        "strict": {"engine": "AGY Coach (Strict)", "headline": "严肃点评", "scores": {"overall": 74}},
+    }
+    rep["ai_coach"] = rep["ai_coach_editions"]["standard"]
     (out_dir / "report_20261226_100000.json").write_text(json.dumps(rep), encoding="utf-8")
     idx = mod.rebuild_index(out_dir)
     assert idx["count"] == 1
+    assert idx["reports"][0]["overall_score"] == 88
+    assert idx["reports"][0]["strict_score"] == 74
+    assert set(idx["reports"][0]["editions"]) == {"standard", "strict"}
     assert (out_dir / "reports_index.json").exists()
     assert (out_dir / "reports_bundle.js").exists()
 
@@ -1148,3 +1158,70 @@ sec,m,W,pace,spm,hr,drag,peak,avg,driveMs,maxPos,rawPts,gap,interp,flags,curve_v
     assert rep["firmware_health"]["available"] is True
     assert rep["firmware_health"]["health_grade"] == "EXCELLENT"
     assert rep["firmware_health"]["fw_version"] == "PF550_Z v3.4.2 [COACH]"
+
+
+def test_sync_wellness_fusion_and_secret_gitignore():
+    """Verify Intervals.icu + Garmin fusion, fatigue alerts, and .gitignore secret guard."""
+    import importlib.util
+
+    repo = Path(__file__).resolve().parent.parent
+    gi = (repo / ".gitignore").read_text(encoding="utf-8")
+    assert "tools/.secrets.local.json" in gi
+    assert "tools/.garth_tokens/" in gi
+    assert (repo / "tools" / "secrets.example.json").exists()
+
+    spec = importlib.util.spec_from_file_location("sync_wellness", repo / "tools" / "sync_wellness.py")
+    sw = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sw)
+
+    iv_daily = {
+        "2026-12-26": {"date": "2026-12-26", "ctl": 40.0, "atl": 48.0, "tsb": -8.0, "rhr": 52.0, "hrv": 60.0, "sleep_h": 7.4, "steps": 8200},
+        "2026-12-27": {"date": "2026-12-27", "ctl": 41.0, "atl": 60.0, "tsb": -19.0, "rhr": 59.0, "hrv": 44.0, "sleep_h": 5.8, "steps": 4100},
+    }
+    gm_daily = {
+        "2026-12-27": {"date": "2026-12-27", "body_battery_high": 52.0, "body_battery_low": 14.0, "sleep_deep_h": 0.9, "sleep_rem_h": 1.1, "stress_avg": 38.0},
+    }
+    iv_acts = [
+        {"id": "a1", "source": "intervals.icu", "date": "2026-12-27", "start_local": "2026-12-27T09:30:00", "type": "Rowing", "name": "5K", "moving_min": 23.7, "distance_m": 4999, "load": 42, "calories": 322},
+    ]
+    gm_acts = [
+        {"id": "g1", "source": "garmin_connect", "date": "2026-12-27", "start_local": "2026-12-27T09:30:00", "type": "indoor_rowing", "name": "Rowing", "moving_min": 24.0, "distance_m": 4999, "calories": 322},
+        {"id": "g2", "source": "garmin_connect", "date": "2026-12-26", "start_local": "2026-12-26T17:00:00", "type": "walking", "name": "Walk", "moving_min": 50.0, "distance_m": 4200, "calories": 260},
+    ]
+    ctx = sw.merge_and_summarize(
+        14, "2026-12-14", "2026-12-27",
+        {"ok": True, "wellness_days": 2, "activities_count": 1}, iv_daily, iv_acts,
+        {"ok": True, "wellness_days": 1, "activities_count": 2}, gm_daily, gm_acts,
+    )
+    rd = ctx["current_readiness"]
+    assert rd["tsb"] == -19.0
+    assert rd["latest_body_battery_high"] == 52.0
+    assert rd["latest_deep_h"] == 0.9
+    # Deduplicated: same-day 24m rowing merged, distinct 50m walk kept
+    assert len(ctx["recent_activities"]) == 2
+    assert len(rd["fatigue_alerts"]) >= 3
+
+    # Verify init_wellness_history baseline & monthly rollup builder
+    spec_init = importlib.util.spec_from_file_location("init_wellness_history", repo / "tools" / "init_wellness_history.py")
+    iw = importlib.util.module_from_spec(spec_init)
+    spec_init.loader.exec_module(iw)
+    baseline = iw.build_baseline_summary(
+        ctx["daily_wellness"],
+        [
+            {"id": "a1", "source": "intervals.icu", "date": "2026-12-27", "type": "Rowing", "moving_min": 23.7, "distance_m": 4999, "avg_watts": 129.0, "avg_hr": 133.0, "load": 42, "calories": 322},
+            {"id": "a2", "source": "intervals.icu", "date": "2026-12-26", "type": "Rowing", "moving_min": 20.6, "distance_m": 4998, "avg_watts": 188.0, "avg_hr": 156.0, "load": 68, "calories": 380},
+        ],
+        {"intervals": {"ok": True}, "garmin": {"ok": True}},
+    )
+    assert baseline["span"]["total_activities"] == 2
+    assert baseline["rowing_history"]["sessions"] == 2
+    assert baseline["rowing_history"]["total_distance_m"] == 9997
+    assert baseline["rowing_history"]["best_avg_watts"] == 188.0
+    assert len(baseline["monthly_rollups"]) == 1
+    assert baseline["monthly_rollups"][0]["rowing_m"] == 9997
+
+    # Verify Google Apps Script cloud sync script exists with official Garmin Personal API & trigger helpers
+    gas_src = (repo / "tools" / "gas_wellness_sync.gs").read_text(encoding="utf-8")
+    for marker in ("syncWellnessDaily", "setupDailyTrigger", "personal.connectapi.garmin.com", "intervals.icu/api/v1/athlete/"):
+        assert marker in gas_src
+

@@ -15,7 +15,7 @@ This file defines mandatory project-level rules for AI coding agents working in 
 ## 2. Firmware & Hardware Safety Invariants
 
 - **S340 Flash Base Address**: Never modify the application start address `0x00031000` (SoftDevice S340 6.1.1) or UF2 Bootloader region `0x000F4000` in `boards/nicekeyboards/nice_nano_v2/nice_nano_v2.dts`. Always run UF2 verification (`.\tools\dev.ps1 verify` or via `build`) after building firmware.
-- **Secrets Protection**: Never print, log, or commit `src/ant_key_local.h`.
+- **Secrets Protection**: Never print, log, or commit `src/ant_key_local.h`, `tools/.secrets.local.json`, or `tools/.garth_tokens/`.
 - **Force Curve Smoothing**: Keep the existing 1-pass `[1,2,1]/4` smoothing (`PM5_SMOOTH_FORCE_CURVE = 1` in `src/pm5_service.c`) untouched unless explicitly requested by the user.
 - **Zero Flash Erase While Rowing**: Internal Flash erases/writes in `src/flight_log.c` must ONLY run asynchronously after workout stop/sleep on the lowest-priority workqueue (`flight_log_wq`) with `CONFIG_SOC_FLASH_NRF_PARTIAL_ERASE=y` — never during active rowing frames.
 

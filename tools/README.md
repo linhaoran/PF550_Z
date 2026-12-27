@@ -10,7 +10,10 @@
 | --- | --- |
 | `dev.ps1` | 统一 PowerShell 入口（编译 / UF2 校验 / 自动刷机 / 串口监视 / PC 蓝牙自动化测试 / 协议单测） |
 | `serial_monitor.py` | 智能 USB-C 串口日志监视器（自动识别 `VID=0x2FE3`、掉线/重启/重刷自动重连、毫秒时间戳、彩色分级、正则过滤、自动保存纯净 UTF-8 日志到 `logs/`、退出时输出诊断汇总） |
-| `pf550_studio.html` + `studio/` | 统一单入口 Web 工作台（通过 `.\tools\dev.ps1 studio` 启动，默认落 **🔬 力曲线实验室**）：集 **🔬 力曲线逐桨实验室（含理想基准曲线 Benchmark 3 模板与贴合度量化对比）**、**📡 设备与日志采集（`PF550-Sync` 无线蓝牙拉取 + Web Serial 串口终端 + BLE 旁路 + 统一导入）** 与 **🏆 AI 复盘教练（单场/趋势 + 操作流指引 + Gemini 直连）** 于一体，共享同一会话库 |
+| `pf550_studio.html` + `studio/` | 统一单入口 Web 工作台（通过 `.\tools\dev.ps1 studio` 启动，默认落 **🔬 力曲线实验室**）：集 **🔬 力曲线逐桨实验室（含理想基准曲线 Benchmark 3 模板与贴合度量化对比）**、**📡 设备与日志采集（`PF550-Sync` 无线蓝牙拉取 + Web Serial 串口终端 + BLE 旁路 + 统一导入）** 与 **🏆 AI 复盘教练（单场/趋势 + 双版本切换 Tab + 操作流指引 + Gemini 直连）** 于一体，共享同一会话库 |
+| `sync_wellness.py` | 日常多源体能与恢复同步工具（`.\tools\dev.ps1 wellness`）：读取本地 `.gitignore` 密钥 `tools/.secrets.local.json`，同步最近 14 天 **Intervals.icu** 与 **Garmin** 数据至 `logs/wellness_context.json` |
+| `init_wellness_history.py` | 首次多年历史初始化回溯脚本（`.\tools\dev.ps1 wellness-init`）：按 180 天分段拉取多年 Intervals.icu 历史、分页拉取多年 Garmin 官方 Personal API 活动与 28 天分块 Body Battery/HRV/深睡分期，生成 `logs/wellness_history.json` 与个人 30/90/365 天基线 `logs/wellness_baseline.json` |
+| `gas_wellness_sync.gs` | Google Apps Script 24/7 云端定时同步脚本：部署到 `script.google.com` 并填入 Script Properties 后，每天自动拉取 Intervals.icu + Garmin 官方 Personal API 更新至 Google Drive `中转/划船机/wellness/`（增量维护 `wellness_context.json` / `wellness_history.json` / `wellness_baseline.json`） |
 | `ble_verify.py` | Windows PC 端蓝牙三路自动化验证器（基于 `bleak`）：扫描三路 MAC 唯一性、断言三路 GATT 严格隔离、逐字节解析实时报文（`0x00FE` / `0x0140` / PM5 `0x0080` + `0x003D` + CSAFE / 标准 SIG FTMS `0x2AD1` + `0x2AD9`）、三路并发压力测试，输出 JSON 报告 |
 | `test_protocols.py` | 离线 `pytest` 单元测试（26 项）：校验 PF-R550 / PM5 Mux & 0.1s 平均配速 / 完训帧匹配 / CSAFE 转义与异或校验 / SIG FTMS `0x2AD1`（严格 20B）与 `0x2ACC` / COACH v2 DPCM2 78 点编解码与 v1 兼容 / BLE Sync CRC32 / UF2 固件基址（`0x00031000`）与 FamilyID（`0xADA52840`） |
 | `requirements.txt` | 锁定的 Python 依赖（`pyserial` / `bleak` / `pytest`），运行于隔离虚拟环境 `tools/.venv/` |
@@ -128,9 +131,15 @@
 # 免拔插无线蓝牙拉取 PF550-Sync 日志 (或 USB 串口拉取)
 .\tools\dev.ps1 pull -Ble [-Events 50] [-AutoHold]
 .\tools\dev.ps1 pull [-Port COM14] [-SessionId N]
+
+# 首次初始化回溯多年历史 + 建立个人长期基线 (断点续传)
+.\tools\dev.ps1 wellness-init [-Years 5] [-GarminWellnessDays 90] [-Source all|intervals|garmin]
+
+# 日常同步 Intervals.icu + Garmin 最近 14 天恢复与跨项目负荷 (密钥填在 tools/.secrets.local.json)
+.\tools\dev.ps1 wellness [-Days 14] [-Source all|intervals|garmin]
 ```
 
 - **共享会话库**：在「📡 设备与日志采集」拉取或录制的场次可直接在「🔬 力曲线实验室」与「🏆 AI 复盘教练」之间无感切换与精查。
 - **手机端无线采集（GitHub Pages）**：通过 `.github/workflows/pages.yml` 自动发布不含个人报告的纯静态 HTTPS 页面（`https://linhaoran.github.io/PF550_Z/#device`），Android Chrome 可贴近划船机直连 `PF550-Sync` 导出 `pf550_ble_*.json` 并转存至 Google Drive。
-- **AGY 驱动**：项目已内置 `.agents/skills/rowing-coach-analysis/SKILL.md`，直接对 Antigravity 说「分析最新的划船日志」即可自动定量分析、生成结构化教练报告并刷新看板。
+- **AGY 驱动**：项目已内置 `.agents/skills/rowing-coach-analysis/SKILL.md`，直接对 Antigravity 说「分析最新的划船日志」即可自动定量分析、同时生成**常规教练版 + 严肃教练版**双版本结构化报告（支持在看板内 Tab 一键切换）并刷新看板。
 - **Gemini API 补充**：在「🏆 AI 复盘教练」顶部自带「⚡ 网页直调 Gemini 分析」与「📖 AI 复盘操作说明」，支持对当前已拉取场次或本地文件现场生成报告。

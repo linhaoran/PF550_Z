@@ -829,7 +829,27 @@ def extract_session_report(json_path: Path, log_path: Optional[Path] = None) -> 
             "efficiency": score_efficiency,
         },
         "ai_coach": None,
+        "ai_coach_editions": {},
     }
+
+
+def _infer_edition_key(ai_obj: Dict[str, Any]) -> str:
+    eng = str((ai_obj or {}).get("engine") or "").lower()
+    return "strict" if "strict" in eng else "standard"
+
+
+def get_report_editions(rep: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    editions: Dict[str, Dict[str, Any]] = {}
+    raw_ed = rep.get("ai_coach_editions")
+    if isinstance(raw_ed, dict):
+        for k in ("standard", "strict"):
+            if isinstance(raw_ed.get(k), dict):
+                editions[k] = raw_ed[k]
+    ai = rep.get("ai_coach")
+    if isinstance(ai, dict) and ai:
+        key = _infer_edition_key(ai)
+        editions.setdefault(key, ai)
+    return editions
 
 
 def rebuild_index(reports_dir: Path) -> Dict[str, Any]:
@@ -847,8 +867,11 @@ def rebuild_index(reports_dir: Path) -> Dict[str, Any]:
         s = rep.get("summary", {})
         b = rep.get("biomechanics", {})
         fw = rep.get("firmware_health", {})
-        ai = rep.get("ai_coach") or {}
+        editions = get_report_editions(rep)
+        ai = editions.get("standard") or rep.get("ai_coach") or editions.get("strict") or {}
         scores = ai.get("scores") or rep.get("scores_baseline") or {}
+        strict_ai = editions.get("strict") or {}
+        strict_scores = strict_ai.get("scores") or {}
         entries.append({
             "file": rf.name,
             "session_id": rep.get("session_id"),
@@ -864,8 +887,11 @@ def rebuild_index(reports_dir: Path) -> Dict[str, Any]:
             "watts_per_hr": s.get("watts_per_hr", 0),
             "smooth_rate_pct": b.get("smooth_rate_pct", 0),
             "overall_score": scores.get("overall", 0),
+            "strict_score": strict_scores.get("overall") if strict_scores else None,
+            "editions": list(editions.keys()),
             "ai_engine": ai.get("engine") or "quant-only",
             "headline": ai.get("headline") or "",
+            "strict_headline": strict_ai.get("headline") or "",
             "fw_grade": fw.get("health_grade") or "N/A",
             "gap_strokes": fw.get("gap_strokes", 0),
         })
@@ -902,9 +928,10 @@ def main() -> int:
     p_ext.add_argument("--out", required=True, help="Output report_*.json path")
     p_ext.add_argument("--rebuild-index", action="store_true", help="Also rebuild reports_index.json & bundle")
 
-    p_m = sub.add_parser("merge-ai", help="Merge AI coach JSON block into an existing report_*.json")
+    p_m = sub.add_parser("merge-ai", help="Merge AI coach JSON block (single or dual standard+strict) into report_*.json")
     p_m.add_argument("--report", required=True, help="Target report_*.json")
-    p_m.add_argument("--ai", required=True, help="Path to ai_coach JSON payload")
+    p_m.add_argument("--ai", required=True, help="Path to ai_coach JSON payload (single object or {standard, strict})")
+    p_m.add_argument("--edition", choices=["auto", "standard", "strict"], default="auto", help="Target edition when --ai is a single-edition object")
 
     p_idx = sub.add_parser("index", help="Rebuild reports_index.json & reports_bundle.js")
     p_idx.add_argument("--dir", required=True, help="Directory containing report_*.json files")
@@ -927,10 +954,27 @@ def main() -> int:
         rp = Path(args.report)
         rep = json.loads(rp.read_text(encoding="utf-8"))
         ai_obj = json.loads(Path(args.ai).read_text(encoding="utf-8"))
-        rep["ai_coach"] = ai_obj
+        editions = get_report_editions(rep)
+
+        if isinstance(ai_obj, dict) and (isinstance(ai_obj.get("standard"), dict) or isinstance(ai_obj.get("strict"), dict)):
+            if isinstance(ai_obj.get("standard"), dict):
+                editions["standard"] = ai_obj["standard"]
+            if isinstance(ai_obj.get("strict"), dict):
+                editions["strict"] = ai_obj["strict"]
+        elif isinstance(ai_obj, dict) and isinstance(ai_obj.get("editions"), dict):
+            for k in ("standard", "strict"):
+                if isinstance(ai_obj["editions"].get(k), dict):
+                    editions[k] = ai_obj["editions"][k]
+        else:
+            ed_key = _infer_edition_key(ai_obj) if args.edition == "auto" else args.edition
+            editions[ed_key] = ai_obj
+
+        rep["ai_coach_editions"] = editions
+        rep["ai_coach"] = editions.get("standard") or editions.get("strict") or ai_obj
         rp.write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
         idx = rebuild_index(rp.parent)
-        print(f"[OK] Merged ai_coach into {rp.name} and rebuilt index ({idx['count']} reports)")
+        ed_str = "+".join(editions.keys())
+        print(f"[OK] Merged ai_coach ({ed_str}) into {rp.name} and rebuilt index ({idx['count']} reports)")
         return 0
 
     if args.cmd == "index":

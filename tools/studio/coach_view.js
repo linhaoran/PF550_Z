@@ -6,8 +6,45 @@
 
   const coach = {
     view: 'session',
+    preferredEdition: (() => {
+      try { return localStorage.getItem('pf550_coach_edition') === 'strict' ? 'strict' : 'standard'; }
+      catch { return 'standard'; }
+    })(),
     progGeo: null,
   };
+
+  function getReportEditions(r) {
+    const out = {};
+    if (!r) return out;
+    const rawEd = r.ai_coach_editions;
+    if (rawEd && typeof rawEd === 'object') {
+      if (rawEd.standard && typeof rawEd.standard === 'object') out.standard = rawEd.standard;
+      if (rawEd.strict && typeof rawEd.strict === 'object') out.strict = rawEd.strict;
+    }
+    if (r.ai_coach && typeof r.ai_coach === 'object') {
+      const eng = String(r.ai_coach.engine || '').toLowerCase();
+      const k = eng.includes('strict') ? 'strict' : 'standard';
+      if (!out[k]) out[k] = r.ai_coach;
+    }
+    return out;
+  }
+
+  function resolveActiveCoach(r) {
+    const editions = getReportEditions(r);
+    const hasStd = !!editions.standard;
+    const hasStrict = !!editions.strict;
+    let key = coach.preferredEdition;
+    if (key === 'strict' && !hasStrict && hasStd) key = 'standard';
+    else if (key === 'standard' && !hasStd && hasStrict) key = 'strict';
+    const ai = editions[key] || r.ai_coach || {};
+    return { key, ai, editions, hasStd, hasStrict };
+  }
+
+  function setPreferredEdition(ed) {
+    coach.preferredEdition = ed === 'strict' ? 'strict' : 'standard';
+    try { localStorage.setItem('pf550_coach_edition', coach.preferredEdition); } catch {}
+    renderCoach();
+  }
 
   function getScoreColor(sc) {
     if (sc >= 85) return '#34d399';
@@ -23,12 +60,20 @@
       return;
     }
     el.innerHTML = S.reports.map(r => {
-      const s = r.summary || {}, b = r.biomechanics || {}, ai = r.ai_coach || {}, fw = r.firmware_health || {};
+      const s = r.summary || {}, b = r.biomechanics || {}, fw = r.firmware_health || {};
+      const resolved = resolveActiveCoach(r);
+      const ai = resolved.ai || {};
       const sc = (ai.scores && ai.scores.overall) || (r.scores_baseline && r.scores_baseline.overall) || 0;
       const active = r.session_id === S.selectedReportId ? 'active' : '';
-      const eng = ai.engine
-        ? `<span class="pill info" style="padding:0 5px;font-size:10px;">${ai.engine}</span>`
-        : `<span class="pill" style="padding:0 5px;font-size:10px;">量化基线</span>`;
+      let eng = `<span class="pill" style="padding:0 5px;font-size:10px;">量化基线</span>`;
+      if (resolved.hasStd && resolved.hasStrict) {
+        const sStd = resolved.editions.standard?.scores?.overall ?? '—';
+        const sStr = resolved.editions.strict?.scores?.overall ?? '—';
+        eng = `<span class="pill info" style="padding:0 5px;font-size:10px;">双版 常规${sStd}/严肃${sStr}</span>`;
+      } else if (ai.engine) {
+        const cls = resolved.key === 'strict' ? 'err' : 'info';
+        eng = `<span class="pill ${cls}" style="padding:0 5px;font-size:10px;">${ai.engine}</span>`;
+      }
       const fwTag = fw.available
         ? (fw.gap_strokes > 0 ? `<span class="pill ok" style="padding:0 5px;font-size:10px;">插值${fw.gap_strokes}桨</span>` : `<span class="pill ok" style="padding:0 5px;font-size:10px;">0丢片</span>`)
         : '';
@@ -63,8 +108,34 @@
   function renderSession() {
     const r = S.getSelectedReport();
     if (!r) return;
-    const s = r.summary || {}, b = r.biomechanics || {}, fw = r.firmware_health || {}, ai = r.ai_coach || {};
+    const s = r.summary || {}, b = r.biomechanics || {}, fw = r.firmware_health || {};
+    const resolved = resolveActiveCoach(r);
+    const ai = resolved.ai || {};
     const sc = ai.scores || r.scores_baseline || { overall: 0, catch: 0, smoothness: 0, pacing: 0, efficiency: 0 };
+
+    // Update Edition Tabs (Standard vs Strict)
+    const btnStd = $('tabEditionStd');
+    const btnStrict = $('tabEditionStrict');
+    const stdSc = resolved.editions.standard?.scores?.overall;
+    const strSc = resolved.editions.strict?.scores?.overall;
+    $('edScoreStd').textContent = resolved.hasStd ? `${stdSc ?? '—'}分` : '未生成';
+    $('edScoreStrict').textContent = resolved.hasStrict ? `${strSc ?? '—'}分` : '未生成';
+    btnStd.disabled = !resolved.hasStd;
+    btnStrict.disabled = !resolved.hasStrict;
+    btnStd.classList.toggle('active-std', resolved.hasStd && resolved.key === 'standard');
+    btnStrict.classList.toggle('active-strict', resolved.hasStrict && resolved.key === 'strict');
+    $('heroCard').classList.toggle('strict-mode', resolved.hasStrict && resolved.key === 'strict');
+    if (resolved.hasStd && resolved.hasStrict) {
+      $('editionHint').textContent = resolved.key === 'strict'
+        ? '当前：🔥 严肃竞技考核视角（高标准扣分，直击硬伤）'
+        : '当前：💬 常规教练视角（平衡点评与渐进处方，可点击切换严肃版）';
+    } else if (resolved.hasStrict) {
+      $('editionHint').textContent = '本场仅归档了严肃教练版（新分析场次默认同时产出双版本）';
+    } else if (resolved.hasStd) {
+      $('editionHint').textContent = '本场仅归档了常规教练版（新分析场次默认同时产出双版本）';
+    } else {
+      $('editionHint').textContent = '当前为纯量化基线，尚未附加 AI 教练双版本点评';
+    }
 
     const overall = sc.overall || 0;
     const col = getScoreColor(overall);
@@ -73,6 +144,7 @@
     $('scoreNum').style.color = col;
 
     $('heroEngine').textContent = ai.engine ? `AI 引擎: ${ai.engine}` : '纯量化基线（未附加 AI 点评）';
+    $('heroEngine').className = 'pill ' + (resolved.key === 'strict' && resolved.hasStrict ? 'err' : 'info');
     $('heroMeta').textContent = `${r.date} ${r.time_range || ''}  •  ${s.distance_m}m / ${s.stroke_count} 桨`;
     if (fw.available) {
       $('heroFwPill').textContent = fw.disconnects === 0 && fw.drop_rx === 0
@@ -381,8 +453,13 @@
   function renderTrends() {
     const chrono = S.reports.slice().reverse();
     $('trendTableBody').innerHTML = S.reports.map(r => {
-      const s = r.summary || {}, b = r.biomechanics || {}, fw = r.firmware_health || {}, ai = r.ai_coach || {};
+      const s = r.summary || {}, b = r.biomechanics || {}, fw = r.firmware_health || {};
+      const resolved = resolveActiveCoach(r);
+      const ai = resolved.ai || {};
       const sc = (ai.scores && ai.scores.overall) || (r.scores_baseline && r.scores_baseline.overall) || 0;
+      const scLabel = (resolved.hasStd && resolved.hasStrict)
+        ? `${resolved.editions.standard?.scores?.overall ?? '—'} / <span style="color:var(--coral)">${resolved.editions.strict?.scores?.overall ?? '—'}</span>`
+        : `${sc}`;
       return `
         <tr>
           <td><b>${r.date}</b> <span class="muted">${(r.time_range || '').split('–')[0]}</span></td>
@@ -391,7 +468,7 @@
           <td>${s.avg_spm}</td><td style="color:var(--coral);">${s.avg_hr || '—'}</td>
           <td>${s.watts_per_hr || '—'}</td><td style="color:var(--emerald);">${b.smooth_rate_pct}%</td>
           <td>${b.avg_dip_pos_pct ? b.avg_dip_pos_pct + '%' : '—'}</td>
-          <td><b style="color:${getScoreColor(sc)}">${sc}</b></td>
+          <td><b style="color:${getScoreColor(sc)}">${scLabel}</b></td>
           <td>${fw.available ? `${fw.health_grade} (丢片${fw.gap_strokes})` : '—'}</td>
         </tr>`;
     }).join('');
@@ -432,7 +509,10 @@
     };
     if ($('chkTrWatts').checked) plotTrend(chrono.map(r => r.summary.avg_watts || 0), maxW, '#38bdf8', v => `${v}W`);
     if ($('chkTrSmooth').checked) plotTrend(chrono.map(r => r.biomechanics.smooth_rate_pct || 0), 100, '#34d399', v => `${v}%`);
-    if ($('chkTrScore').checked) plotTrend(chrono.map(r => (r.ai_coach?.scores?.overall) || r.scores_baseline?.overall || 0), 100, '#fbbf24', v => `${v}分`);
+    if ($('chkTrScore').checked) plotTrend(chrono.map(r => {
+      const ai = resolveActiveCoach(r).ai || {};
+      return (ai.scores && ai.scores.overall) || r.scores_baseline?.overall || 0;
+    }), 100, '#fbbf24', v => `${v}分`);
     if ($('chkTrEff').checked) plotTrend(chrono.map(r => (r.summary.watts_per_hr || 0) * 100), 220, '#a78bfa', v => `${(v / 100).toFixed(2)}`);
   }
 
@@ -489,8 +569,8 @@
       notable_strokes: (rep.featured_curves || []).map(c => ({ role: c.role, id: c.id, watts: c.watts, spm: c.spm, dip_pct: c.max_dip_pct, dip_pos_pct: c.max_dip_pos_pct, rms: c.mid_rms_pct, interp: c.interp }))
     };
 
-    const prompt = `你是专业赛艇/划船机生物力学教练兼嵌入式链路诊断顾问。请严格依据下方 JSON 定量指标，输出纯 JSON（不要 markdown 代码块）的中文复盘报告，schema 必须精确匹配：
-{
+    const edMode = $('selGeminiEdition') ? $('selGeminiEdition').value : 'both';
+    const singleSchema = `{
   "engine": "Gemini (${model})",
   "headline": "一句话总结本次训练核心表现（<=28字）",
   "executive_summary": "3~4句总评，结合功率、配速、心率与曲线形态",
@@ -501,7 +581,16 @@
   "pacing_analysis": "2~3句分段与心率飘移分析",
   "biomechanics_analysis": "2~3句力曲线与凹陷位置根因分析",
   "firmware_assessment": "1~2句硬件与蓝牙链路健康评价"
+}`;
+    const prompt = edMode === 'both'
+      ? `你是专业赛艇/划船机生物力学教练兼嵌入式链路诊断顾问。请严格依据下方 JSON 定量指标，同时输出「常规教练版（standard：建设性、鼓励与改进并重）」和「严肃教练版（strict：竞技队内考核硬标准、零客套直击停桨/心率漂移/凹陷与效率衰减）」两版中文复盘报告，必须返回纯 JSON（不要 markdown 代码块）：
+{
+  "standard": ${singleSchema.replace(`Gemini (${model})`, `Gemini (${model})`)},
+  "strict": ${singleSchema.replace(`Gemini (${model})`, `Gemini (${model}) (Strict)`)}
 }
+输入数据：\n${JSON.stringify(compactPayload)}`
+      : `你是专业赛艇/划船机生物力学教练兼嵌入式链路诊断顾问（本次请采用${edMode === 'strict' ? '严肃竞技队内考核视角，零客套严扣分直击硬伤' : '常规建设性教练视角'}）。请严格依据下方 JSON 定量指标，输出纯 JSON（不要 markdown 代码块）的中文复盘报告，schema 必须精确匹配：
+${singleSchema.replace(`Gemini (${model})`, edMode === 'strict' ? `Gemini (${model}) (Strict)` : `Gemini (${model})`)}
 输入数据：\n${JSON.stringify(compactPayload)}`;
 
     $('geminiStatus').textContent = `2/3 正在请求 ${model} 生成教练复盘（约 3~8 秒）...`;
@@ -517,7 +606,17 @@
       if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${(await resp.text()).slice(0, 200)}`);
       const data = await resp.json();
       const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      rep.ai_coach = JSON.parse(txt.replace(/^```json\s*|\s*```$/g, '').trim());
+      const parsed = JSON.parse(txt.replace(/^```json\s*|\s*```$/g, '').trim());
+      const curEd = getReportEditions(rep);
+      if (parsed && (parsed.standard || parsed.strict)) {
+        if (parsed.standard) curEd.standard = parsed.standard;
+        if (parsed.strict) curEd.strict = parsed.strict;
+      } else {
+        const k = edMode === 'strict' ? 'strict' : 'standard';
+        curEd[k] = parsed;
+      }
+      rep.ai_coach_editions = curEd;
+      rep.ai_coach = curEd.standard || curEd.strict || parsed;
       S.upsertReport(rep, true);
       $('geminiStatus').textContent = '3/3 分析完成！已加载到主看板（建议点「导出当前报告」归档到 tools/coach_reports/）。';
       S.showToast('Gemini AI 复盘点评已生成');
@@ -528,6 +627,9 @@
   }
 
   // --- Wire Events ---
+  $('tabEditionStd').onclick = () => setPreferredEdition('standard');
+  $('tabEditionStrict').onclick = () => setPreferredEdition('strict');
+
   $('btnViewSession').onclick = () => {
     coach.view = 'session';
     $('btnViewSession').classList.add('active-tab');

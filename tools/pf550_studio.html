@@ -419,6 +419,61 @@
     border: 1px solid rgba(56, 189, 248, 0.32);
     border-radius: 13px;
     padding: 15px 17px;
+    transition: border-color 0.2s ease, background 0.2s ease;
+  }
+  .hero-card.strict-mode {
+    background: linear-gradient(135deg, rgba(36, 17, 27, 0.96), rgba(19, 17, 30, 0.98));
+    border-color: rgba(251, 113, 133, 0.5);
+  }
+  .edition-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  }
+  .edition-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px;
+    background: rgba(8, 12, 20, 0.78);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+  }
+  .edition-tab {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--muted);
+    padding: 5px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .edition-tab:hover:not(:disabled) { color: var(--text); background: rgba(148, 163, 184, 0.1); }
+  .edition-tab.active-std {
+    background: rgba(56, 189, 248, 0.2);
+    border-color: rgba(56, 189, 248, 0.55);
+    color: #e0f2fe;
+  }
+  .edition-tab.active-strict {
+    background: rgba(251, 113, 133, 0.2);
+    border-color: rgba(251, 113, 133, 0.6);
+    color: #ffe4e6;
+  }
+  .edition-tab .ed-sc {
+    font-size: 11px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.65);
+    font-variant-numeric: tabular-nums;
   }
   .hero-top { display: grid; grid-template-columns: 110px 1fr 270px; gap: 18px; align-items: center; }
   @media (max-width: 1200px) { .hero-top { grid-template-columns: 100px 1fr; } .subscores-box { grid-column: 1 / -1; } }
@@ -1031,6 +1086,17 @@
       <!-- Single-Session Deep Dive View -->
       <section id="sessionView">
         <div class="hero-card" id="heroCard">
+          <div class="edition-bar">
+            <div class="edition-tabs" role="tablist" aria-label="复盘报告版本">
+              <button class="edition-tab active-std" id="tabEditionStd" data-edition="standard" role="tab">
+                💬 常规教练版 <span class="ed-sc" id="edScoreStd">—</span>
+              </button>
+              <button class="edition-tab" id="tabEditionStrict" data-edition="strict" role="tab">
+                🔥 严肃教练版 <span class="ed-sc" id="edScoreStrict">—</span>
+              </button>
+            </div>
+            <span class="muted" id="editionHint" style="font-size:11.5px;">支持常规建设性视角与严肃竞技考核视角切换</span>
+          </div>
           <div class="hero-top">
             <div class="score-ring" id="scoreRing">
               <div class="num" id="scoreNum">—</div>
@@ -1152,6 +1218,14 @@
       </select>
     </div>
     <div class="field">
+      <label>报告版本（可一次生成双版本供页面 Tab 切换）</label>
+      <select id="selGeminiEdition">
+        <option value="both">双版本同时生成（常规教练版 + 严肃教练版）</option>
+        <option value="standard">仅生成常规教练版</option>
+        <option value="strict">仅生成严肃教练版</option>
+      </select>
+    </div>
+    <div class="field">
       <label>数据来源（可直接分析当前已选场次，或选择本地原始 <code>pf550_*.json</code>）</label>
       <select id="selGeminiSource">
         <option value="current">使用当前复盘看板选中的场次（适合刚蓝牙拉取的记录）</option>
@@ -1177,10 +1251,10 @@
 </div>
 
 <!-- Offline bundle fallback so file:// also loads archived reports -->
-<script src="coach_reports/reports_bundle.js" onerror="void 0"></script>
-<script src="studio/store.js"></script>
-<script src="studio/curve_lab.js"></script>
-<script src="studio/coach_view.js"></script>
-<script src="studio/device_sync.js"></script>
+<script src="coach_reports/reports_bundle.js?v=20261227d" onerror="void 0"></script>
+<script src="studio/store.js?v=20261227d"></script>
+<script src="studio/curve_lab.js?v=20261227d"></script>
+<script src="studio/coach_view.js?v=20261227d"></script>
+<script src="studio/device_sync.js?v=20261227d"></script>
 </body>
 </html>
