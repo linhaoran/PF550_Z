@@ -88,6 +88,10 @@ description: >-
      --ai     <scratch_ai_json>
    ```
    `merge-ai` automatically writes both `ai_coach_editions.standard` and `ai_coach_editions.strict` (plus `ai_coach` pointing to `standard` for backwards compatibility), and rebuilds `tools/coach_reports/reports_index.json` and `tools/coach_reports/reports_bundle.js`.
+   - Then mirror updated reports to Google Drive for the private GAS online coach (when `G:\我的云端硬盘\中转\划船机\` is available):
+     ```powershell
+     .\tools\dev.ps1 sync-coach
+     ```
 
 5. **Deliver concise dual-perspective summary to user**
    - Summarize key deterministic metrics plus both **常规教练视角** and **严肃教练视角** core verdicts/scores.

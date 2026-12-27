@@ -83,6 +83,7 @@ While the four specialist skills (`rowing-coach-analysis`, `cycling-coach-analys
    .\tools\.venv\Scripts\python.exe tools/multisport_analyzer.py merge-ai `
      --report tools/coach_reports/report_<SESSION_ID>.json `
      --ai     <scratch_ai_json>
+   .\tools\dev.ps1 sync-coach
    ```
 
 4. **Deliver concise dual-perspective summary**

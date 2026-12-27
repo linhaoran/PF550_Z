@@ -404,8 +404,9 @@
       <div class="kpi-grid" id="pulledKpis"></div>
 
       <div class="btn-row">
-        <button class="primary grow-mobile" id="btnDownloadJson">💾 下载原始 JSON</button>
+        <button class="primary grow-mobile" id="btnDownloadJson">💾 下载当前 JSON</button>
         <button class="success grow-mobile" id="btnUploadDrive">☁️ 一键直传 Google Drive</button>
+        <button class="hidden" id="btnUploadAllDrive">☁️ 上传全部已拉取 (<span id="pulledCnt">0</span>)</button>
         <a class="btn-link hidden" id="btnOpenCoachAfter" href="#" target="_blank" rel="noopener">🏆 打开私人教练查看</a>
       </div>
 
@@ -542,7 +543,8 @@
     textChunks: [], binHdr: null, binRecs: new Map(),
     pendingResolve: null, pendingReject: null, busy: false,
     lastEventsText: '',
-    lastPulled: null, // { rawObj, rawFilename, strokes, worstIdx, smoothRate }
+    lastPulled: null, // { sid, rawObj, rawFilename, strokes, worstIdx, smoothRate, uploaded }
+    pulledMap: new Map(), // sid -> pulled item (supports multi-session Pull All)
     previewIdx: 0,
   };
 
@@ -812,7 +814,17 @@
     const { isCoach, recSize, recCount, hdrDv } = res.binHdr;
     const hdr = decodeSessHdr64(hdrDv);
     const ordered = new Uint8Array(recCount * recSize);
-    for (const [idx, chunk] of res.binRecs.entries()) ordered.set(chunk, idx * recSize);
+    for (const [idx, chunk] of res.binRecs.entries()) {
+      const off = idx * recSize;
+      if (idx >= recCount || off + chunk.length > ordered.length) {
+        logBle(`[ERR] Session #${sid} 收到越界分包 idx=${idx} len=${chunk.length}`);
+        return;
+      }
+      ordered.set(chunk, off);
+    }
+    if (res.binRecs.size < recCount) {
+      logBle(`[WARN] Session #${sid} 分包缺失 (${res.binRecs.size}/${recCount})，继续做 CRC32 校验...`);
+    }
     if (recCount > 0 && res.crc32 !== 0) {
       const calcCrc = crc32Ieee(ordered);
       if (calcCrc !== (res.crc32 >>> 0)) {
@@ -898,9 +910,13 @@
 
     const smoothRate = recCount > 0 ? +(smoothCnt / recCount * 100).toFixed(1) : 0;
     const durStr = `${Math.floor(hdr.duration_s / 60)}:${String(hdr.duration_s % 60).padStart(2, '0')}`;
-    state.lastPulled = { rawObj, rawFilename, strokes, worstIdx, smoothRate };
+    const pulledItem = { sid, rawObj, rawFilename, strokes, worstIdx, smoothRate, uploaded: false };
+    state.lastPulled = pulledItem;
+    state.pulledMap.set(sid, pulledItem);
     state.previewIdx = Math.floor(strokes.length / 2);
 
+    $('pulledCnt').textContent = String(state.pulledMap.size);
+    $('btnUploadAllDrive').classList.toggle('hidden', state.pulledMap.size <= 1);
     $('pulledTitle').textContent = `✅ Session #${sid}（B${hdr.boot_seq} · ${hdr.meters}m · ${recCount} 桨 · ${dt}s）`;
     $('pulledHealthBadge').textContent = hdr.fault_mask === 0 ? 'CRC32 OK · 固件优' : `CRC32 OK · 告警 0x${hdr.fault_mask.toString(16)}`;
     $('pulledHealthBadge').className = 'pill ' + (hdr.fault_mask === 0 ? 'ok' : 'warn');
@@ -917,6 +933,31 @@
     showToast(`拉取成功：#${sid} (${hdr.meters}m)`);
   }
 
+  async function uploadSingleItemToDrive(item, cfg) {
+    const { rawObj, rawFilename } = item;
+    logBle(`[upload] 正在直传 ${rawFilename} 至 Google Drive ...`);
+    // Use text/plain to avoid CORS preflight with Google Apps Script doPost()
+    const payload = JSON.stringify({
+      token: cfg.uploadToken,
+      filename: rawFilename,
+      content: JSON.stringify(rawObj, null, 2),
+    });
+    const resp = await fetch(cfg.uploadUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: payload,
+    });
+    const txt = await resp.text();
+    let data = null;
+    try { data = JSON.parse(txt); } catch {}
+    if (!resp.ok || !data || !data.ok) {
+      throw new Error((data && data.error) || `HTTP ${resp.status}: ${txt.slice(0, 120)}`);
+    }
+    item.uploaded = true;
+    logBle(`[OK] 已写入 Google Drive：${data.folder}/${data.filename} (${Math.round((data.bytes || 0) / 1024)} KB)`);
+    return data;
+  }
+
   async function uploadToDrive() {
     if (!state.lastPulled) return;
     const cfg = loadCloudCfg();
@@ -925,30 +966,11 @@
       showToast('请先填写只写上传桥 URL 与 UPLOAD_TOKEN');
       return;
     }
-    const { rawObj, rawFilename } = state.lastPulled;
     const btn = $('btnUploadDrive');
     btn.disabled = true;
     btn.textContent = '☁️ 正在上传到 Google Drive...';
-    logBle(`[upload] 正在直传 ${rawFilename} 至 Google Drive ...`);
     try {
-      // Use text/plain to avoid CORS preflight with Google Apps Script doPost()
-      const payload = JSON.stringify({
-        token: cfg.uploadToken,
-        filename: rawFilename,
-        content: JSON.stringify(rawObj, null, 2),
-      });
-      const resp = await fetch(cfg.uploadUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: payload,
-      });
-      const txt = await resp.text();
-      let data = null;
-      try { data = JSON.parse(txt); } catch {}
-      if (!resp.ok || !data || !data.ok) {
-        throw new Error((data && data.error) || `HTTP ${resp.status}: ${txt.slice(0, 120)}`);
-      }
-      logBle(`[OK] 已写入 Google Drive：${data.folder}/${data.filename} (${Math.round((data.bytes || 0) / 1024)} KB)`);
+      const data = await uploadSingleItemToDrive(state.lastPulled, cfg);
       showToast(`已直传 Google Drive：${data.filename}`);
     } catch (e) {
       logBle(`[ERR] Drive 直传失败：${e.message}`);
@@ -956,6 +978,32 @@
     } finally {
       btn.disabled = false;
       btn.textContent = '☁️ 一键直传 Google Drive';
+    }
+  }
+
+  async function uploadAllToDrive() {
+    if (!state.pulledMap.size) return;
+    const cfg = loadCloudCfg();
+    if (!cfg.uploadUrl || !cfg.uploadToken) {
+      $('cloudCfgCard').classList.remove('hidden');
+      showToast('请先填写只写上传桥 URL 与 UPLOAD_TOKEN');
+      return;
+    }
+    const btn = $('btnUploadAllDrive');
+    btn.disabled = true;
+    let okCnt = 0;
+    try {
+      for (const item of state.pulledMap.values()) {
+        if (item.uploaded) { okCnt++; continue; }
+        await uploadSingleItemToDrive(item, cfg);
+        okCnt++;
+      }
+      showToast(`全部 ${okCnt} 场日志已直传至 Google Drive`);
+    } catch (e) {
+      logBle(`[ERR] 批量直传中断：${e.message}`);
+      showToast(`批量直传中断（已传 ${okCnt} 场）：${e.message}`, 4000);
+    } finally {
+      btn.disabled = false;
     }
   }
 
@@ -969,10 +1017,15 @@
   $('btnToggleCloudCfg').onclick = () => $('cloudCfgCard').classList.toggle('hidden');
   $('btnCloseCloudCfg').onclick = () => $('cloudCfgCard').classList.add('hidden');
   $('btnSaveCloudCfg').onclick = () => {
+    const upUrl = $('inpUploadUrl').value.trim();
+    const upTok = $('inpUploadToken').value.trim();
+    const coUrl = $('inpCoachUrl').value.trim();
+    if (upUrl && !/^https:\/\//i.test(upUrl)) return showToast('上传桥 URL 必须以 https:// 开头', 3500);
+    if (coUrl && !/^https:\/\//i.test(coUrl)) return showToast('私人教练 URL 必须以 https:// 开头', 3500);
     try {
-      localStorage.setItem(LS_UPLOAD_URL, $('inpUploadUrl').value.trim());
-      localStorage.setItem(LS_UPLOAD_TOKEN, $('inpUploadToken').value.trim());
-      localStorage.setItem(LS_COACH_URL, $('inpCoachUrl').value.trim());
+      localStorage.setItem(LS_UPLOAD_URL, upUrl);
+      localStorage.setItem(LS_UPLOAD_TOKEN, upTok);
+      localStorage.setItem(LS_COACH_URL, coUrl);
     } catch {}
     applyCloudCfgUi();
     $('cloudCfgCard').classList.add('hidden');
@@ -1054,6 +1107,7 @@
     showToast(`已下载 ${rawFilename}`);
   };
   $('btnUploadDrive').onclick = uploadToDrive;
+  $('btnUploadAllDrive').onclick = uploadAllToDrive;
 
   $('btnPrevStroke').onclick = () => { state.previewIdx--; drawPreviewCurve(); };
   $('btnNextStroke').onclick = () => { state.previewIdx++; drawPreviewCurve(); };

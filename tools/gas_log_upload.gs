@@ -58,13 +58,18 @@ function doPost(e) {
     }
 
     const filename = String(req.filename || '').trim();
-    if (!/^pf550_[a-zA-Z0-9._-]{3,100}\.(json|csv|log)$/.test(filename)) {
+    if (filename.indexOf('..') >= 0 || !/^pf550_[a-zA-Z0-9._-]{3,100}\.(json|csv|log)$/.test(filename)) {
       return jsonResp_({ ok: false, error: 'Filename rejected by allowlist (must match pf550_*.json|csv|log).' });
     }
 
     const content = typeof req.content === 'string' ? req.content : JSON.stringify(req.content, null, 2);
     if (!content || content.length > MAX_UPLOAD_BYTES) {
       return jsonResp_({ ok: false, error: 'Invalid or oversized content.' });
+    }
+    if (/\.json$/i.test(filename)) {
+      try { JSON.parse(content); } catch (je) {
+        return jsonResp_({ ok: false, error: 'Uploaded .json content is not valid JSON.' });
+      }
     }
 
     const folderPath = (props.getProperty('UPLOAD_FOLDER_PATH') || DEFAULT_UPLOAD_FOLDER).trim();

@@ -694,11 +694,12 @@ function doGet() {
       .setTitle('PF550_Z 私人 AI 教练')
       .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1');
   } catch (err) {
+    const safeErr = String(err).replace(/[&<>]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; });
     const html =
       '<div style="font-family:sans-serif;padding:24px;max-width:640px;margin:auto;background:#0b111b;color:#e6edf7;border-radius:12px;">' +
       '<h2>PF550_Z 私人 AI 教练 — 尚未添加 CoachUI.html</h2>' +
       '<p>请在 Apps Script 编辑器左侧点击 <b>+</b> -> <b>HTML</b>，新建名为 <code>CoachUI</code> 的文件，将仓库中的 <code>tools/gas_coach_ui.html</code> 粘贴保存后重新部署。</p>' +
-      '<p style="color:#94a3b8;font-size:12px;">Details: ' + String(err) + '</p></div>';
+      '<p style="color:#94a3b8;font-size:12px;">Details: ' + safeErr + '</p></div>';
     return HtmlService.createHtmlOutput(html).setTitle('PF550_Z 私人 AI 教练');
   }
 }
@@ -770,6 +771,9 @@ function getCoachBootstrap() {
   reports.sort(function (a, b) {
     return String(b.session_id || b.date || '').localeCompare(String(a.session_id || a.date || ''));
   });
+  const totalReportsCount = reports.length;
+  const maxBootstrapReports = 60;
+  const trimmedReports = reports.slice(0, maxBootstrapReports);
 
   const rawLogs = [];
   if (rootFolder) {
@@ -797,7 +801,8 @@ function getCoachBootstrap() {
     gemini_model: (props.getProperty('GEMINI_MODEL') || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL,
     wellness_context: wellnessContext,
     wellness_baseline: wellnessBaseline,
-    reports: reports,
+    reports_total: totalReportsCount,
+    reports: trimmedReports,
     raw_logs: rawLogs.slice(0, 15),
   };
 }
@@ -822,14 +827,19 @@ function syncWellnessNow() {
  */
 function uploadRowingLog(filename, contentText) {
   const safeName = String(filename || '').trim();
-  const isReport = /^report_[a-zA-Z0-9._-]{3,100}\.json$/.test(safeName);
-  const isRaw = /^pf550_[a-zA-Z0-9._-]{3,100}\.(json|csv|log)$/.test(safeName);
+  const isReport = safeName.indexOf('..') < 0 && /^report_[a-zA-Z0-9._-]{3,100}\.json$/.test(safeName);
+  const isRaw = safeName.indexOf('..') < 0 && /^pf550_[a-zA-Z0-9._-]{3,100}\.(json|csv|log)$/.test(safeName);
   if (!isReport && !isRaw) {
     throw new Error('不支持的文件名格式（仅支持 pf550_*.json/csv/log 或 report_*.json）');
   }
   const body = String(contentText || '');
   if (!body || body.length > 8 * 1024 * 1024) {
     throw new Error('文件内容为空或超过 8MB 上限');
+  }
+  if (/\.json$/i.test(safeName)) {
+    try { JSON.parse(body); } catch (je) {
+      throw new Error('上传的 JSON 文件格式无效');
+    }
   }
   const dirs = getCoachFolders_();
   const targetPath = isReport ? dirs.reportsPath : dirs.rootPath;
@@ -904,8 +914,8 @@ function runCloudGeminiReview(sessionId, editionMode) {
       : '你是一位专业、温和且数据驱动的私人耐力教练：肯定进步、精准指出关键短板、结合体能恢复给出循序渐进的下一课方案。';
     const prompt =
       style +
-      '\n请基于以下 JSON 训练与恢复数据，严格返回合法 JSON（不要 Markdown 代码块），字段如下：' +
-      '\n{"headline":"20字内核心标题","summary_paragraph":"120字内复盘总结","scores":{"overall":80},"highlights":["亮点1","亮点2"],"issues":[{"title":"问题","severity":"high|medium|low","evidence":"数据证据","root_cause":"根因","fix":"改进动作"}],"drills":[{"name":"练习名","protocol":"组数/距离","cue":"发力提示"}],"next_session_plan":{"goal":"目标","target_pace_or_zone":"区间/配速","duration_or_distance":"量","key_focus":"重点"}}' +
+      '\n请基于以下 JSON 训练与恢复数据，严格返回合法 JSON（不要 Markdown 代码块），字段与本地 Coach 报告完全对齐：' +
+      '\n{"headline":"24字内核心标题","executive_summary":"120字内复盘总结","scores":{"overall":80},"strengths":["亮点1（含数据）","亮点2"],"focus_areas":["问题/硬伤1（含具体数据证据与改法）","问题2"],"next_session_drills":["可执行练习/下课处方1","处方2"],"pacing_analysis":"2~3句分段节奏与负荷分析","biomechanics_analysis":"2~3句技术与恢复分析"}' +
       '\n数据:\n' + JSON.stringify(compact);
 
     const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(apiKey);

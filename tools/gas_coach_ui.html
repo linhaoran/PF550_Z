@@ -525,6 +525,11 @@
   function fmtVal(v, suf = '') {
     return (v === null || v === undefined || v === '' || Number.isNaN(v)) ? '—' : `${v}${suf}`;
   }
+  function fmtPace(sec) {
+    if (!sec || !Number.isFinite(sec) || sec <= 0) return '—';
+    const t = Math.round(sec);
+    return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+  }
   function getSport(r) {
     const sp = String((r && r.sport) || 'rowing').toLowerCase();
     return SPORT_META[sp] ? sp : 'rowing';
@@ -753,8 +758,22 @@
       const y = pad.t + (ph * g) / 4;
       ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
       const lVal = invert1 ? (min1 + (max1 - min1) * (g / 4)) : (min1 + (max1 - min1) * (1 - g / 4));
-      ctx.textAlign = 'right'; ctx.fillText(Math.round(lVal), pad.l - 5, y + 3);
+      ctx.textAlign = 'right';
+      ctx.fillText(invert1 ? fmtPace(lVal) : `${Math.round(lVal)}${sp === 'rowing' || sp === 'cycling' ? 'W' : ''}`, pad.l - 5, y + 3);
       ctx.textAlign = 'left'; ctx.fillText(Math.round(min2 + (max2 - min2) * (1 - g / 4)), w - pad.r + 5, y + 3);
+    }
+    for (let g = 0; g <= 4; g++) {
+      const idx = Math.round(((series.length - 1) * g) / 4);
+      const d = series[idx] || {};
+      const xLbl = sp === 'rowing'
+        ? `${d.m ?? 0}m`
+        : sp === 'overall'
+          ? String(d.date || '')
+          : sp === 'swimming'
+            ? `#${d.idx ?? idx + 1}`
+            : `${d.t_min ?? idx}m`;
+      ctx.textAlign = 'center';
+      ctx.fillText(xLbl, sx(idx), h - 7);
     }
 
     const plot = (getter, lo, hi, col, width, inv) => {
@@ -848,7 +867,7 @@
     $('scoreLbl').textContent = res.key === 'strict' ? '严肃评分' : '综合评分';
 
     $('aiHeadline').textContent = ai.headline || '（尚未生成 AI 教练点评，可本地运行对应 Coach Skill 或配置云端 Gemini）';
-    $('aiSummary').textContent = ai.summary_paragraph || '';
+    $('aiSummary').textContent = ai.executive_summary || ai.summary_paragraph || '';
 
     $('subscoresGrid').innerHTML = sm.subscores.map(([k, lbl, col]) => {
       const v = scores[k];
@@ -863,13 +882,16 @@
       `<div class="kpi"><div class="k">${k}</div><div class="v" style="color:${col}">${esc(v)}</div><div class="s">${esc(s)}</div></div>`
     ).join('');
 
-    const hls = ai.highlights || [];
+    const hls = ai.strengths || ai.highlights || [];
     $('highlightsList').innerHTML = hls.length
       ? hls.map(x => `<li style="margin-bottom:4px;">${esc(x)}</li>`).join('')
       : '<li class="muted">暂无亮点记录</li>';
 
-    const issues = ai.issues || [];
+    const issues = ai.focus_areas || ai.issues || [];
     $('issuesList').innerHTML = issues.length ? issues.map(it => {
+      if (typeof it === 'string') {
+        return `<div class="issue-card"><div style="font-size:12.5px;">${esc(it)}</div></div>`;
+      }
       const sev = String(it.severity || 'medium').toLowerCase();
       return `<div class="issue-card ${sev}">
         <div style="font-weight:700; margin-bottom:3px;">${esc(it.title || '诊断项')} <span class="pill ${sev === 'high' ? 'err' : 'warn'}">${esc(sev)}</span></div>
@@ -879,21 +901,36 @@
       </div>`;
     }).join('') : '<div class="muted">本场暂无显著问题项。</div>';
 
-    const drills = ai.drills || [];
-    $('drillsList').innerHTML = drills.length ? drills.map(d =>
-      `<div class="drill-card">
+    const drills = ai.next_session_drills || ai.drills || [];
+    $('drillsList').innerHTML = drills.length ? drills.map(d => {
+      if (typeof d === 'string') {
+        return `<div class="drill-card"><div style="font-size:12.5px; color:#d1fae5;">${esc(d)}</div></div>`;
+      }
+      return `<div class="drill-card">
         <div style="font-weight:700; color:#6ee7b7;">${esc(d.name || '专项练习')}</div>
         ${d.protocol ? `<div style="font-size:12px; margin-top:2px;"><b>执行：</b>${esc(d.protocol)}</div>` : ''}
         ${d.cue ? `<div style="font-size:12px; color:#bae6fd;"><b>发力提示：</b>${esc(d.cue)}</div>` : ''}
-      </div>`
-    ).join('') : '<div class="muted" style="margin-bottom:8px;">暂无专项练习卡片。</div>';
+      </div>`;
+    }).join('') : '<div class="muted" style="margin-bottom:8px;">暂无专项练习卡片。</div>';
 
     const np = ai.next_session_plan || {};
-    $('nextPlanBox').innerHTML = np.goal
-      ? `<div style="font-weight:700; color:#7dd3fc; margin-bottom:4px;">📅 下一课建议：${esc(np.goal)}</div>
-         <div style="font-size:12px;"><b>强度/配速：</b>${esc(np.target_pace_or_zone || np.target_pace || '—')} · <b>量：</b>${esc(np.duration_or_distance || np.distance || '—')}</div>
-         ${np.key_focus ? `<div style="font-size:12px; color:#cbd5e1; margin-top:3px;"><b>核心关注：</b>${esc(np.key_focus)}</div>` : ''}`
-      : '<div class="muted">暂无下一课计划。</div>';
+    const extraBlocks = [];
+    if (ai.pacing_analysis) {
+      extraBlocks.push(`<div style="margin-bottom:6px;"><b style="color:#7dd3fc;">📊 节奏与负荷解读：</b><span style="color:#cbd5e1;">${esc(ai.pacing_analysis)}</span></div>`);
+    }
+    if (ai.biomechanics_analysis) {
+      extraBlocks.push(`<div style="margin-bottom:6px;"><b style="color:#a78bfa;">🔬 技术与生物力学：</b><span style="color:#cbd5e1;">${esc(ai.biomechanics_analysis)}</span></div>`);
+    }
+    if (np.goal) {
+      extraBlocks.push(
+        `<div style="font-weight:700; color:#7dd3fc; margin-bottom:4px;">📅 下一课建议：${esc(np.goal)}</div>` +
+        `<div style="font-size:12px;"><b>强度/配速：</b>${esc(np.target_pace_or_zone || np.target_pace || '—')} · <b>量：</b>${esc(np.duration_or_distance || np.distance || '—')}</div>` +
+        (np.key_focus ? `<div style="font-size:12px; color:#cbd5e1; margin-top:3px;"><b>核心关注：</b>${esc(np.key_focus)}</div>` : '')
+      );
+    }
+    $('nextPlanBox').innerHTML = extraBlocks.length
+      ? extraBlocks.join('')
+      : '<div class="muted">暂无下一课计划或深度解析。</div>';
 
     renderSplits(r, sp);
     drawProgression(r, sp);

@@ -150,9 +150,13 @@
 .\tools\dev.ps1 sport-list [-Sport all|cycling|running|swimming|rowing] [-Days 30]
 .\tools\dev.ps1 sport-extract -Sport cycling|running|swimming [-Latest | -ActivityId i123 | -FitFile x.fit]
 .\tools\dev.ps1 sport-overall [-Days 14]
+
+# 将本地 coach_reports/ 镜像到 Google Drive，供私人在线 GAS 教练立即读取
+.\tools\dev.ps1 sync-coach
 ```
 
-- **共享会话库**：在「📡 设备与日志采集」拉取或录制的场次可直接在「🔬 力曲线实验室」与「🏆 AI 复盘教练」之间无感切换与精查；骑行/跑步/游泳/综合复盘报告与划船报告共享同一报告库并支持顶部按项目筛选。
-- **手机端无线采集（GitHub Pages）**：通过 `.github/workflows/pages.yml`（仅 `main` 触发）自动发布不含个人报告的纯静态 HTTPS 页面（`https://linhaoran.github.io/PF550_Z/#device` 与 `#lab`），Android Chrome / iOS Bluefy 可贴近划船机直连 `PF550-Sync` 导出 `pf550_ble_*.json` 并转存至 Google Drive；修改 `tools/studio/*.js` 时请同步递增 `pf550_studio.html` 中的 `?v=` 防缓存版本号。
-- **AGY 五位教练驱动**：项目已内置 `rowing-coach-analysis`、`cycling-coach-analysis`、`running-coach-analysis`、`swimming-coach-analysis` 与 `endurance-overall-coach` 5 个 Skill，直接对 Antigravity 说「分析最新的划船/骑行/跑步/游泳」或「做一次近 14 天整体耐力复盘」即可自动定量分析、同时生成**常规教练版 + 严肃教练版**双版本结构化报告并刷新看板。
-- **Gemini API 补充**：在「🏆 AI 复盘教练」顶部自带「⚡ 网页直调 Gemini 分析」与「📖 AI 复盘操作说明」，支持对当前已拉取场次或本地文件现场生成报告。
+- **职责清晰的三入口分工**：
+  - **GitHub Pages 极简蓝牙拉取器（`https://linhaoran.github.io/PF550_Z/`）**：由 `.github/workflows/pages.yml`（仅 `main` 触发）仅部署单文件零依赖 `tools/pf550_sync.html`（不含任何个人报告），供 Android Chrome / iOS Bluefy 贴机无线拉取 `PF550-Sync`、即时抽查单桨力曲线、下载 JSON 或经只写上传桥 `tools/gas_log_upload.gs` 一键直传 Google Drive。
+  - **Google Drive 私人在线 AI 教练（`gas_wellness_sync.gs` + `gas_coach_ui.html`）**：部署为 `Only myself`（仅自己登录可见），24/7 云端定时更新体能数据并跨设备展示全部 5 项运动的双版本复盘报告；本地复盘后执行 `.\tools\dev.ps1 sync-coach` 同步上云。
+  - **PC 本地完整工作台（`pf550_studio.html` + `studio/*.js`）**：完整保留「🔬 力曲线实验室」「📡 设备与日志采集（BLE + USB Serial）」与「🏆 全项 AI 复盘教练」；修改 `tools/studio/*.js` 时请同步递增 `pf550_studio.html` 中的 `?v=` 防缓存版本号。
+- **AGY 五位教练驱动**：项目已内置 `rowing-coach-analysis`、`cycling-coach-analysis`、`running-coach-analysis`、`swimming-coach-analysis` 与 `endurance-overall-coach` 5 个 Skill，直接对 Antigravity 说「分析最新的划船/骑行/跑步/游泳」或「做一次近 14 天整体耐力复盘」即可自动定量分析、同时生成**常规教练版 + 严肃教练版**双版本结构化报告，刷新本地看板并同步至 Google Drive。

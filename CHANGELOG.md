@@ -7,6 +7,15 @@ Branch & board policy:
 
 ---
 
+## [Unreleased] - 2026-12-27
+### Added
+- **COACH v2 黑匣子与无线 `PF550-Sync`**：128 KB 逐桨 64B 二阶 4-bit DPCM2（最高 78 点力曲线）+ 第 4 路 BLE 无线拉取（IEEE CRC32 校验 + 8s 防中断倒计时保护）。
+- **全项耐力 AI 教练平台（5 位双版本 AGY Skill）**：新增 `tools/multisport_analyzer.py`（Intervals.icu + Garmin Personal API + 零依赖 `.FIT` 二进制解析）与骑行/跑步/游泳/综合 4 个教练 Skill，统一产出「常规版 + 严肃版」双版本复盘报告。
+- **Intervals.icu + Garmin 6.6 年体能基线与 GAS 24/7 云端同步**：新增 `sync_wellness.py`、`init_wellness_history.py`、`gas_wellness_sync.gs`。
+- **Web 职责拆分（GitHub Pages 极简采集器 + Google Drive 私人教练）**：
+  - GitHub Pages 精简为单文件蓝牙拉取器 `tools/pf550_sync.html`（含单桨力曲线抽查与可选只写上传桥 `tools/gas_log_upload.gs` 一键直传 Drive），完全不含个人报告；
+  - 在线 AI 教练托管至私有 Google Apps Script（`gas_wellness_sync.gs` + `gas_coach_ui.html`，`Only myself` 仅自己可见），新增 `.\tools\dev.ps1 sync-coach` 本地一键镜像到 Drive。
+
 ## [3.4.2] - 2026-12-23
 ### Added
 - **固件版本与硬件序列号自报**：
