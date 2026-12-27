@@ -34,20 +34,25 @@ This file defines mandatory project-level rules for AI coding agents working in 
 
 ---
 
-## 4. Web App (`PF550_Z Studio`), GitHub Pages & Cache-Busting
+## 4. Web App (`PF550_Z Studio`), GitHub Pages (`PF550_Z Sync`) & Google Drive Private Coach
 
 - **Static GitHub Pages Deployment** (`.github/workflows/pages.yml`):
   - Triggers on `main` pushes (and manual `workflow_dispatch`) only — never add `dev` back into `on.push.branches`, as the `github-pages` environment rejects non-`main` deployments.
-  - Stages ONLY pure static frontend files (`tools/pf550_studio.html` as `index.html` + `pf550_studio.html`, plus `tools/studio/*.js`) and explicitly excludes `tools/coach_reports/` and firmware sources.
-  - Live HTTPS URLs: `https://linhaoran.github.io/PF550_Z/#device` (mobile Android Chrome / iOS Bluefy Web Bluetooth pull) and `https://linhaoran.github.io/PF550_Z/#lab`.
-- **Script Cache-Busting**: Whenever editing `tools/studio/*.js`, bump the `?v=...` query parameter on the `<script>` tags in `tools/pf550_studio.html` so browsers immediately load the updated JS without needing `Ctrl+Shift+R`.
+  - Stages ONLY the standalone minimal nRF52840 Web Bluetooth log downloader (`tools/pf550_sync.html` as `index.html` + `pf550_sync.html`) and explicitly excludes `tools/coach_reports/`, `tools/pf550_studio.html`, and firmware sources.
+  - Live HTTPS URL: `https://linhaoran.github.io/PF550_Z/` (mobile Android Chrome / iOS Bluefy Web Bluetooth pull + single-stroke curve sanity check + optional 1-click upload via write-only `tools/gas_log_upload.gs`).
+- **Private Online AI Coach (Google Drive + Apps Script)**:
+  - Lives in `tools/gas_wellness_sync.gs` + `tools/gas_coach_ui.html` (deployed strictly as `Execute as: Me / Who has access: Only myself`) reading `中转/划船机/coach_reports/` and `wellness/`.
+  - Sync local `tools/coach_reports/` to Google Drive with `.\tools\dev.ps1 sync-coach`.
+- **PC Local Studio (`tools/pf550_studio.html`) Script Cache-Busting**: Whenever editing `tools/studio/*.js`, bump the `?v=...` query parameter on the `<script>` tags in `tools/pf550_studio.html` so browsers immediately load the updated JS without needing `Ctrl+Shift+R`.
 
 ---
 
-## 5. Rowing Analysis, Dual-Edition Coach & Wellness Context Workflow
+## 5. Multi-Sport Endurance Coach, Dual-Edition Reviews & Wellness Context Workflow
 
-- Raw exports are archived in `G:\我的云端硬盘\中转\划船机\` (or `logs/pulled/` for local board pulls).
+- Raw rowing exports are archived in `G:\我的云端硬盘\中转\划船机\` (or `logs/pulled/` for local board pulls); Cycling, Running, and Swimming pull directly from Intervals.icu + Garmin Personal API (or local `.fit` files) via `tools/multisport_analyzer.py`.
 - Multi-source training & recovery context (Intervals.icu `CTL/ATL/TSB` + Garmin official Personal API `Body Battery` / sleep stages / HRV / RHR / NEAT steps) lives in `G:\我的云端硬盘\中转\划船机\wellness\` (24/7 cloud-updated via `tools/gas_wellness_sync.gs`) or local `logs/wellness_context.json` + `logs/wellness_baseline.json` (via `.\tools\dev.ps1 wellness` / `wellness-init`). Always read whichever copy is fresher when analyzing workouts.
-- Follow the workspace skill `.agents/skills/rowing-coach-analysis/SKILL.md`:
-  - Always compute deterministic metrics via `tools/rowing_analyzer.py` (never hand-calculate splits or curve stats);
-  - Always synthesize **dual-edition** reports (`ai_coach_editions.standard` + `ai_coach_editions.strict`) and merge via `tools/rowing_analyzer.py merge-ai`, rebuilding `tools/coach_reports/reports_index.json` + `tools/coach_reports/reports_bundle.js`.
+- Follow the workspace coach skills in `.agents/skills/`:
+  - Single-sport specialists: `rowing-coach-analysis`, `cycling-coach-analysis`, `running-coach-analysis`, `swimming-coach-analysis`;
+  - Holistic cross-sport head coach: `endurance-overall-coach`;
+  - Always compute deterministic metrics via `tools/rowing_analyzer.py` (rowing) or `tools/multisport_analyzer.py` (cycling/running/swimming/overall) — never hand-calculate splits, NP/VI, decoupling, SWOLF, or TSB rollups;
+  - Always synthesize **dual-edition** reports (`ai_coach_editions.standard` + `ai_coach_editions.strict`) and merge via `merge-ai`, rebuilding `tools/coach_reports/reports_index.json` + `tools/coach_reports/reports_bundle.js`.

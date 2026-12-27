@@ -1,0 +1,1069 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<meta name="theme-color" content="#080c12">
+<title>PF550_Z Sync — nRF52840 蓝牙日志拉取器</title>
+<style>
+  :root {
+    --bg: #080c12;
+    --panel: #101723;
+    --panel2: #162030;
+    --border: #233148;
+    --text: #e6edf7;
+    --muted: #8b9bb4;
+    --accent: #38bdf8;
+    --emerald: #34d399;
+    --amber: #fbbf24;
+    --coral: #fb7185;
+    --violet: #a78bfa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 13.5px;
+    line-height: 1.5;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .hidden { display: none !important; }
+  .muted { color: var(--muted); }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 11.5px;
+    background: rgba(148, 163, 184, 0.14);
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: #bae6fd;
+  }
+
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 14px;
+    background: linear-gradient(180deg, #121b2b, #0c121d);
+    border-bottom: 1px solid var(--border);
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 15.5px;
+    font-weight: 800;
+    letter-spacing: 0.3px;
+  }
+  .header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .pill {
+    font-size: 11px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--panel2);
+    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  .pill.ok { color: #86efac; border-color: rgba(52, 211, 153, 0.45); background: rgba(52, 211, 153, 0.14); }
+  .pill.info { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.12); }
+  .pill.warn { color: #fde68a; border-color: rgba(251, 191, 36, 0.45); background: rgba(251, 191, 36, 0.12); }
+  .pill.err { color: #fda4af; border-color: rgba(251, 113, 133, 0.45); background: rgba(251, 113, 133, 0.14); }
+
+  button, a.btn-link, input[type="text"], input[type="password"], input[type="url"] {
+    font-family: inherit;
+    font-size: 12.5px;
+    color: var(--text);
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 12px;
+    outline: none;
+    text-decoration: none;
+  }
+  button, a.btn-link {
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    font-weight: 600;
+    transition: background 0.14s ease, border-color 0.14s ease, filter 0.14s ease;
+  }
+  button:hover, a.btn-link:hover { background: #1f2e46; border-color: #3a5073; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary, a.btn-link.primary {
+    background: linear-gradient(135deg, #0284c7, #2563eb);
+    border-color: #38bdf8;
+    color: #fff;
+  }
+  button.primary:hover, a.btn-link.primary:hover { filter: brightness(1.08); }
+  button.success {
+    background: linear-gradient(135deg, #059669, #10b981);
+    border-color: #34d399;
+    color: #041b13;
+    font-weight: 700;
+  }
+  button.danger {
+    background: rgba(239, 68, 68, 0.16);
+    border-color: rgba(239, 68, 68, 0.45);
+    color: #fca5a5;
+  }
+  button.sm { padding: 4px 10px; font-size: 12px; border-radius: 6px; }
+
+  .banner-warn {
+    padding: 10px 14px;
+    background: linear-gradient(90deg, rgba(251, 113, 133, 0.2), rgba(244, 63, 94, 0.12));
+    border-bottom: 1px solid rgba(251, 113, 133, 0.65);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    position: sticky;
+    top: 52px;
+    z-index: 28;
+  }
+  .env-banner {
+    padding: 8px 14px;
+    background: rgba(251, 191, 36, 0.12);
+    border-bottom: 1px solid rgba(251, 191, 36, 0.35);
+    color: #fde68a;
+    font-size: 12px;
+  }
+
+  main {
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 14px 12px 36px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 13px 14px;
+  }
+  .card-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 0 0 10px 0;
+    font-size: 13px;
+    font-weight: 700;
+    color: #cbd5e1;
+  }
+
+  .btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  @media (max-width: 560px) {
+    .btn-row > button.grow-mobile { flex: 1 1 46%; }
+  }
+
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: #0b1019;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  th, td {
+    padding: 8px 9px;
+    border-bottom: 1px solid rgba(35, 49, 72, 0.7);
+    text-align: left;
+    white-space: nowrap;
+  }
+  th {
+    background: #111927;
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 11.5px;
+  }
+  tr:last-child td { border-bottom: none; }
+
+  .pulled-box {
+    padding: 12px;
+    border-radius: 10px;
+    background: rgba(52, 211, 153, 0.08);
+    border: 1px solid rgba(52, 211, 153, 0.35);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    gap: 8px;
+  }
+  .kpi {
+    background: rgba(16, 23, 35, 0.85);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+  .kpi .k { font-size: 11px; color: var(--muted); }
+  .kpi .v { font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; margin-top: 2px; }
+
+  .canvas-wrap {
+    width: 100%;
+    height: 190px;
+    background: #070b11;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .canvas-wrap canvas { width: 100%; height: 100%; display: block; }
+
+  .curve-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+  }
+
+  .status-log {
+    background: #070b11;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 10px;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: #93c5fd;
+    max-height: 185px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 10px;
+  }
+  .field label { font-size: 12px; color: #cbd5e1; font-weight: 600; }
+  .field input { width: 100%; }
+
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 20px;
+    transform: translateX(-50%) translateY(20px);
+    background: rgba(15, 23, 42, 0.96);
+    border: 1px solid rgba(56, 189, 248, 0.55);
+    color: #e0f2fe;
+    padding: 9px 16px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 600;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease, transform 0.2s ease;
+    z-index: 99;
+    max-width: 92vw;
+    text-align: center;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  footer {
+    text-align: center;
+    color: var(--muted);
+    font-size: 11.5px;
+    padding: 4px 12px 18px;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <span>📡</span>
+    <h1>PF550_Z Sync</h1>
+    <span class="pill" id="bleStateBadge">未连接</span>
+  </div>
+  <div class="header-actions">
+    <a class="btn-link sm hidden" id="btnOpenCoachTop" href="#" target="_blank" rel="noopener">🏆 私人教练</a>
+    <button class="sm" id="btnToggleCloudCfg">☁️ 云端配置</button>
+  </div>
+</header>
+
+<div class="env-banner hidden" id="envBanner"></div>
+
+<!-- 8s Exit Countdown Protection Banner -->
+<div class="banner-warn hidden" id="exitWarnBanner">
+  <div>
+    <b style="color:#fda4af;">⚠️ 检测到划船机活动</b>
+    <span id="exitWarnText" style="margin-left:6px;">日志传输连接即将在 8s 内断开。</span>
+  </div>
+  <div class="btn-row">
+    <button class="primary sm" id="btnHoldConn">✋ 保持连接 (HOLD)</button>
+    <button class="danger sm" id="btnExitNow">立即断开</button>
+  </div>
+</div>
+
+<main>
+  <!-- Cloud Settings Drawer (Collapsed by default) -->
+  <section class="card hidden" id="cloudCfgCard">
+    <div class="card-title">
+      <span>☁️ Google Drive 一键直传 &amp; 私人教练配置（仅保存在本机浏览器）</span>
+      <button class="sm" id="btnCloseCloudCfg">收起</button>
+    </div>
+    <p class="muted" style="margin:0 0 10px; font-size:12px;">
+      本页托管于 GitHub Pages，仅用于 Web Bluetooth 拉取 nRF52840 日志，<b>不含任何个人训练隐私数据</b>。<br>
+      如需拉取后一键写入你的 Google Drive（<code>中转/划船机/</code>），可部署仓库中的只写上传桥 <code>tools/gas_log_upload.gs</code> 并填入下方地址；你的私人在线教练看板部署在独立「仅自己可见」GAS Web App 中。
+    </p>
+    <div class="field">
+      <label>只写上传桥 Web App URL（可选，来自 <code>tools/gas_log_upload.gs</code>）</label>
+      <input type="url" id="inpUploadUrl" placeholder="https://script.google.com/macros/s/.../exec">
+    </div>
+    <div class="field">
+      <label>上传口令 UPLOAD_TOKEN（与 GAS Script Properties 中一致）</label>
+      <input type="password" id="inpUploadToken" placeholder="填写自定义强口令">
+    </div>
+    <div class="field">
+      <label>私人在线教练 Web App URL（可选，来自 <code>tools/gas_wellness_sync.gs</code>，仅用于快捷跳转）</label>
+      <input type="url" id="inpCoachUrl" placeholder="https://script.google.com/macros/s/.../exec">
+    </div>
+    <div class="btn-row">
+      <button class="primary sm" id="btnSaveCloudCfg">💾 保存配置</button>
+      <button class="sm" id="btnClearCloudCfg">清空配置</button>
+      <span class="pill" id="cloudCfgStatus">未配置直传</span>
+    </div>
+  </section>
+
+  <!-- Main BLE Sync Card -->
+  <section class="card">
+    <div class="card-title">
+      <span>nRF52840 板载黑匣子无线拉取（PF550-Sync）</span>
+      <span class="pill info" id="fwVerBadge">待连接</span>
+    </div>
+    <p class="muted" style="margin:0 0 11px; font-size:12px;">
+      当开发板处于 <b>无表头待机</b>、<b>课程结束 30s 后</b> 或 <b>停桨 60s</b> 时自动开启 <code>PF550-Sync</code> 广播（支持 Android Chrome / iOS Bluefy / PC Chrome &amp; Edge）。拉取全程 IEEE CRC32 校验，自动解码 COACH v2（78 点 DPCM2）/ v1（40 点）与 DEBUG 5s 遥测。
+    </p>
+    <div class="btn-row" style="margin-bottom:11px;">
+      <button class="primary grow-mobile" id="btnConnect">🔌 连接 PF550-Sync</button>
+      <button class="grow-mobile" id="btnRefresh" disabled>🔄 刷新场次</button>
+      <button class="grow-mobile" id="btnPullAll" disabled>⬇ 拉取全部</button>
+      <button id="btnEvents" disabled>📜 A区事件(50条)</button>
+      <button id="btnExportEvents" disabled>💾 导出事件</button>
+      <button class="danger" id="btnDisconnect" disabled>断开连接</button>
+    </div>
+
+    <div class="table-wrap" style="margin-bottom:11px;">
+      <table>
+        <thead>
+          <tr><th>ID</th><th>Boot</th><th>距离</th><th>时长</th><th>均功</th><th>心率</th><th>桨数</th><th>页数</th><th>操作</th></tr>
+        </thead>
+        <tbody id="sessBody">
+          <tr><td colspan="9" class="muted" style="text-align:center; padding:16px;">点击「连接 PF550-Sync」读取板载 128KB 黑匣子场次列表</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Pulled Result + Actions + Instant Curve Preview -->
+    <div class="pulled-box hidden" id="pulledBox">
+      <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
+        <span id="pulledTitle" style="color:#86efac; font-weight:700;"></span>
+        <span class="pill ok" id="pulledHealthBadge">CRC32 OK</span>
+      </div>
+
+      <div class="kpi-grid" id="pulledKpis"></div>
+
+      <div class="btn-row">
+        <button class="primary grow-mobile" id="btnDownloadJson">💾 下载原始 JSON</button>
+        <button class="success grow-mobile" id="btnUploadDrive">☁️ 一键直传 Google Drive</button>
+        <a class="btn-link hidden" id="btnOpenCoachAfter" href="#" target="_blank" rel="noopener">🏆 打开私人教练查看</a>
+      </div>
+
+      <!-- Lightweight Single-Session Curve Preview -->
+      <div style="border-top:1px solid rgba(52,211,153,0.22); padding-top:9px;">
+        <div class="curve-controls" style="margin-bottom:6px;">
+          <span style="font-weight:700; color:#cbd5e1;">📈 即时力曲线抽查（确认传感器波形无异常）</span>
+          <div class="btn-row" style="gap:5px;">
+            <button class="sm" id="btnPrevStroke">◀ 上一桨</button>
+            <button class="sm" id="btnNextStroke">下一桨 ▶</button>
+            <button class="sm" id="btnWorstStroke">⚡ 看最大凹陷桨</button>
+          </div>
+        </div>
+        <div class="canvas-wrap"><canvas id="previewCanvas"></canvas></div>
+        <div class="muted" id="curveMeta" style="font-size:11.5px; margin-top:5px; font-variant-numeric:tabular-nums;">—</div>
+      </div>
+    </div>
+
+    <div style="margin-top:11px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
+        <span class="muted" style="font-size:11.5px; font-weight:600;">传输日志</span>
+        <button class="sm" id="btnClearLog" style="padding:2px 8px; font-size:11px;">清空</button>
+      </div>
+      <div class="status-log" id="syncLog">等待连接 PF550-Sync...</div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  PF550_Z nRF52840 Wireless Log Downloader · 纯静态前端（无云端隐私存储） · 在线 AI 教练运行于个人私有 Google Drive / Apps Script
+</footer>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  const PF_SYNC_SVC = '7bc45900-23e8-4a1c-9f20-50463535305a';
+  const PF_SYNC_RX  = '7bc45901-23e8-4a1c-9f20-50463535305a';
+  const PF_SYNC_TX  = '7bc45902-23e8-4a1c-9f20-50463535305a';
+  const EXIT_RSN_MAP = { 1: '检测到划船机表头上线', 2: '检测到新课程开始', 3: '检测到拉桨动作' };
+  const COACH_DPCM2_LUT = [-18, -9, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 9, 18];
+  const COACH_DPCM2_MAX_PTS = 78;
+
+  const LS_UPLOAD_URL   = 'pf550_sync_upload_url';
+  const LS_UPLOAD_TOKEN = 'pf550_sync_upload_token';
+  const LS_COACH_URL    = 'pf550_sync_coach_url';
+
+  const $ = id => document.getElementById(id);
+
+  // --- IEEE CRC32 ---
+  const CRC32_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      t[i] = c >>> 0;
+    }
+    return t;
+  })();
+  function crc32Ieee(u8) {
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < u8.length; i++) c = CRC32_TABLE[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function tsStamp() {
+    const d = new Date();
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  }
+
+  function downloadBlob(blob, name) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  }
+
+  let toastTimer = null;
+  function showToast(msg, ms = 2800) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), ms);
+  }
+
+  function logBle(msg) {
+    const el = $('syncLog');
+    el.textContent += (el.textContent ? '\n' : '') + msg;
+    el.scrollTop = el.scrollHeight;
+  }
+
+  // --- Cloud Config ---
+  function loadCloudCfg() {
+    try {
+      return {
+        uploadUrl: (localStorage.getItem(LS_UPLOAD_URL) || '').trim(),
+        uploadToken: (localStorage.getItem(LS_UPLOAD_TOKEN) || '').trim(),
+        coachUrl: (localStorage.getItem(LS_COACH_URL) || '').trim(),
+      };
+    } catch {
+      return { uploadUrl: '', uploadToken: '', coachUrl: '' };
+    }
+  }
+
+  function applyCloudCfgUi() {
+    const cfg = loadCloudCfg();
+    $('inpUploadUrl').value = cfg.uploadUrl;
+    $('inpUploadToken').value = cfg.uploadToken;
+    $('inpCoachUrl').value = cfg.coachUrl;
+
+    const hasUpload = !!(cfg.uploadUrl && cfg.uploadToken);
+    $('cloudCfgStatus').textContent = hasUpload ? '已配置 Drive 一键直传' : '未配置直传（可先下载本地 JSON）';
+    $('cloudCfgStatus').className = 'pill ' + (hasUpload ? 'ok' : '');
+
+    if (cfg.coachUrl) {
+      $('btnOpenCoachTop').href = cfg.coachUrl;
+      $('btnOpenCoachTop').classList.remove('hidden');
+      $('btnOpenCoachAfter').href = cfg.coachUrl;
+      $('btnOpenCoachAfter').classList.remove('hidden');
+    } else {
+      $('btnOpenCoachTop').classList.add('hidden');
+      $('btnOpenCoachAfter').classList.add('hidden');
+    }
+  }
+
+  // --- BLE Sync State ---
+  const state = {
+    dev: null, rx: null, tx: null, fwVer: '', sessions: [], isDebugBoard: false,
+    textChunks: [], binHdr: null, binRecs: new Map(),
+    pendingResolve: null, pendingReject: null, busy: false,
+    lastEventsText: '',
+    lastPulled: null, // { rawObj, rawFilename, strokes, worstIdx, smoothRate }
+    previewIdx: 0,
+  };
+
+  function updateButtons() {
+    const conn = !!(state.dev && state.dev.gatt && state.dev.gatt.connected);
+    $('bleStateBadge').textContent = conn ? `已连接 (${state.dev.name || 'PF550-Sync'})` : '未连接';
+    $('bleStateBadge').className = 'pill ' + (conn ? 'ok' : '');
+    $('fwVerBadge').textContent = conn ? (state.fwVer || '已连接') : '待连接';
+    $('btnConnect').disabled = conn;
+    $('btnRefresh').disabled = !conn;
+    $('btnPullAll').disabled = !conn || !state.sessions.length;
+    $('btnEvents').disabled = !conn;
+    $('btnDisconnect').disabled = !conn;
+    $('btnExportEvents').disabled = !state.lastEventsText;
+  }
+
+  function decodeCoachCurve(dv, curveOff, peak, rawPtsCnt, version) {
+    if (version >= 2) {
+      const n = rawPtsCnt >= 2 ? Math.min(rawPtsCnt, COACH_DPCM2_MAX_PTS) : COACH_DPCM2_MAX_PTS;
+      let p2 = dv.getUint8(curveOff);
+      let p1 = dv.getUint8(curveOff + 1);
+      const qs = [p2, p1];
+      for (let k = 0; k < n - 2; k++) {
+        const b = dv.getUint8(curveOff + 2 + (k >> 1));
+        const nib = (k & 1) ? ((b >> 4) & 0x0F) : (b & 0x0F);
+        let pred = 2 * p1 - p2;
+        if (pred < 0) pred = 0;
+        else if (pred > 255) pred = 255;
+        let cur = pred + COACH_DPCM2_LUT[nib];
+        if (cur < 0) cur = 0;
+        else if (cur > 255) cur = 255;
+        qs.push(cur);
+        p2 = p1;
+        p1 = cur;
+      }
+      return qs.map(q => Math.round(peak * q / 255));
+    }
+    const pts = [];
+    for (let k = 0; k < 40; k++) pts.push(Math.round(peak * dv.getUint8(curveOff + k) / 255));
+    return pts;
+  }
+
+  function decodeSessHdr64(dv) {
+    const u32 = o => dv.getUint32(o, true), u16 = o => dv.getUint16(o, true), u8 = o => dv.getUint8(o);
+    return {
+      magic: u32(0), session_id: u32(4), boot_seq: u32(8), version: u16(12),
+      fault_mask: u16(14), duration_s: u16(16), meters: u16(18), strokes_total: u16(20),
+      avg_watts: u16(22), calories: u16(24), avg_hr: u8(26), max_hr: u8(27),
+      min_drx: u8(28), max_stroke_dt_ds: u8(29), rower_disc: u8(30), periph_disc: u8(31),
+      rx_total: u32(32), tx_total: u32(36), row_drops: u16(40), aux_drops: u16(42),
+      pf550_skips: u16(44), records: u16(46), samples_wrapped: u8(48), end_reason: u8(49),
+      gap_strokes: u16(50), interp_points: u32(52) & 0xFFFF, drag: (u32(52) >>> 16) & 0xFF,
+      data_crc32: u32(56), hdr_crc32: u32(60),
+    };
+  }
+
+  async function bleSendFast(cmd) {
+    if (!state.rx) return;
+    const data = new TextEncoder().encode(cmd + '\n');
+    try { await state.rx.writeValueWithoutResponse(data); } catch { await state.rx.writeValue(data); }
+  }
+
+  function bleExecCmd(cmd, timeoutMs = 15000) {
+    if (state.busy) return Promise.reject(new Error('上一条蓝牙指令正在执行，请稍候'));
+    state.busy = true;
+    return new Promise(async (resolve, reject) => {
+      state.textChunks = [];
+      state.binHdr = null;
+      state.binRecs = new Map();
+      const finish = (fn, arg) => {
+        clearTimeout(timer);
+        state.pendingResolve = null;
+        state.pendingReject = null;
+        state.busy = false;
+        fn(arg);
+      };
+      const timer = setTimeout(() => finish(reject, new Error(`指令 ${cmd} 超时`)), timeoutMs);
+      state.pendingResolve = res => finish(resolve, res);
+      state.pendingReject = err => finish(reject, err);
+      try { await bleSendFast(cmd); } catch (e) { finish(reject, e); }
+    });
+  }
+
+  function onBleNotify(ev) {
+    const dv = ev.target.value;
+    if (!dv || dv.byteLength < 1) return;
+    const ptype = dv.getUint8(0);
+    if (ptype === 0x01) {
+      state.textChunks.push(new Uint8Array(dv.buffer, dv.byteOffset + 1, dv.byteLength - 1));
+    } else if (ptype === 0x02 && dv.byteLength >= 69) {
+      state.binHdr = {
+        isCoach: dv.getUint8(1), recSize: dv.getUint8(2), recCount: dv.getUint16(3, true),
+        hdrDv: new DataView(dv.buffer.slice(dv.byteOffset + 5, dv.byteOffset + 69)),
+      };
+    } else if (ptype === 0x03 && dv.byteLength >= 3) {
+      const idx = dv.getUint16(1, true);
+      state.binRecs.set(idx, new Uint8Array(dv.buffer.slice(dv.byteOffset + 3, dv.byteOffset + dv.byteLength)));
+    } else if (ptype === 0x04 && dv.byteLength >= 7) {
+      const status = dv.getUint8(2), crc32 = dv.getUint32(3, true);
+      const totalLen = state.textChunks.reduce((a, b) => a + b.length, 0);
+      const merged = new Uint8Array(totalLen);
+      let pos = 0;
+      for (const c of state.textChunks) { merged.set(c, pos); pos += c.length; }
+      const text = new TextDecoder().decode(merged);
+      const cb = state.pendingResolve;
+      if (cb) cb({ status, crc32, text, binHdr: state.binHdr, binRecs: state.binRecs });
+    } else if (ptype === 0x05 && dv.byteLength >= 3) {
+      const rsn = dv.getUint8(1), rem = dv.getUint8(2);
+      const rTxt = EXIT_RSN_MAP[rsn] || `原因#${rsn}`;
+      $('exitWarnText').textContent = `${rTxt}，日志传输连接即将在 ${rem}s 内断开。`;
+      $('exitWarnBanner').classList.remove('hidden');
+      logBle(`[!] ${rTxt} -> 将在 ${rem}s 内断开`);
+    } else if (ptype === 0x06 && dv.byteLength >= 4) {
+      const ttl = dv.getUint16(2, true);
+      $('exitWarnBanner').classList.add('hidden');
+      logBle(`[OK] 已确认保持连接（安全上限 ${ttl}s）`);
+      showToast(`已保持蓝牙连接（上限 ${ttl}s）`);
+    }
+  }
+
+  function parseListSessions(txt) {
+    const out = [];
+    const coachRe = /^\s*#(\d+)\s+B(\d+)\s+(\d+)s\s+(\d+)m\s+(\d+)W\s+(\d+)\/(\d+)\s+(\d+)\s+(\d+)\/(\d+)\s+\d+\+\d+\/\d+\s+(\d+)\s+(\d+)/;
+    const debugRe = /^\s*#(\d+)\s+B(\d+)\s+(\d+)s\s+(\d+)m\s+(\d+)W\s+(\d+)\/(\d+)\s+(\d+)\s+[\d.]+s\s+\d+\+\d+\/\d+\s+(\d+)\s+\[/;
+    let isDebug = false;
+    for (const ln of txt.split(/\r?\n/)) {
+      const m = ln.match(coachRe);
+      if (m) {
+        out.push({ id: +m[1], boot: +m[2], dur: +m[3], m: +m[4], w: +m[5], hr: `${m[6]}/${m[7]}`, strokes: +m[11], pgs: +m[12] });
+        continue;
+      }
+      const dm = ln.match(debugRe);
+      if (dm && !out.some(x => x.id === +dm[1])) {
+        isDebug = true;
+        out.push({ id: +dm[1], boot: +dm[2], dur: +dm[3], m: +dm[4], w: +dm[5], hr: `${dm[6]}/${dm[7]}`, strokes: +dm[9], pgs: '-' });
+      }
+    }
+    return { sessions: out, isDebug };
+  }
+
+  async function bleRefreshList() {
+    const v = await bleExecCmd('VER', 6000);
+    state.fwVer = v.text.split('\n')[0] || 'PF550_Z [COACH]';
+    logBle(v.text.trim());
+    const st = await bleExecCmd('STAT', 6000);
+    logBle(st.text.trim());
+    const ls = await bleExecCmd('LIST', 8000);
+    const parsed = parseListSessions(ls.text);
+    state.sessions = parsed.sessions;
+    state.isDebugBoard = parsed.isDebug;
+    updateButtons();
+
+    const body = $('sessBody');
+    if (!state.sessions.length) {
+      body.innerHTML = '<tr><td colspan="9" class="muted" style="text-align:center; padding:14px;">板载存储暂无离线场次</td></tr>';
+      return;
+    }
+    body.innerHTML = state.sessions.map(s => `
+      <tr>
+        <td><b>#${s.id}</b></td><td>B${s.boot}</td><td>${s.m}m</td>
+        <td>${Math.floor(s.dur / 60)}:${String(s.dur % 60).padStart(2, '0')}</td>
+        <td>${s.w}W</td><td>${s.hr}</td><td>${s.strokes}</td><td>${s.pgs}</td>
+        <td><button class="sm primary pull-one" data-sid="${s.id}">拉取</button></td>
+      </tr>`).join('');
+    body.querySelectorAll('.pull-one').forEach(btn => {
+      btn.onclick = () => blePullOneSession(Number(btn.dataset.sid)).catch(e => logBle(`[ERR] ${e.message}`));
+    });
+  }
+
+  // Lightweight mid-drive dip metric for instant curve sanity check
+  function calcDipPct(pts) {
+    if (!pts || pts.length < 6) return 0;
+    const peak = Math.max(...pts);
+    if (peak <= 0) return 0;
+    const i0 = Math.floor(pts.length * 0.2), i1 = Math.ceil(pts.length * 0.8);
+    let maxDrop = 0, runPeak = pts[i0];
+    for (let i = i0; i < i1; i++) {
+      if (pts[i] > runPeak) runPeak = pts[i];
+      else {
+        let laterPeak = 0;
+        for (let j = i + 1; j <= i1 && j < pts.length; j++) if (pts[j] > laterPeak) laterPeak = pts[j];
+        const shoulder = Math.min(runPeak, laterPeak);
+        if (shoulder > pts[i]) maxDrop = Math.max(maxDrop, (shoulder - pts[i]) / peak * 100);
+      }
+    }
+    return +maxDrop.toFixed(1);
+  }
+
+  function smooth1Pass(pts) {
+    const out = pts.slice();
+    for (let i = 1; i < pts.length - 1; i++) {
+      out[i] = Math.floor((pts[i - 1] + 2 * pts[i] + pts[i + 1] + 2) / 4);
+    }
+    return out;
+  }
+
+  function drawPreviewCurve() {
+    const lp = state.lastPulled;
+    if (!lp || !lp.strokes.length) return;
+    const idx = Math.max(0, Math.min(lp.strokes.length - 1, state.previewIdx));
+    state.previewIdx = idx;
+    const st = lp.strokes[idx];
+    const raw = st.rawPts || [];
+    const sm = smooth1Pass(raw);
+    const dip = calcDipPct(raw);
+
+    const canvas = $('previewCanvas');
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(260, Math.floor(rect.width)), h = Math.max(150, Math.floor(rect.height));
+    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    if (raw.length < 2) return;
+    const pad = { l: 38, r: 14, t: 16, b: 24 };
+    const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+    const peak = Math.max(1, ...raw);
+    const yMax = peak * 1.12;
+    const sx = i => pad.l + (i / (raw.length - 1)) * pw;
+    const sy = v => pad.t + ph - (v / yMax) * ph;
+
+    // Grid
+    ctx.strokeStyle = '#1b2638'; ctx.lineWidth = 1; ctx.fillStyle = '#64748b'; ctx.font = '10px ui-monospace, monospace';
+    for (let g = 0; g <= 4; g++) {
+      const y = pad.t + (ph * g) / 4;
+      ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+      ctx.textAlign = 'right';
+      ctx.fillText(Math.round(yMax * (1 - g / 4)), pad.l - 5, y + 3);
+    }
+    for (let g = 0; g <= 4; g++) {
+      const x = pad.l + (pw * g) / 4;
+      ctx.textAlign = 'center';
+      ctx.fillText(`${g * 25}%`, x, h - 7);
+    }
+
+    // Raw curve
+    ctx.strokeStyle = 'rgba(255, 92, 114, 0.85)'; ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    raw.forEach((v, i) => i ? ctx.lineTo(sx(i), sy(v)) : ctx.moveTo(sx(i), sy(v)));
+    ctx.stroke();
+
+    // 1-pass smoothed curve (PM5 match)
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    sm.forEach((v, i) => i ? ctx.lineTo(sx(i), sy(v)) : ctx.moveTo(sx(i), sy(v)));
+    ctx.stroke();
+
+    const m = st.meta || {};
+    $('curveMeta').textContent =
+      `第 ${idx + 1}/${lp.strokes.length} 桨 · ${m.meters || 0}m · ${m.watts || 0}W · ${m.spm || 0}spm · HR ${m.hr || '—'} · 峰值 ${peak} (${raw.length}pt) · 凹陷 ${dip}%` +
+      (st.pm5Gap ? ` · 插值${st.pm5Interp}pt` : '') + '  [红=原始 / 蓝=PM5平滑]';
+  }
+
+  async function blePullOneSession(sid) {
+    const t0 = performance.now();
+    logBle(`[pull] 正在无线拉取 Session #${sid} ...`);
+    const res = await bleExecCmd(`DUMP ${sid}`, 25000);
+    if (res.status !== 0 || !res.binHdr) {
+      logBle(`[ERR] 拉取 #${sid} 失败 (status=${res.status}) ${res.text.trim()}`);
+      return;
+    }
+    const { isCoach, recSize, recCount, hdrDv } = res.binHdr;
+    const hdr = decodeSessHdr64(hdrDv);
+    const ordered = new Uint8Array(recCount * recSize);
+    for (const [idx, chunk] of res.binRecs.entries()) ordered.set(chunk, idx * recSize);
+    if (recCount > 0 && res.crc32 !== 0) {
+      const calcCrc = crc32Ieee(ordered);
+      if (calcCrc !== (res.crc32 >>> 0)) {
+        logBle(`[ERR] Session #${sid} CRC32 校验失败 (收到=0x${calcCrc.toString(16).toUpperCase()}, 预期=0x${(res.crc32 >>> 0).toString(16).toUpperCase()})`);
+        return;
+      }
+    }
+    const dt = ((performance.now() - t0) / 1000).toFixed(2);
+
+    if (isCoach !== 1) {
+      const dv = new DataView(ordered.buffer);
+      const rows = ['rel_s,meters,watts,pace,spm,hr,drx,dtx,drop,skip,flags'];
+      for (let i = 0; i < recCount; i++) {
+        const o = i * recSize;
+        if (o + 18 <= ordered.length) {
+          rows.push([
+            dv.getUint16(o, true), dv.getUint16(o + 2, true), dv.getUint16(o + 4, true),
+            dv.getUint16(o + 6, true), dv.getUint8(o + 8), dv.getUint8(o + 9),
+            dv.getUint16(o + 10, true), dv.getUint16(o + 12, true),
+            dv.getUint8(o + 14), dv.getUint8(o + 15), `0x${dv.getUint16(o + 16, true).toString(16)}`
+          ].join(','));
+        }
+      }
+      const csvName = `pf550_debug_B${String(hdr.boot_seq).padStart(3, '0')}_S${String(sid).padStart(3, '0')}.csv`;
+      downloadBlob(new Blob([rows.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' }), csvName);
+      logBle(`[OK] 已拉取并下载 DEBUG 场次 #${sid} (${recCount} ticks, CRC32 OK, ${dt}s) -> ${csvName}`);
+      showToast(`已下载 DEBUG CSV：${csvName}`);
+      return;
+    }
+
+    const dv = new DataView(ordered.buffer);
+    const strokes = [];
+    let anyFlags = 0;
+    const coachVer = hdr.version || 1;
+    let smoothCnt = 0, worstIdx = 0, worstDip = -1;
+    for (let i = 0; i < recCount; i++) {
+      const o = i * 64;
+      const peak = dv.getUint16(o + 8, true);
+      const rawPtsCnt = dv.getUint8(o + 19);
+      anyFlags |= dv.getUint16(o + 22, true);
+      const rawPts = decodeCoachCurve(dv, o + 24, peak, rawPtsCnt, coachVer);
+      const relSec = dv.getUint16(o, true);
+      const ts = `${String(Math.floor(relSec / 3600)).padStart(2, '0')}:${String(Math.floor((relSec % 3600) / 60)).padStart(2, '0')}:${String(relSec % 60).padStart(2, '0')}`;
+      const dip = calcDipPct(rawPts);
+      if (dip < 1.0) smoothCnt++;
+      if (dip > worstDip) { worstDip = dip; worstIdx = i; }
+      strokes.push({
+        id: i + 1, source: `PF550-Sync BLE (B${hdr.boot_seq} #${sid}${coachVer >= 2 ? ` v2 ${rawPts.length}pt` : ''})`, tag: '正常拉桨',
+        capturedAt: ts, rawPts, pm5Pts: null,
+        pm5DriveMs: dv.getUint16(o + 12, true), pm5MaxPos: dv.getUint16(o + 14, true),
+        pm5Gap: dv.getUint8(o + 20), pm5Interp: dv.getUint8(o + 21),
+        frags: [], posTrace: [],
+        meta: {
+          meters: dv.getUint16(o + 2, true), watts: dv.getUint16(o + 4, true),
+          pace: dv.getUint16(o + 6, true), spm: dv.getUint8(o + 16),
+          hr: dv.getUint8(o + 17), drag: dv.getUint8(o + 18)
+        }
+      });
+    }
+
+    const activeLinks = ['Rower'];
+    if (anyFlags & 0x02) activeLinks.push('PF-R550 船道');
+    if (anyFlags & 0x04) activeLinks.push('ErgData PM5');
+    if (anyFlags & 0x08) activeLinks.push('FTMS');
+    if (anyFlags & 0x10) activeLinks.push('ANT+ FE-C');
+    if (hdr.max_hr > 0) activeLinks.push('心率 HR');
+
+    const rawFilename = `pf550_ble_B${String(hdr.boot_seq).padStart(3, '0')}_S${String(sid).padStart(3, '0')}_${tsStamp()}.json`;
+    const rawObj = {
+      exportedAt: new Date().toISOString(),
+      tool: 'PF550_Z Sync (BLE PF550-Sync)',
+      board_session: {
+        session_id: hdr.session_id, boot_seq: hdr.boot_seq, version: coachVer, end_reason: hdr.end_reason,
+        meters: hdr.meters, duration_s: hdr.duration_s, strokes_total: hdr.strokes_total,
+        avg_watts: hdr.avg_watts, calories: hdr.calories, avg_hr: hdr.avg_hr, max_hr: hdr.max_hr,
+        drag: hdr.drag, rx_total: hdr.rx_total, tx_total: hdr.tx_total,
+        row_drops: hdr.row_drops, aux_drops: hdr.aux_drops, pf550_skips: hdr.pf550_skips,
+        gap_strokes: hdr.gap_strokes, interp_points: hdr.interp_points,
+        fault_mask: hdr.fault_mask, active_links: activeLinks, fw_version: state.fwVer,
+      },
+      strokes,
+    };
+
+    const smoothRate = recCount > 0 ? +(smoothCnt / recCount * 100).toFixed(1) : 0;
+    const durStr = `${Math.floor(hdr.duration_s / 60)}:${String(hdr.duration_s % 60).padStart(2, '0')}`;
+    state.lastPulled = { rawObj, rawFilename, strokes, worstIdx, smoothRate };
+    state.previewIdx = Math.floor(strokes.length / 2);
+
+    $('pulledTitle').textContent = `✅ Session #${sid}（B${hdr.boot_seq} · ${hdr.meters}m · ${recCount} 桨 · ${dt}s）`;
+    $('pulledHealthBadge').textContent = hdr.fault_mask === 0 ? 'CRC32 OK · 固件优' : `CRC32 OK · 告警 0x${hdr.fault_mask.toString(16)}`;
+    $('pulledHealthBadge').className = 'pill ' + (hdr.fault_mask === 0 ? 'ok' : 'warn');
+    $('pulledKpis').innerHTML = [
+      ['距离 / 时长', `${hdr.meters} m`, durStr],
+      ['均功 / 阻力', `${hdr.avg_watts} W`, `Drag ${hdr.drag || '—'}`],
+      ['心率 均/峰', hdr.avg_hr ? `${hdr.avg_hr} / ${hdr.max_hr}` : '无心率', `${hdr.calories || 0} kcal`],
+      ['光滑单峰率', `${smoothRate}%`, `插值 ${hdr.gap_strokes} 桨`],
+    ].map(([k, v, sub]) => `<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div><div class="k">${sub}</div></div>`).join('');
+
+    $('pulledBox').classList.remove('hidden');
+    drawPreviewCurve();
+    logBle(`[OK] Session #${sid} (${hdr.meters}m, ${recCount} 桨, CRC32 OK) 拉取完成 (${dt}s)`);
+    showToast(`拉取成功：#${sid} (${hdr.meters}m)`);
+  }
+
+  async function uploadToDrive() {
+    if (!state.lastPulled) return;
+    const cfg = loadCloudCfg();
+    if (!cfg.uploadUrl || !cfg.uploadToken) {
+      $('cloudCfgCard').classList.remove('hidden');
+      showToast('请先填写只写上传桥 URL 与 UPLOAD_TOKEN');
+      return;
+    }
+    const { rawObj, rawFilename } = state.lastPulled;
+    const btn = $('btnUploadDrive');
+    btn.disabled = true;
+    btn.textContent = '☁️ 正在上传到 Google Drive...';
+    logBle(`[upload] 正在直传 ${rawFilename} 至 Google Drive ...`);
+    try {
+      // Use text/plain to avoid CORS preflight with Google Apps Script doPost()
+      const payload = JSON.stringify({
+        token: cfg.uploadToken,
+        filename: rawFilename,
+        content: JSON.stringify(rawObj, null, 2),
+      });
+      const resp = await fetch(cfg.uploadUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: payload,
+      });
+      const txt = await resp.text();
+      let data = null;
+      try { data = JSON.parse(txt); } catch {}
+      if (!resp.ok || !data || !data.ok) {
+        throw new Error((data && data.error) || `HTTP ${resp.status}: ${txt.slice(0, 120)}`);
+      }
+      logBle(`[OK] 已写入 Google Drive：${data.folder}/${data.filename} (${Math.round((data.bytes || 0) / 1024)} KB)`);
+      showToast(`已直传 Google Drive：${data.filename}`);
+    } catch (e) {
+      logBle(`[ERR] Drive 直传失败：${e.message}`);
+      showToast(`直传失败：${e.message}`, 4000);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '☁️ 一键直传 Google Drive';
+    }
+  }
+
+  // --- Wire Events ---
+  if (!('bluetooth' in navigator)) {
+    const b = $('envBanner');
+    b.classList.remove('hidden');
+    b.innerHTML = '⚠️ 当前浏览器不支持 Web Bluetooth。请在 <b>Android Chrome</b>、<b>iOS Bluefy</b> 或桌面 <b>Chrome / Edge</b> 中通过 HTTPS 打开本页。';
+  }
+
+  $('btnToggleCloudCfg').onclick = () => $('cloudCfgCard').classList.toggle('hidden');
+  $('btnCloseCloudCfg').onclick = () => $('cloudCfgCard').classList.add('hidden');
+  $('btnSaveCloudCfg').onclick = () => {
+    try {
+      localStorage.setItem(LS_UPLOAD_URL, $('inpUploadUrl').value.trim());
+      localStorage.setItem(LS_UPLOAD_TOKEN, $('inpUploadToken').value.trim());
+      localStorage.setItem(LS_COACH_URL, $('inpCoachUrl').value.trim());
+    } catch {}
+    applyCloudCfgUi();
+    $('cloudCfgCard').classList.add('hidden');
+    showToast('云端配置已保存到本机浏览器');
+  };
+  $('btnClearCloudCfg').onclick = () => {
+    try {
+      localStorage.removeItem(LS_UPLOAD_URL);
+      localStorage.removeItem(LS_UPLOAD_TOKEN);
+      localStorage.removeItem(LS_COACH_URL);
+    } catch {}
+    applyCloudCfgUi();
+    showToast('已清空本机云端配置');
+  };
+
+  $('btnHoldConn').onclick = async () => { logBle('[user] 发送 HOLD...'); await bleSendFast('HOLD'); };
+  $('btnExitNow').onclick = async () => { $('exitWarnBanner').classList.add('hidden'); logBle('[user] 发送 BYE...'); await bleSendFast('BYE'); };
+
+  $('btnConnect').onclick = async () => {
+    if (!('bluetooth' in navigator)) return showToast('当前浏览器不支持 Web Bluetooth');
+    try {
+      $('syncLog').textContent = '正在扫描 PF550-Sync ...';
+      const dev = await navigator.bluetooth.requestDevice({
+        filters: [{ namePrefix: 'PF550-Sync' }, { services: [PF_SYNC_SVC] }],
+        optionalServices: [PF_SYNC_SVC],
+      });
+      state.dev = dev;
+      dev.addEventListener('gattserverdisconnected', () => {
+        const rej = state.pendingReject;
+        state.rx = null; state.tx = null;
+        if (rej) rej(new Error('PF550-Sync 蓝牙连接已断开'));
+        else state.busy = false;
+        $('exitWarnBanner').classList.add('hidden');
+        updateButtons();
+        logBle('[BLE] 已断开 PF550-Sync');
+      });
+      const srv = await dev.gatt.connect();
+      const svc = await srv.getPrimaryService(PF_SYNC_SVC);
+      state.rx = await svc.getCharacteristic(PF_SYNC_RX);
+      state.tx = await svc.getCharacteristic(PF_SYNC_TX);
+      await state.tx.startNotifications();
+      state.tx.addEventListener('characteristicvaluechanged', onBleNotify);
+      updateButtons();
+      logBle(`[OK] 已连接 ${dev.name || 'PF550-Sync'}`);
+      await bleRefreshList();
+    } catch (e) {
+      if (e.name !== 'NotFoundError') logBle(`[ERR] ${e.message}`);
+    }
+  };
+
+  $('btnRefresh').onclick = () => bleRefreshList().catch(e => logBle(`[ERR] ${e.message}`));
+  $('btnPullAll').onclick = async () => {
+    try {
+      for (const s of state.sessions) await blePullOneSession(s.id);
+      logBle('[OK] 全部场次拉取完成。');
+    } catch (e) { logBle(`[ERR] ${e.message}`); }
+  };
+  $('btnEvents').onclick = async () => {
+    try {
+      const ev = await bleExecCmd('EVENTS 50', 15000);
+      state.lastEventsText = ev.text.trim();
+      updateButtons();
+      logBle(state.lastEventsText);
+    } catch (e) { logBle(`[ERR] ${e.message}`); }
+  };
+  $('btnExportEvents').onclick = () => {
+    if (!state.lastEventsText) return;
+    downloadBlob(new Blob([state.lastEventsText + '\n'], { type: 'text/plain;charset=utf-8' }), `pf550_events_ble_${tsStamp()}.log`);
+  };
+  $('btnDisconnect').onclick = async () => {
+    await bleSendFast('BYE');
+    if (state.dev && state.dev.gatt.connected) state.dev.gatt.disconnect();
+  };
+
+  $('btnDownloadJson').onclick = () => {
+    if (!state.lastPulled) return;
+    const { rawObj, rawFilename } = state.lastPulled;
+    downloadBlob(new Blob([JSON.stringify(rawObj, null, 2)], { type: 'application/json' }), rawFilename);
+    showToast(`已下载 ${rawFilename}`);
+  };
+  $('btnUploadDrive').onclick = uploadToDrive;
+
+  $('btnPrevStroke').onclick = () => { state.previewIdx--; drawPreviewCurve(); };
+  $('btnNextStroke').onclick = () => { state.previewIdx++; drawPreviewCurve(); };
+  $('btnWorstStroke').onclick = () => { if (state.lastPulled) { state.previewIdx = state.lastPulled.worstIdx; drawPreviewCurve(); } };
+  $('btnClearLog').onclick = () => { $('syncLog').textContent = ''; };
+  window.addEventListener('resize', drawPreviewCurve);
+
+  applyCloudCfgUi();
+  updateButtons();
+})();
+</script>
+</body>
+</html>

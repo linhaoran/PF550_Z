@@ -1,12 +1,11 @@
-name: Deploy PF550_Z Studio to GitHub Pages
+name: Deploy PF550_Z Sync (nRF52840 Log Downloader) to GitHub Pages
 
 on:
   push:
     branches:
       - main
     paths:
-      - 'tools/pf550_studio.html'
-      - 'tools/studio/**'
+      - 'tools/pf550_sync.html'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -29,12 +28,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Stage static PF550_Z Studio (exclude personal coach_reports)
+      - name: Stage static PF550_Z Sync BLE downloader (no personal coach data)
         run: |
-          mkdir -p _site/studio
-          cp tools/pf550_studio.html _site/index.html
-          cp tools/pf550_studio.html _site/pf550_studio.html
-          cp tools/studio/*.js _site/studio/
+          mkdir -p _site
+          cp tools/pf550_sync.html _site/index.html
+          cp tools/pf550_sync.html _site/pf550_sync.html
           touch _site/.nojekyll
 
       - name: Setup Pages

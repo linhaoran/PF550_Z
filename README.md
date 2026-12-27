@@ -19,13 +19,12 @@
 - **小米 15 同款高速低功耗 Central 参数**：锁死 `30.00ms` 间隔 + `2M PHY` + `+8dBm` + `MTU=200 / DLE=204B`，支持 0x0140 丢片清脏缓存 + 线性插值防尖峰。
 - **双板双 Profile 与 128 KB COACH v2 黑匣子**：`DEBUG`（5s 快照 + 故障保险箱）与 `COACH`（64B/桨，二阶 4-bit DPCM2 压缩每桨最高 78 点高精度力曲线，停桨后后台低优先级异步落盘，划船零擦写）。
 - **四路同步启停 + 15 分钟真休眠（`WAIT_OFF`）**：无拉桨满 15 分钟自动保存 ErgData 摘要、关停无线并主动断开表头等待其熄屏，杜绝表头通宵亮屏。
-- **统一 Web 工作台（`PF550_Z Studio`）+ GitHub Pages 手机端直连**：
-  - 线上 HTTPS 地址（由 [.github/workflows/pages.yml](.github/workflows/pages.yml) 自动发布纯前端静态页，排除个人训练报告）：
-    - **手机/PC 蓝牙无线拉取**：https://linhaoran.github.io/PF550_Z/#device （解决 PC 距划船机 >10m 扫不到蓝牙的问题，Android Chrome / iOS Bluefy 贴机直连导出）
-    - **逐桨力曲线实验室**：https://linhaoran.github.io/PF550_Z/#lab （3 套理想基准曲线 Benchmark、±5% 通道、横轴点序+10%进度百分比、放大镜、相对理想偏差副图）
-  - 本地完整复盘看板（`.\tools\dev.ps1 studio` / `coach`）：支持 **💬 常规教练版** 与 **🔥 严肃教练版** 双版本 Tab 切换、多场历史趋势、以及网页直调 Gemini API。
-- **AGY Skill + Intervals.icu & Garmin 全景体能/恢复联动**：
-  - 内置 [.agents/skills/rowing-coach-analysis/SKILL.md](.agents/skills/rowing-coach-analysis/SKILL.md)，基于 `tools/rowing_analyzer.py` 确定性定量指标自动产出双版本教练报告；
+- **清晰的 Web 职责拆分（GitHub Pages 极简采集器 + Google Drive 私人教练 + PC 本地工作台）**：
+  - **GitHub Pages 极简蓝牙拉取器**（https://linhaoran.github.io/PF550_Z/ ，由 [.github/workflows/pages.yml](.github/workflows/pages.yml) 仅发布 [tools/pf550_sync.html](tools/pf550_sync.html)，零个人隐私数据）：专职手机 Android Chrome / iOS Bluefy 近距离连接 `PF550-Sync`、CRC32 校验拉取 128KB 黑匣子、即时单桨力曲线抽查，以及配合只写上传桥 [tools/gas_log_upload.gs](tools/gas_log_upload.gs) 一键直传 Google Drive；
+  - **Google Drive 私人在线 AI 教练**（[tools/gas_wellness_sync.gs](tools/gas_wellness_sync.gs) + [tools/gas_coach_ui.html](tools/gas_coach_ui.html)）：部署为 Google Apps Script Web App（`Only myself` 仅自己登录可见），跨设备随时查看全项双版本 AI 复盘报告、实时 Intervals+Garmin 体能恢复条、力曲线对比与历史趋势，本地运行 `.\tools\dev.ps1 sync-coach` 一键同步；
+  - **PC 本地完整工作台**（`.\tools\dev.ps1 studio` / `lab` / `coach`）：[tools/pf550_studio.html](tools/pf550_studio.html) 完整保留力曲线深度实验室（3 模板理想基准曲线 + 串口分片体检）、硬件调试终端与离线复盘看板。
+- **五位 AGY 教练 Skill + Intervals.icu & Garmin 全景体能/恢复联动**：
+  - 内置 4 个单项教练 Skill（[rowing-coach-analysis](.agents/skills/rowing-coach-analysis/SKILL.md)、[cycling-coach-analysis](.agents/skills/cycling-coach-analysis/SKILL.md)、[running-coach-analysis](.agents/skills/running-coach-analysis/SKILL.md)、[swimming-coach-analysis](.agents/skills/swimming-coach-analysis/SKILL.md)）与 1 个跨项总教练 Skill（[endurance-overall-coach](.agents/skills/endurance-overall-coach/SKILL.md)），分别通过 `tools/rowing_analyzer.py` 与 `tools/multisport_analyzer.py`（支持 Intervals.icu + Garmin API 直连与纯标准库离线 `.fit` 解析）产出确定性指标与**常规/严肃双版本**报告，并在 `PF550_Z Studio (#coach)` 按项目一键筛选查看；
   - 支持接入 **Intervals.icu**（多年 `CTL/ATL/TSB` + 跨项运动）与 **Garmin 官方个人 API**（Body Battery、睡眠分期、HRV 状态、压力），提供本地多年初始化回溯（`wellness-init`）及 **Google Apps Script 24/7 云端定时同步**（[tools/gas_wellness_sync.gs](tools/gas_wellness_sync.gs)）。
 
 ---
@@ -47,9 +46,9 @@
 | [src/status_led.c](src/status_led.c) | 11 态高区分度硬件 PWM 柔光状态蓝灯 |
 | [src/main.c](src/main.c) | 主分发循环（`row_frame_q` + `aux_frame_q`）、四路同步 STOP、15m 休眠生命周期、USB Shell (`pf`) |
 | `boards/` | `nice!nano v2` DTS/分区覆盖（保留 UF2 + S340 6.1.1，App 基址 `0x00031000`）、`log_coach.conf`、`log_debug.conf`、`boards.json` |
-| [tools/](tools/README.md) | `dev.ps1`、`pf550_studio.html`（+ `studio/*.js`）、`pull_board.py`、`rowing_analyzer.py`、`sync_wellness.py`、`init_wellness_history.py`、`gas_wellness_sync.gs`、`serial_monitor.py`、`ble_verify.py`、`test_protocols.py` |
-| [.github/workflows/pages.yml](.github/workflows/pages.yml) | GitHub Actions 自动部署纯前端 `PF550_Z Studio` 至 GitHub Pages（仅 `main` 触发，排除个人报告） |
-| [.agents/skills/rowing-coach-analysis/SKILL.md](.agents/skills/rowing-coach-analysis/SKILL.md) | AGY 划船复盘教练 Skill（自动定量提取 + 双版本点评 + 多源恢复上下文融合） |
+| [tools/](tools/README.md) | `dev.ps1`、`pf550_sync.html`（GitHub Pages 极简蓝牙拉取器）、`pf550_studio.html`（本地完整工作台）、`gas_wellness_sync.gs` + `gas_coach_ui.html`（Google Drive 私人在线教练）、`gas_log_upload.gs`（只写上传桥）、`pull_board.py`、`rowing_analyzer.py`、`multisport_analyzer.py`、`sync_wellness.py`、`init_wellness_history.py`、`serial_monitor.py`、`ble_verify.py`、`test_protocols.py` |
+| [.github/workflows/pages.yml](.github/workflows/pages.yml) | GitHub Actions 自动部署极简 nRF52840 蓝牙日志拉取器 `pf550_sync.html` 至 GitHub Pages（仅 `main` 触发，不含个人报告） |
+| `.agents/skills/*-coach*` | 5 个 AGY 教练 Skill：划船 / 骑行 / 跑步 / 游泳专项教练 + 跨项综合耐力总教练（全员双版本点评 + 多源恢复融合） |
 | [USER_MANUAL.md](USER_MANUAL.md) | **完整操作手册**（刷机、双板/双 Profile、连接、排障、GitHub Pages 手机抓取、Intervals+Garmin 云端同步与 AI 复盘） |
 | [AGENTS.md](AGENTS.md) | Agent 协作、硬件安全红线与文档同步规范 |
 
@@ -66,14 +65,20 @@
 .\tools\dev.ps1 flash -Target prod                 # 安全升级或回滚 PROD 日常用板
 
 # --- Web 工作台、无线拉取与多源体能同步 ---
-.\tools\dev.ps1 studio                             # 启动本地 PF550_Z Studio（默认 #lab，另支持 lab / coach）
+.\tools\dev.ps1 studio                             # 启动 PC 本地完整 PF550_Z Studio（默认 #lab，另支持 lab / coach）
+.\tools\dev.ps1 sync-coach                         # 重建索引并镜像 coach_reports/ 到 Google Drive 私人在线教练目录
 .\tools\dev.ps1 pull -Ble [-Events 50] [-AutoHold] # 无线蓝牙拉取 PF550-Sync 128KB 黑匣子并更新看板
 .\tools\dev.ps1 wellness-init [-Years 5]           # 首次回溯 Intervals.icu + Garmin 多年历史并生成个人基线
 .\tools\dev.ps1 wellness [-Days 14]                # 日常刷新近 14 天跨项负荷/睡眠/HRV/Body Battery
+.\tools\dev.ps1 sport-list [-Sport all|cycling|running|swimming] [-Days 30]
+                                                   # 查看近期骑行/跑步/游泳/划船活动列表
+.\tools\dev.ps1 sport-extract -Sport cycling|running|swimming [-Latest | -FitFile x.fit]
+                                                   # 提取骑行/跑步/游泳确定性量化报告并更新看板
+.\tools\dev.ps1 sport-overall [-Days 14]           # 生成跨项耐力与恢复全景周期复盘
 
 # --- 串口监视与自动化测试 ---
 .\tools\dev.ps1 monitor                            # 智能 USB 串口日志监视与 pf550> 交互终端
-.\tools\dev.ps1 test-unit                          # 运行 27 项离线协议/UF2/分析器/体能同步单测
+.\tools\dev.ps1 test-unit                          # 运行 31 项离线协议/UF2/全项教练/体能同步/Drive私有教练单测
 .\tools\dev.ps1 test-ble -Seconds 8                # 运行 Windows PC 三路 BLE 自动化验证
 ```
 

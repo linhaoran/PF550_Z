@@ -769,6 +769,8 @@ def extract_session_report(json_path: Path, log_path: Optional[Path] = None) -> 
 
     return {
         "schema_version": "1.0",
+        "sport": "rowing",
+        "sport_label": "划船 Rowing",
         "session_id": session_id,
         "date": date_str,
         "time_range": f"{stroke_records[0]['time']} – {stroke_records[-1]['time']}",
@@ -864,6 +866,7 @@ def rebuild_index(reports_dir: Path) -> Dict[str, Any]:
         except Exception:
             continue
         full_reports.append(rep)
+        sport = str(rep.get("sport") or "rowing")
         s = rep.get("summary", {})
         b = rep.get("biomechanics", {})
         fw = rep.get("firmware_health", {})
@@ -874,18 +877,22 @@ def rebuild_index(reports_dir: Path) -> Dict[str, Any]:
         strict_scores = strict_ai.get("scores") or {}
         entries.append({
             "file": rf.name,
+            "sport": sport,
+            "sport_label": rep.get("sport_label") or ("划船 Rowing" if sport == "rowing" else sport.title()),
+            "activity_name": rep.get("activity_name") or "",
             "session_id": rep.get("session_id"),
             "date": rep.get("date"),
             "time_range": rep.get("time_range"),
             "distance_m": s.get("distance_m", 0),
             "duration_str": s.get("duration_str", ""),
             "stroke_count": s.get("stroke_count", 0),
-            "avg_watts": s.get("avg_watts", 0),
+            "avg_watts": s.get("avg_watts") or 0,
             "avg_pace_str": s.get("avg_pace_str", "—"),
             "avg_spm": s.get("avg_spm", 0),
-            "avg_hr": s.get("avg_hr", 0),
+            "avg_hr": s.get("avg_hr") or 0,
             "watts_per_hr": s.get("watts_per_hr", 0),
             "smooth_rate_pct": b.get("smooth_rate_pct", 0),
+            "training_load": s.get("training_load"),
             "overall_score": scores.get("overall", 0),
             "strict_score": strict_scores.get("overall") if strict_scores else None,
             "editions": list(editions.keys()),
@@ -918,6 +925,20 @@ def rebuild_index(reports_dir: Path) -> Dict[str, Any]:
     return index_obj
 
 
+def mirror_reports_to_dir(reports_dir: Path, mirror_dir: Path) -> int:
+    """Mirror report_*.json and reports_index.json to a target folder (e.g. Google Drive coach_reports/)."""
+    import shutil
+    mirror_dir.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    for src in sorted(reports_dir.glob("report_*.json")):
+        shutil.copy2(src, mirror_dir / src.name)
+        copied += 1
+    idx_src = reports_dir / "reports_index.json"
+    if idx_src.exists():
+        shutil.copy2(idx_src, mirror_dir / idx_src.name)
+    return copied
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="PF550_Z Quantitative Rowing & Firmware Analyzer")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -932,9 +953,11 @@ def main() -> int:
     p_m.add_argument("--report", required=True, help="Target report_*.json")
     p_m.add_argument("--ai", required=True, help="Path to ai_coach JSON payload (single object or {standard, strict})")
     p_m.add_argument("--edition", choices=["auto", "standard", "strict"], default="auto", help="Target edition when --ai is a single-edition object")
+    p_m.add_argument("--mirror-dir", default="", help="Optional target folder (e.g. Google Drive coach_reports/) to mirror updated reports")
 
     p_idx = sub.add_parser("index", help="Rebuild reports_index.json & reports_bundle.js")
     p_idx.add_argument("--dir", required=True, help="Directory containing report_*.json files")
+    p_idx.add_argument("--mirror-dir", default="", help="Optional target folder (e.g. Google Drive coach_reports/) to mirror reports")
 
     args = ap.parse_args()
     if args.cmd == "extract":
@@ -975,11 +998,17 @@ def main() -> int:
         idx = rebuild_index(rp.parent)
         ed_str = "+".join(editions.keys())
         print(f"[OK] Merged ai_coach ({ed_str}) into {rp.name} and rebuilt index ({idx['count']} reports)")
+        if args.mirror_dir:
+            n = mirror_reports_to_dir(rp.parent, Path(args.mirror_dir))
+            print(f"[OK] Mirrored {n} reports -> {args.mirror_dir}")
         return 0
 
     if args.cmd == "index":
         idx = rebuild_index(Path(args.dir))
         print(f"[OK] Rebuilt index ({idx['count']} reports) in {args.dir}")
+        if args.mirror_dir:
+            n = mirror_reports_to_dir(Path(args.dir), Path(args.mirror_dir))
+            print(f"[OK] Mirrored {n} reports -> {args.mirror_dir}")
         return 0
 
     return 1

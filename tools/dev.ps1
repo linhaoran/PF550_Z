@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     PF550_Z Unified Developer, Release & Dual-Board Toolchain CLI
 
@@ -15,9 +15,13 @@
       studio      Start unified PF550_Z Studio Web App (tools/pf550_studio.html, default #lab)
       lab         Open PF550_Z Studio directly on Force Curve Lab tab (#lab)
       coach       Open PF550_Z Studio directly on AI Rowing Coach tab (#coach)
+      sync-coach  Rebuild local coach_reports index and mirror reports to Google Drive coach_reports/
       pull        Pull offline COACH/DEBUG sessions from nRF52840 USB or BLE (PF550-Sync) into coach_reports/
       wellness      Sync recent 14d Intervals.icu & Garmin load/recovery into logs/wellness_context.json
       wellness-init Backfill multi-year Intervals.icu & Garmin history into logs/wellness_history.json + baseline
+      sport-list    List recent Cycling/Running/Swimming/Rowing activities from Intervals.icu / Garmin
+      sport-extract Extract deterministic Cycling/Running/Swimming report from API or local .FIT file
+      sport-overall Extract holistic multi-sport & recovery period review (default 14d) into coach_reports/
       test-ble    Run Windows PC BLE automated tri-identity verification (scan/gatt/data/concurrent/all)
       test-unit   Run offline pytest suite (tools\test_protocols.py)
       help        Show usage examples
@@ -26,7 +30,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("setup", "build", "verify", "board", "release", "releases", "flash", "monitor", "studio", "lab", "coach", "pull", "wellness", "wellness-init", "test-ble", "test-unit", "help")]
+    [ValidateSet("setup", "build", "verify", "board", "release", "releases", "flash", "monitor", "studio", "lab", "coach", "sync-coach", "pull", "wellness", "wellness-init", "sport-list", "sport-extract", "sport-overall", "test-ble", "test-unit", "help")]
     [string]$Command = "help",
 
     # build / release options
@@ -69,12 +73,17 @@ param(
     [int]$LabPort = 8765,
     [switch]$NoBrowser,
 
-    # wellness sync / init options
+    # wellness sync / init & multi-sport coach options
     [int]$Days = 14,
     [int]$Years = 5,
     [int]$GarminWellnessDays = 90,
     [ValidateSet("all", "intervals", "garmin")]
     [string]$Source = "all",
+    [ValidateSet("all", "auto", "cycling", "running", "swimming", "rowing", "strength", "walking")]
+    [string]$Sport = "all",
+    [string]$ActivityId = "",
+    [string]$FitFile = "",
+    [switch]$Latest,
 
     # test-ble options
     [ValidateSet("all", "scan", "gatt", "data", "concurrent")]
@@ -745,6 +754,15 @@ function Invoke-Coach {
     Invoke-Studio -DefaultTab "coach"
 }
 
+function Invoke-SyncCoach {
+    Ensure-Venv
+    $srcDir = Join-Path $ToolsDir "coach_reports"
+    $destDir = if ($OutDir) { $OutDir } else { "G:\我的云端硬盘\中转\划船机\coach_reports" }
+    Write-Info "Rebuilding index and mirroring coach reports: $srcDir -> $destDir"
+    & $VenvPython (Join-Path $ToolsDir "rowing_analyzer.py") index --dir $srcDir --mirror-dir $destDir
+    exit $LASTEXITCODE
+}
+
 function Invoke-Pull {
     Ensure-Venv
     $pyArgs = @(Join-Path $ToolsDir "pull_board.py")
@@ -773,6 +791,52 @@ function Invoke-WellnessInit {
         "--years", "$Years",
         "--garmin-wellness-days", "$GarminWellnessDays",
         "--source", $Source
+    )
+    & $VenvPython @pyArgs
+    exit $LASTEXITCODE
+}
+
+function Invoke-SportList {
+    Ensure-Venv
+    $apiSrc = if ($Source -eq "all") { "auto" } else { $Source }
+    $sp = if ($Sport -eq "auto") { "all" } else { $Sport }
+    $pyArgs = @(
+        (Join-Path $ToolsDir "multisport_analyzer.py"),
+        "list",
+        "--sport", $sp,
+        "--days", "$Days",
+        "--source", $apiSrc
+    )
+    & $VenvPython @pyArgs
+    exit $LASTEXITCODE
+}
+
+function Invoke-SportExtract {
+    Ensure-Venv
+    $apiSrc = if ($Source -eq "all") { "auto" } else { $Source }
+    $sp = if ($Sport -eq "all") { "auto" } else { $Sport }
+    $pyArgs = @(
+        (Join-Path $ToolsDir "multisport_analyzer.py"),
+        "extract",
+        "--sport", $sp,
+        "--source", $apiSrc,
+        "--days", "$Days",
+        "--rebuild-index"
+    )
+    if ($FitFile)    { $pyArgs += @("--fit", $FitFile) }
+    elseif ($ActivityId) { $pyArgs += @("--activity-id", $ActivityId) }
+    else             { $pyArgs += @("--latest") }
+    & $VenvPython @pyArgs
+    exit $LASTEXITCODE
+}
+
+function Invoke-SportOverall {
+    Ensure-Venv
+    $pyArgs = @(
+        (Join-Path $ToolsDir "multisport_analyzer.py"),
+        "extract-overall",
+        "--days", "$Days",
+        "--rebuild-index"
     )
     & $VenvPython @pyArgs
     exit $LASTEXITCODE
@@ -819,12 +883,18 @@ Debug & Testing:
   .\tools\dev.ps1 monitor [-Port COM14] [-Cmd "pf ver"] [-Duration 10]
   .\tools\dev.ps1 studio [-LabPort 8765]         Open unified PF550_Z Studio Web App (Lab + Device Sync + AI Coach)
   .\tools\dev.ps1 lab / coach                    Open PF550_Z Studio directly on #lab or #coach tab
+  .\tools\dev.ps1 sync-coach [-OutDir <path>]    Mirror local coach_reports/ -> Google Drive coach_reports/ for Private GAS Coach
   .\tools\dev.ps1 pull [-Ble] [-Events 50] [-AutoHold] [-SessionId N]
                                                  Pull COACH/DEBUG sessions over USB or wireless BLE (PF550-Sync)
   .\tools\dev.ps1 wellness [-Days 14] [-Source all|intervals|garmin]
                                                  Sync Intervals.icu & Garmin recovery/cross-sport context into logs/
   .\tools\dev.ps1 wellness-init [-Years 5] [-GarminWellnessDays 90] [-Source all|intervals|garmin]
                                                  One-time multi-year backfill -> logs/wellness_history.json + baseline
+  .\tools\dev.ps1 sport-list [-Sport all|cycling|running|swimming|rowing] [-Days 30]
+                                                 List recent multi-sport workouts from Intervals.icu / Garmin
+  .\tools\dev.ps1 sport-extract -Sport cycling|running|swimming [-ActivityId i123 | -FitFile x.fit | -Latest]
+                                                 Extract deterministic Cycling/Running/Swimming report into coach_reports/
+  .\tools\dev.ps1 sport-overall [-Days 14]       Extract holistic multi-sport & recovery review into coach_reports/
   .\tools\dev.ps1 test-unit                      Run offline protocol + UF2 unit tests (pytest)
   .\tools\dev.ps1 test-ble [-Mode all] [-BleTarget all] [-Seconds 6]
   .\tools\dev.ps1 setup                          Create/update tools\.venv
@@ -843,9 +913,13 @@ switch ($Command) {
     "studio"    { Invoke-Studio -DefaultTab "lab" }
     "lab"       { Invoke-Lab }
     "coach"     { Invoke-Coach }
+    "sync-coach" { Invoke-SyncCoach }
     "pull"      { Invoke-Pull }
     "wellness"      { Invoke-Wellness }
     "wellness-init" { Invoke-WellnessInit }
+    "sport-list"    { Invoke-SportList }
+    "sport-extract" { Invoke-SportExtract }
+    "sport-overall" { Invoke-SportOverall }
     "test-ble"      { Invoke-TestBle }
     "test-unit" { Invoke-TestUnit }
     default     { Show-Help }

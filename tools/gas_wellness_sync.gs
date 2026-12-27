@@ -1,22 +1,33 @@
 /**
- * PF550_Z Cloud Auto-Sync for Google Drive (Google Apps Script)
- * -------------------------------------------------------------
- * Periodically fetches Intervals.icu (CTL/ATL/TSB, cross-sport load, wellness)
- * and Garmin Official Personal API (Body Battery, stress, HRV status, sleep stages,
- * activities) directly in the cloud (24/7, no PC needed) and updates JSON files in
- * your Google Drive folder (`中转/划船机/wellness/` by default).
+ * PF550_Z Cloud Auto-Sync & Private Online AI Coach for Google Drive (Google Apps Script)
+ * ---------------------------------------------------------------------------------------
+ * 1) 24/7 Cloud Wellness Sync:
+ *    Periodically fetches Intervals.icu (CTL/ATL/TSB, cross-sport load, wellness)
+ *    and Garmin Official Personal API (Body Battery, stress, HRV status, sleep stages,
+ *    activities) directly in the cloud and updates `中转/划船机/wellness/`.
+ * 2) Private Online AI Coach Web App (`doGet` + `CoachUI.html`):
+ *    Deploy as Web App ("Execute as: Me", "Who has access: Only myself") to view all
+ *    multi-sport dual-edition AI Coach reports in `中转/划船机/coach_reports/` privately
+ *    on phone or PC with Google account login — zero public exposure!
  *
- * Setup (takes ~2 minutes):
- *   1. Open https://script.google.com -> New Project -> rename to "PF550_Z Wellness Sync".
- *   2. Paste this entire file into Code.gs and click Save.
- *   3. Go to Project Settings (gear icon) -> Script Properties -> Add properties:
+ * Setup (~3 minutes):
+ *   1. Open https://script.google.com -> New Project -> rename to "PF550_Z Private Coach".
+ *   2. Paste this entire file into Code.gs and save.
+ *   3. Click "+" next to Files -> HTML -> name it `CoachUI` -> paste `tools/gas_coach_ui.html` and save.
+ *   4. Go to Project Settings (gear icon) -> Script Properties -> Add properties:
  *        INTERVALS_API_KEY     = <your Intervals.icu API key>
  *        INTERVALS_ATHLETE_ID  = 0              (optional, "0" auto-resolves)
  *        GARMIN_API_KEY        = <your Garmin Connect Personal API Key>
  *        GARMIN_IS_CN          = false          (set "true" only for connect.garmin.cn)
  *        DRIVE_FOLDER_PATH     = 中转/划船机/wellness
- *   4. Back in Editor, select `testRunNow` and click Run (grant Drive + External Request permissions once).
- *   5. Select `setupDailyTrigger` and click Run once -> auto-syncs daily at 07:30 & 21:30.
+ *        COACH_ROOT_FOLDER     = 中转/划船机            (optional)
+ *        COACH_REPORTS_FOLDER  = 中转/划船机/coach_reports (optional)
+ *        GEMINI_API_KEY        = <optional, enables 1-tap cloud Gemini AI review inside Coach UI>
+ *   5. Run `testRunNow` once (grant Drive + External Request permissions), then run `setupDailyTrigger`.
+ *   6. Click Deploy -> New deployment -> Web app:
+ *        Execute as: Me
+ *        Who has access: Only myself   <-- keeps all health & coach reports 100% private!
+ *      Bookmark the Web App URL on your phone & PC.
  *
  * Security:
  *   - Credentials live ONLY in your private Script Properties.
@@ -25,6 +36,9 @@
 
 const DEFAULT_DAYS = 14;
 const DEFAULT_FOLDER_PATH = '中转/划船机/wellness';
+const DEFAULT_COACH_ROOT_FOLDER = '中转/划船机';
+const DEFAULT_COACH_REPORTS_FOLDER = '中转/划船机/coach_reports';
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 const DEFAULT_TZ = 'Asia/Shanghai';
 
 function testRunNow() {
@@ -668,4 +682,258 @@ function pct_(arr, p) {
   const idx = (c.length - 1) * (p / 100);
   const lo = Math.floor(idx), hi = Math.min(c.length - 1, lo + 1);
   return round_(c[lo] + (c[hi] - c[lo]) * (idx - lo), 2);
+}
+
+// ============================================================================
+// Private Online AI Coach Web App (Google Drive + Apps Script, "Only myself")
+// ============================================================================
+
+function doGet() {
+  try {
+    return HtmlService.createHtmlOutputFromFile('CoachUI')
+      .setTitle('PF550_Z 私人 AI 教练')
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1');
+  } catch (err) {
+    const html =
+      '<div style="font-family:sans-serif;padding:24px;max-width:640px;margin:auto;background:#0b111b;color:#e6edf7;border-radius:12px;">' +
+      '<h2>PF550_Z 私人 AI 教练 — 尚未添加 CoachUI.html</h2>' +
+      '<p>请在 Apps Script 编辑器左侧点击 <b>+</b> -> <b>HTML</b>，新建名为 <code>CoachUI</code> 的文件，将仓库中的 <code>tools/gas_coach_ui.html</code> 粘贴保存后重新部署。</p>' +
+      '<p style="color:#94a3b8;font-size:12px;">Details: ' + String(err) + '</p></div>';
+    return HtmlService.createHtmlOutput(html).setTitle('PF550_Z 私人 AI 教练');
+  }
+}
+
+function getCoachFolders_() {
+  const props = PropertiesService.getScriptProperties();
+  const wellnessPath = (props.getProperty('DRIVE_FOLDER_PATH') || DEFAULT_FOLDER_PATH).trim();
+  const rootPath = (props.getProperty('COACH_ROOT_FOLDER') || DEFAULT_COACH_ROOT_FOLDER).trim();
+  const reportsPath = (props.getProperty('COACH_REPORTS_FOLDER') || DEFAULT_COACH_REPORTS_FOLDER).trim();
+  return { wellnessPath: wellnessPath, rootPath: rootPath, reportsPath: reportsPath };
+}
+
+function findFolderPath_(pathStr) {
+  const parts = String(pathStr || '').split(/[\\/]+/).filter(Boolean);
+  let cur = DriveApp.getRootFolder();
+  for (let i = 0; i < parts.length; i++) {
+    const it = cur.getFoldersByName(parts[i]);
+    if (!it.hasNext()) return null;
+    cur = it.next();
+  }
+  return cur;
+}
+
+function readJsonFileIfPresent_(folder, fileName) {
+  if (!folder) return null;
+  const it = folder.getFilesByName(fileName);
+  if (!it.hasNext()) return null;
+  try {
+    const txt = it.next().getBlob().getDataAsString('UTF-8').trim();
+    return txt ? JSON.parse(txt) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * Frontend RPC: load all private coach reports + wellness readiness + recent raw logs from Google Drive.
+ */
+function getCoachBootstrap() {
+  const props = PropertiesService.getScriptProperties();
+  const tz = Session.getScriptTimeZone() || DEFAULT_TZ;
+  const dirs = getCoachFolders_();
+
+  const wellnessFolder = findFolderPath_(dirs.wellnessPath);
+  const reportsFolder = findFolderPath_(dirs.reportsPath);
+  const rootFolder = findFolderPath_(dirs.rootPath);
+
+  const wellnessContext = readJsonFileIfPresent_(wellnessFolder, 'wellness_context.json');
+  const wellnessBaseline = readJsonFileIfPresent_(wellnessFolder, 'wellness_baseline.json');
+
+  const reports = [];
+  if (reportsFolder) {
+    const it = reportsFolder.getFiles();
+    while (it.hasNext()) {
+      const f = it.next();
+      const name = f.getName();
+      if (!/^report_.*\.json$/i.test(name)) continue;
+      try {
+        const rep = JSON.parse(f.getBlob().getDataAsString('UTF-8'));
+        if (rep && typeof rep === 'object') {
+          rep._drive_file = name;
+          reports.push(rep);
+        }
+      } catch (e) {
+        // skip malformed file
+      }
+    }
+  }
+  reports.sort(function (a, b) {
+    return String(b.session_id || b.date || '').localeCompare(String(a.session_id || a.date || ''));
+  });
+
+  const rawLogs = [];
+  if (rootFolder) {
+    const it = rootFolder.getFiles();
+    while (it.hasNext()) {
+      const f = it.next();
+      const name = f.getName();
+      if (!/^pf550_(ble|curves)_.*\.json$/i.test(name)) continue;
+      rawLogs.push({
+        name: name,
+        size_kb: Math.round(f.getSize() / 1024),
+        updated_at: Utilities.formatDate(f.getLastUpdated(), tz, 'yyyy-MM-dd HH:mm'),
+      });
+    }
+    rawLogs.sort(function (a, b) {
+      return String(b.updated_at).localeCompare(String(a.updated_at)) || String(b.name).localeCompare(String(a.name));
+    });
+  }
+
+  return {
+    ok: true,
+    loaded_at: Utilities.formatDate(new Date(), tz, "yyyy-MM-dd'T'HH:mm:ss"),
+    folders: dirs,
+    has_gemini_key: Boolean((props.getProperty('GEMINI_API_KEY') || '').trim()),
+    gemini_model: (props.getProperty('GEMINI_MODEL') || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL,
+    wellness_context: wellnessContext,
+    wellness_baseline: wellnessBaseline,
+    reports: reports,
+    raw_logs: rawLogs.slice(0, 15),
+  };
+}
+
+/**
+ * Frontend RPC: trigger an immediate cloud Intervals.icu + Garmin wellness sync.
+ */
+function syncWellnessNow() {
+  syncWellnessDaily();
+  const dirs = getCoachFolders_();
+  const wellnessFolder = findFolderPath_(dirs.wellnessPath);
+  return {
+    ok: true,
+    wellness_context: readJsonFileIfPresent_(wellnessFolder, 'wellness_context.json'),
+    wellness_baseline: readJsonFileIfPresent_(wellnessFolder, 'wellness_baseline.json'),
+  };
+}
+
+/**
+ * Frontend RPC: upload a raw BLE log or report JSON directly into Google Drive
+ * inside the Google-authenticated private Coach Web App.
+ */
+function uploadRowingLog(filename, contentText) {
+  const safeName = String(filename || '').trim();
+  const isReport = /^report_[a-zA-Z0-9._-]{3,100}\.json$/.test(safeName);
+  const isRaw = /^pf550_[a-zA-Z0-9._-]{3,100}\.(json|csv|log)$/.test(safeName);
+  if (!isReport && !isRaw) {
+    throw new Error('不支持的文件名格式（仅支持 pf550_*.json/csv/log 或 report_*.json）');
+  }
+  const body = String(contentText || '');
+  if (!body || body.length > 8 * 1024 * 1024) {
+    throw new Error('文件内容为空或超过 8MB 上限');
+  }
+  const dirs = getCoachFolders_();
+  const targetPath = isReport ? dirs.reportsPath : dirs.rootPath;
+  const folder = ensureFolderPath_(targetPath);
+  const it = folder.getFilesByName(safeName);
+  if (it.hasNext()) {
+    it.next().setContent(body);
+  } else {
+    folder.createFile(safeName, body, MimeType.PLAIN_TEXT);
+  }
+  return { ok: true, folder: targetPath, filename: safeName, bytes: body.length, is_report: isReport };
+}
+
+/**
+ * Frontend RPC (Optional): call Gemini API server-side (key stays in Script Properties)
+ * to generate standard/strict AI Coach commentary for an existing report in Google Drive.
+ */
+function runCloudGeminiReview(sessionId, editionMode) {
+  const props = PropertiesService.getScriptProperties();
+  const apiKey = (props.getProperty('GEMINI_API_KEY') || '').trim();
+  if (!apiKey) {
+    throw new Error('尚未在 Apps Script Properties 中配置 GEMINI_API_KEY');
+  }
+  const model = (props.getProperty('GEMINI_MODEL') || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
+  const dirs = getCoachFolders_();
+  const reportsFolder = ensureFolderPath_(dirs.reportsPath);
+  const wellnessFolder = findFolderPath_(dirs.wellnessPath);
+  const wellnessCtx = readJsonFileIfPresent_(wellnessFolder, 'wellness_context.json');
+
+  // Locate target report file
+  let targetFile = null;
+  let rep = null;
+  const it = reportsFolder.getFiles();
+  while (it.hasNext()) {
+    const f = it.next();
+    if (!/^report_.*\.json$/i.test(f.getName())) continue;
+    try {
+      const obj = JSON.parse(f.getBlob().getDataAsString('UTF-8'));
+      if (obj && String(obj.session_id) === String(sessionId)) {
+        targetFile = f;
+        rep = obj;
+        break;
+      }
+    } catch (e) {}
+  }
+  if (!targetFile || !rep) {
+    throw new Error('未在 Drive coach_reports 目录中找到报告: ' + sessionId);
+  }
+
+  // Strip bulky raw point arrays so prompt stays compact (~4-6 KB)
+  const compact = {
+    sport: rep.sport || 'rowing',
+    session_id: rep.session_id,
+    date: rep.date,
+    activity_name: rep.activity_name || '',
+    summary: rep.summary || {},
+    biomechanics: rep.biomechanics || {},
+    sport_metrics: rep.sport_metrics || {},
+    splits: (rep.splits || []).slice(0, 20),
+    firmware_health: rep.firmware_health || {},
+    current_readiness: wellnessCtx ? wellnessCtx.current_readiness : null,
+  };
+
+  const modes = editionMode === 'both' ? ['standard', 'strict'] : [editionMode === 'strict' ? 'strict' : 'standard'];
+  if (!rep.ai_coach_editions || typeof rep.ai_coach_editions !== 'object') {
+    rep.ai_coach_editions = {};
+  }
+
+  modes.forEach(function (mode) {
+    const style = mode === 'strict'
+      ? '你是一位极其严格、毒舌但数据严谨的职业耐力教练：直指硬伤、不给客套分、用数据戳破水分，训练处方必须硬核可执行。'
+      : '你是一位专业、温和且数据驱动的私人耐力教练：肯定进步、精准指出关键短板、结合体能恢复给出循序渐进的下一课方案。';
+    const prompt =
+      style +
+      '\n请基于以下 JSON 训练与恢复数据，严格返回合法 JSON（不要 Markdown 代码块），字段如下：' +
+      '\n{"headline":"20字内核心标题","summary_paragraph":"120字内复盘总结","scores":{"overall":80},"highlights":["亮点1","亮点2"],"issues":[{"title":"问题","severity":"high|medium|low","evidence":"数据证据","root_cause":"根因","fix":"改进动作"}],"drills":[{"name":"练习名","protocol":"组数/距离","cue":"发力提示"}],"next_session_plan":{"goal":"目标","target_pace_or_zone":"区间/配速","duration_or_distance":"量","key_focus":"重点"}}' +
+      '\n数据:\n' + JSON.stringify(compact);
+
+    const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(apiKey);
+    const resp = UrlFetchApp.fetch(url, {
+      method: 'post',
+      contentType: 'application/json',
+      payload: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { responseMimeType: 'application/json', temperature: 0.4 },
+      }),
+      muteHttpExceptions: true,
+    });
+    const code = resp.getResponseCode();
+    if (code < 200 || code >= 300) {
+      throw new Error('Gemini HTTP ' + code);
+    }
+    const body = JSON.parse(resp.getContentText());
+    const text = body && body.candidates && body.candidates[0] && body.candidates[0].content && body.candidates[0].content.parts && body.candidates[0].content.parts[0]
+      ? String(body.candidates[0].content.parts[0].text || '').trim()
+      : '';
+    const cleaned = text.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+    const aiObj = JSON.parse(cleaned);
+    aiObj.engine = mode === 'strict' ? ('Cloud Gemini (' + model + ', Strict)') : ('Cloud Gemini (' + model + ')');
+    aiObj.generated_at = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || DEFAULT_TZ, "yyyy-MM-dd'T'HH:mm:ss");
+    rep.ai_coach_editions[mode] = aiObj;
+  });
+
+  rep.ai_coach = rep.ai_coach_editions.standard || rep.ai_coach_editions.strict || rep.ai_coach;
+  targetFile.setContent(JSON.stringify(rep, null, 2));
+  return { ok: true, report: rep };
 }

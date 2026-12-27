@@ -640,8 +640,8 @@
       if (lower.endsWith('.json')) {
         try {
           const obj = JSON.parse(text);
-          // 1. Structured AI Coach Report JSON
-          if (obj.schema_version && obj.summary && obj.biomechanics) {
+          // 1. Structured AI Coach Report JSON (Rowing or Multi-Sport / Overall)
+          if (obj.schema_version && obj.summary && (obj.biomechanics || obj.sport_metrics || obj.sport)) {
             this.upsertReport(obj, true);
             // Also register featured curves into Lab if no full dataset exists
             if (Array.isArray(obj.featured_curves) && obj.featured_curves.length) {

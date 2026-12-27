@@ -1225,3 +1225,268 @@ def test_sync_wellness_fusion_and_secret_gitignore():
     for marker in ("syncWellnessDaily", "setupDailyTrigger", "personal.connectapi.garmin.com", "intervals.icu/api/v1/athlete/"):
         assert marker in gas_src
 
+
+def test_multisport_analyzer_cycling_running_swimming_and_overall(tmp_path):
+    """Verify deterministic Cycling, Running, Swimming, and Overall extractors + shared index."""
+    import importlib.util
+    import json
+
+    repo = Path(__file__).resolve().parent.parent
+    spec_ms = importlib.util.spec_from_file_location("multisport_analyzer", repo / "tools" / "multisport_analyzer.py")
+    ms = importlib.util.module_from_spec(spec_ms)
+    spec_ms.loader.exec_module(ms)
+
+    spec_ra = importlib.util.spec_from_file_location("rowing_analyzer", repo / "tools" / "rowing_analyzer.py")
+    ra = importlib.util.module_from_spec(spec_ra)
+    spec_ra.loader.exec_module(ra)
+
+    # 1. Cycling deterministic extraction (600s steady ride with slight HR drift + coasting)
+    n = 600
+    cyc_bundle = {
+        "source": "intervals.icu",
+        "activity_id": "i9001",
+        "sport": "cycling",
+        "name": "Z2 Endurance Ride",
+        "date": "2026-12-27",
+        "start_local": "2026-12-27T08:00:00",
+        "duration_sec": n,
+        "distance_m": 5400.0,
+        "ftp": 250.0,
+        "streams": {
+            "time": [float(i) for i in range(n)],
+            "distance": [i * 9.0 for i in range(n)],
+            "watts": [0.0 if i % 20 == 0 else (200.0 if i < 300 else 195.0) for i in range(n)],
+            "heartrate": [140.0 if i < 300 else 148.0 for i in range(n)],
+            "cadence": [0.0 if i % 20 == 0 else 88.0 for i in range(n)],
+            "velocity": [9.0 for _ in range(n)],
+            "altitude": [10.0 + (i * 0.05) for i in range(n)],
+        },
+        "laps": [],
+        "lengths": [],
+    }
+    cyc_rep = ms.extract_cycling_report(cyc_bundle)
+    assert cyc_rep["sport"] == "cycling"
+    assert cyc_rep["session_id"] == "20261227_CYC_i9001"
+    assert cyc_rep["sport_metrics"]["normalized_power"] > 180.0
+    assert cyc_rep["sport_metrics"]["variability_index"] >= 1.0
+    assert cyc_rep["sport_metrics"]["decoupling_pct"] > 5.0
+    assert cyc_rep["sport_metrics"]["coasting_pct"] == 5.0
+    assert len(cyc_rep["splits"]) >= 2
+    assert len(cyc_rep["time_series"]) > 10
+
+    # 2. Running deterministic extraction (2km negative split + running dynamics)
+    run_bundle = {
+        "source": "intervals+garmin",
+        "activity_id": "i9002",
+        "sport": "running",
+        "name": "Easy 2K",
+        "date": "2026-12-27",
+        "start_local": "2026-12-27T07:00:00",
+        "duration_sec": 600.0,
+        "distance_m": 2000.0,
+        "gct_ms": 242.0,
+        "vo_cm": 8.4,
+        "streams": {
+            "time": [float(i) for i in range(600)],
+            "distance": [i * (2000.0 / 600.0) for i in range(600)],
+            "velocity": [3.2 if i < 300 else 3.5 for i in range(600)],
+            "heartrate": [145.0 if i < 300 else 150.0 for i in range(600)],
+            "cadence": [178.0 for _ in range(600)],
+            "altitude": [20.0 for _ in range(600)],
+            "grade": [0.0 for _ in range(600)],
+        },
+        "laps": [
+            {"index": 1, "label": "1km", "duration_sec": 312.0, "distance_m": 1000.0, "avg_speed_ms": 3.205, "avg_hr": 145.0, "avg_cadence": 177.0},
+            {"index": 2, "label": "2km", "duration_sec": 288.0, "distance_m": 1000.0, "avg_speed_ms": 3.472, "avg_hr": 150.0, "avg_cadence": 180.0},
+        ],
+        "lengths": [],
+    }
+    run_rep = ms.extract_running_report(run_bundle)
+    assert run_rep["sport"] == "running"
+    assert run_rep["summary"]["avg_pace_str"] == "5:00"
+    assert run_rep["sport_metrics"]["gct_ms"] == 242.0
+    assert run_rep["sport_metrics"]["split_strategy"] == "negative"
+    assert run_rep["sport_metrics"]["split_fade_pct"] < -5.0
+
+    # 3. Swimming deterministic extraction (8 active 25m lengths + 2 rest lengths)
+    swim_lengths = []
+    for i in range(8):
+        swim_lengths.append({
+            "index": i + 1, "active": True, "duration_sec": 24.0 + (i // 4) * 2.0,
+            "distance_m": 25.0, "strokes": 16 + (i // 4), "stroke_type": "FREESTYLE",
+        })
+    swim_lengths.append({"index": 9, "active": False, "duration_sec": 40.0, "distance_m": 0.0, "stroke_type": "REST"})
+    swim_bundle = {
+        "source": "garmin_personal_api",
+        "activity_id": "88001",
+        "sport": "swimming",
+        "name": "Pool 200m Test",
+        "date": "2026-12-27",
+        "start_local": "2026-12-27T18:00:00",
+        "duration_sec": 200.0,
+        "elapsed_sec": 240.0,
+        "distance_m": 200.0,
+        "pool_length_m": 25.0,
+        "laps": [],
+        "lengths": swim_lengths,
+    }
+    swim_rep = ms.extract_swimming_report(swim_bundle)
+    assert swim_rep["sport"] == "swimming"
+    assert swim_rep["summary"]["avg_pace_str"] == "1:40"
+    assert swim_rep["sport_metrics"]["avg_swolf"] == 41.5
+    assert swim_rep["sport_metrics"]["swolf_drift"] == 3.0
+    assert swim_rep["sport_metrics"]["swim_rest_density_pct"] == 83.3
+    assert swim_rep["sport_metrics"]["stroke_types"]["FREESTYLE"] == 8
+
+    # 4. Overall cross-sport extraction
+    ctx_file = tmp_path / "wellness_context.json"
+    base_file = tmp_path / "wellness_baseline.json"
+    ctx_file.write_text(json.dumps({
+        "daily_wellness": [
+            {"date": "2026-12-26", "ctl": 42.0, "atl": 48.0, "tsb": -6.0, "rhr": 52.0, "hrv": 64.0, "sleep_h": 7.5, "body_battery_high": 82, "steps": 9000},
+            {"date": "2026-12-27", "ctl": 44.0, "atl": 52.0, "tsb": -8.0, "rhr": 53.0, "hrv": 61.0, "sleep_h": 7.2, "body_battery_high": 78, "steps": 8400},
+        ],
+        "recent_activities": [
+            {"id": "1", "source": "intervals.icu", "date": "2026-12-26", "type": "Rowing", "moving_min": 30.0, "distance_m": 6000, "load": 45, "calories": 350, "avg_hr": 140},
+            {"id": "2", "source": "intervals.icu", "date": "2026-12-26", "type": "Ride", "moving_min": 60.0, "distance_m": 28000, "load": 62, "calories": 580, "avg_hr": 138},
+            {"id": "3", "source": "intervals.icu", "date": "2026-12-27", "type": "Run", "moving_min": 40.0, "distance_m": 8000, "load": 54, "calories": 480, "avg_hr": 148},
+            {"id": "4", "source": "garmin_personal_api", "date": "2026-12-27", "type": "lap_swimming", "moving_min": 30.0, "distance_m": 1500, "load": 35, "calories": 310, "avg_hr": 132},
+        ],
+        "current_readiness": {"fatigue_alerts": []},
+    }), encoding="utf-8")
+    base_file.write_text(json.dumps({
+        "windows": {"90d": {"rhr": {"avg": 51.0}, "hrv": {"avg": 65.0}}}
+    }), encoding="utf-8")
+    ov_rep = ms.extract_overall_report(days=7, context_path=ctx_file, baseline_path=base_file, history_path=tmp_path / "none.json")
+    assert ov_rep["sport"] == "overall"
+    assert ov_rep["summary"]["total_sessions"] == 4
+    assert ov_rep["sport_metrics"]["sport_count"] == 4
+    assert ov_rep["sport_metrics"]["rhr_vs_90d"] == 1.5
+    assert ov_rep["sport_metrics"]["hrv_vs_90d"] == -2.5
+
+    # 5. Shared rebuild_index handles legacy rowing (no 'sport' field) + all 4 new report types
+    rep_dir = tmp_path / "reports"
+    rep_dir.mkdir()
+    legacy_row = {"schema_version": "1.0", "session_id": "20261225_ROW", "date": "2026-12-25", "summary": {"distance_m": 5000, "avg_watts": 150}, "biomechanics": {"smooth_rate_pct": 88.0}, "scores_baseline": {"overall": 85}}
+    (rep_dir / "report_20261225_ROW.json").write_text(json.dumps(legacy_row), encoding="utf-8")
+    for rep in (cyc_rep, run_rep, swim_rep, ov_rep):
+        (rep_dir / f"report_{rep['session_id']}.json").write_text(json.dumps(rep), encoding="utf-8")
+    idx = ra.rebuild_index(rep_dir)
+    assert idx["count"] == 5
+    sports_in_idx = {e["sport"] for e in idx["reports"]}
+    assert sports_in_idx == {"rowing", "cycling", "running", "swimming", "overall"}
+    assert (rep_dir / "reports_bundle.js").exists()
+
+
+def test_multisport_fit_binary_parser(tmp_path):
+    """Verify zero-dependency stdlib binary .FIT parser decodes session + length messages."""
+    import importlib.util
+
+    repo = Path(__file__).resolve().parent.parent
+    spec_ms = importlib.util.spec_from_file_location("multisport_analyzer", repo / "tools" / "multisport_analyzer.py")
+    ms = importlib.util.module_from_spec(spec_ms)
+    spec_ms.loader.exec_module(ms)
+
+    # Build a minimal valid little-endian .FIT file containing Session (18) + 2 Swim Lengths (101)
+    payload = bytearray()
+    # Definition local 0 -> global 18 (session): sport(5,enum), elapsed(7,u32), timer(8,u32), dist(9,u32), pool_len(44,u16)
+    payload += bytes([0x40, 0x00, 0x00]) + struct.pack("<H", 18) + bytes([5])
+    payload += bytes([5, 1, 0x00, 7, 4, 0x86, 8, 4, 0x86, 9, 4, 0x86, 44, 2, 0x84])
+    # Data local 0: sport=5(swim), elapsed=60000ms, timer=50000ms, dist=5000cm(50m), pool_len=2500cm(25m)
+    payload += bytes([0x00, 5]) + struct.pack("<IIIH", 60000, 50000, 5000, 2500)
+
+    # Definition local 1 -> global 101 (length): timer(4,u32), strokes(5,u16), stroke_type(7,enum), length_type(12,enum)
+    payload += bytes([0x41, 0x00, 0x00]) + struct.pack("<H", 101) + bytes([4])
+    payload += bytes([4, 4, 0x86, 5, 2, 0x84, 7, 1, 0x00, 12, 1, 0x00])
+    # Two active 25m lengths (25s + 15 strokes each -> SWOLF 40)
+    for _ in range(2):
+        payload += bytes([0x01]) + struct.pack("<IHBB", 25000, 15, 0, 1)
+
+    hdr = struct.pack("<BBHI4sH", 14, 0x20, 2100, len(payload), b".FIT", 0)
+    fit_path = tmp_path / "synthetic_swim.fit"
+    fit_path.write_bytes(hdr + bytes(payload) + b"\x00\x00")
+
+    bundle = ms.parse_fit_file(fit_path)
+    assert bundle["sport"] == "swimming"
+    assert bundle["distance_m"] == 50.0
+    assert bundle["pool_length_m"] == 25.0
+    assert len(bundle["lengths"]) == 2
+    rep = ms.extract_swimming_report(bundle)
+    assert rep["sport_metrics"]["avg_swolf"] == 40.0
+    assert rep["sport_metrics"]["active_lengths"] == 2
+
+
+def test_multisport_skills_and_studio_ui_markers():
+    """Verify all 5 coach skills and PF550_Z Studio multi-sport coach UI markers exist."""
+    repo = Path(__file__).resolve().parent.parent
+    skills = [
+        "rowing-coach-analysis",
+        "cycling-coach-analysis",
+        "running-coach-analysis",
+        "swimming-coach-analysis",
+        "endurance-overall-coach",
+    ]
+    for sk in skills:
+        p = repo / ".agents" / "skills" / sk / "SKILL.md"
+        assert p.exists(), f"Missing skill {sk}"
+        txt = p.read_text(encoding="utf-8")
+        assert '"standard"' in txt and '"strict"' in txt
+
+    html = (repo / "tools" / "pf550_studio.html").read_text(encoding="utf-8")
+    for marker in ("sportFilterBar", "cntSportCycling", "cntSportRunning", "cntSportSwimming", "cntSportOverall", "multisportExtraPanels"):
+        assert marker in html
+
+    js = (repo / "tools" / "studio" / "coach_view.js").read_text(encoding="utf-8")
+    for marker in ("SPORT_META", "cycling", "running", "swimming", "overall", "renderMultisportDiagnostics"):
+        assert marker in js
+
+
+def test_gdrive_private_coach_and_pages_sync_architecture(tmp_path):
+    """Verify GitHub Pages minimal BLE downloader + Google Drive private GAS Coach + report mirror."""
+    import importlib.util
+    import json
+
+    repo = Path(__file__).resolve().parent.parent
+
+    # 1. GitHub Pages minimal nRF52840 log downloader (no personal coach_reports bundle)
+    sync_html = (repo / "tools" / "pf550_sync.html").read_text(encoding="utf-8")
+    for marker in ("7bc45900-23e8-4a1c-9f20-50463535305a", "COACH_DPCM2_LUT", "crc32Ieee", "uploadToDrive", "previewCanvas"):
+        assert marker in sync_html
+    assert "reports_bundle.js" not in sync_html
+
+    pages_yml = (repo / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
+    assert "tools/pf550_sync.html" in pages_yml
+    assert "_site/index.html" in pages_yml
+    assert "pf550_studio.html" not in pages_yml
+
+    # 2. Private Google Drive / Apps Script Coach backend + UI + write-only upload bridge
+    gas_src = (repo / "tools" / "gas_wellness_sync.gs").read_text(encoding="utf-8")
+    for marker in ("function doGet", "getCoachBootstrap", "syncWellnessNow", "uploadRowingLog", "runCloudGeminiReview", "DEFAULT_COACH_REPORTS_FOLDER"):
+        assert marker in gas_src
+
+    gas_ui = (repo / "tools" / "gas_coach_ui.html").read_text(encoding="utf-8")
+    for marker in ("google.script.run", "getCoachBootstrap", "readinessBar", "cycling", "running", "swimming", "overall", "btnEdStrict"):
+        assert marker in gas_ui
+
+    gas_up = (repo / "tools" / "gas_log_upload.gs").read_text(encoding="utf-8")
+    for marker in ("function doPost", "UPLOAD_TOKEN", "MAX_UPLOAD_BYTES", "safeEqual_", "write-only"):
+        assert marker in gas_up
+
+    # 3. Local-to-Drive report mirror helper
+    spec_ra = importlib.util.spec_from_file_location("rowing_analyzer", repo / "tools" / "rowing_analyzer.py")
+    ra = importlib.util.module_from_spec(spec_ra)
+    spec_ra.loader.exec_module(ra)
+
+    src_dir = tmp_path / "local_reports"
+    dst_dir = tmp_path / "gdrive_reports"
+    src_dir.mkdir()
+    sample = {"schema_version": "1.0", "session_id": "20261227_TEST", "date": "2026-12-27", "summary": {"distance_m": 2000}}
+    (src_dir / "report_20261227_TEST.json").write_text(json.dumps(sample), encoding="utf-8")
+    ra.rebuild_index(src_dir)
+    copied = ra.mirror_reports_to_dir(src_dir, dst_dir)
+    assert copied == 1
+    assert (dst_dir / "report_20261227_TEST.json").exists()
+    assert (dst_dir / "reports_index.json").exists()
+
+
+

@@ -516,6 +516,65 @@
   .fw-cell .k { font-size: 11px; color: var(--muted); }
   .fw-cell .v { font-size: 14px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
 
+  /* Multi-Sport Filter Bar & Diagnostics */
+  .sport-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 9px;
+    padding: 6px 8px;
+    background: rgba(11, 18, 30, 0.85);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .sport-chip {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--muted);
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: 0.14s ease;
+  }
+  .sport-chip:hover { color: var(--text); background: rgba(148, 163, 184, 0.1); }
+  .sport-chip.active {
+    background: rgba(56, 189, 248, 0.18);
+    border-color: rgba(56, 189, 248, 0.55);
+    color: #e0f2fe;
+  }
+  .sport-chip .cnt {
+    font-size: 10.5px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.72);
+    color: #cbd5e1;
+    font-variant-numeric: tabular-nums;
+  }
+  .sport-tag {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .sport-tag.rowing { color: #7dd3fc; background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.4); }
+  .sport-tag.cycling { color: #fde68a; background: rgba(251, 191, 36, 0.14); border-color: rgba(251, 191, 36, 0.4); }
+  .sport-tag.running { color: #86efac; background: rgba(52, 211, 153, 0.14); border-color: rgba(52, 211, 153, 0.4); }
+  .sport-tag.swimming { color: #67e8f9; background: rgba(6, 182, 212, 0.16); border-color: rgba(34, 211, 238, 0.45); }
+  .sport-tag.overall { color: #ddd6fe; background: rgba(167, 139, 250, 0.16); border-color: rgba(167, 139, 250, 0.45); }
+  .zone-bars { display: flex; flex-direction: column; gap: 7px; }
+  .zone-row { display: grid; grid-template-columns: 112px 1fr 56px; align-items: center; gap: 8px; font-size: 12px; }
+  .alert-stack { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
   /* Workflow Guide Panel inside AI Coach */
   .guide-card {
     background: linear-gradient(135deg, rgba(16, 26, 42, 0.96), rgba(14, 21, 35, 0.96));
@@ -986,56 +1045,64 @@
 </section>
 
 <!-- ====================================================================== -->
-<!-- TAB 3: AI ROWING COACH & TRENDS (🏆 AI 复盘教练)                         -->
+<!-- TAB 3: MULTI-SPORT AI COACH & TRENDS (🏆 AI 复盘教练)                    -->
 <!-- ====================================================================== -->
 <section id="viewCoach" class="view-root hidden">
   <div style="max-width:1720px; margin:0 auto; padding:12px 16px 0;">
     <div class="action-strip">
       <div class="action-group">
-        <button class="active-tab" id="btnViewSession">📋 单场深度复盘</button>
-        <button id="btnViewTrends">📈 多场历史趋势</button>
-        <span class="pill info" id="badgeCount">已加载 0 场训练</span>
+        <button class="active-tab" id="btnViewSession">📋 单场/周期复盘</button>
+        <button id="btnViewTrends">📈 历史趋势对比</button>
+        <span class="pill info" id="badgeCount">已加载 0 场报告</span>
       </div>
       <div class="action-group">
-        <button id="btnToggleGuide" class="active-pill" title="展开或收起「导出 → Google Drive → AI 分析 → 反传看板」完整操作流程">📖 AI 复盘操作说明</button>
+        <button id="btnToggleGuide" class="active-pill" title="展开或收起全项目 AI 复盘操作流程">📖 AI 复盘操作说明</button>
         <button class="primary" id="btnOpenGemini" title="可选：在浏览器端直调 Gemini API 现场生成结构化复盘报告">⚡ 网页直调 Gemini 分析</button>
         <button id="btnImportReport">📂 导入报告 JSON</button>
         <button id="btnExportReport">💾 导出当前报告</button>
       </div>
     </div>
 
-    <!-- Step-by-Step Workflow Guide Card (User Requirement #2) -->
+    <!-- Multi-Sport Filter Bar -->
+    <div class="sport-filter-bar" id="sportFilterBar" role="tablist" aria-label="按运动项目筛选">
+      <button class="sport-chip active" data-sport="all">🌐 全部 <span class="cnt" id="cntSportAll">0</span></button>
+      <button class="sport-chip" data-sport="rowing">🚣 划船 <span class="cnt" id="cntSportRowing">0</span></button>
+      <button class="sport-chip" data-sport="cycling">🚴 骑行 <span class="cnt" id="cntSportCycling">0</span></button>
+      <button class="sport-chip" data-sport="running">🏃 跑步 <span class="cnt" id="cntSportRunning">0</span></button>
+      <button class="sport-chip" data-sport="swimming">🏊 游泳 <span class="cnt" id="cntSportSwimming">0</span></button>
+      <button class="sport-chip" data-sport="overall">🧭 综合复盘 <span class="cnt" id="cntSportOverall">0</span></button>
+    </div>
+
+    <!-- Step-by-Step Workflow Guide Card -->
     <div class="guide-card" id="coachGuideCard" style="margin-top:10px;">
       <div class="card-title" style="margin-bottom:4px;">
-        <span style="color:#6ee7b7;">📖 AI 复盘全流程操作说明（采集 → Google Drive → AI 深度分析 → 反传看板）</span>
+        <span style="color:#6ee7b7;">📖 全项耐力 AI 复盘操作说明（划船 / 骑行 / 跑步 / 游泳 / 跨项综合总教练）</span>
         <button id="btnHideGuide" style="padding:2px 8px; font-size:11px;">收起</button>
       </div>
       <div class="guide-steps">
         <div class="guide-step">
-          <h4><span class="pill ok">步骤 1</span> 获取并整理原始日志</h4>
+          <h4><span class="pill ok">🚣 划船</span> 无线拉取与力曲线</h4>
           <ul>
-            <li><b>脱离 PC 无线拉取（推荐）</b>：切到 <b>📡 设备与日志采集</b> 连接 <code>PF550-Sync</code> 拉取后点「💾 导出原始 JSON」（得到 <code>pf550_ble_*.json</code>，已内置每桨心率与固件指标）；或命令行执行 <code>.\tools\dev.ps1 pull -Ble</code>（自动存入 <code>logs\pulled\</code>）。</li>
-            <li><b>PC 串口实时录制</b>：训练后在「📡 设备与日志采集」同时导出 <code>pf550_curves_*.json</code> + <code>pf550_serial_*.log</code>（需成对提供，<code>.log</code> 含心率与硬件健康日志）。</li>
-          </ul>
-        </div>
-        <div class="guide-step">
-          <h4><span class="pill info">步骤 2</span> 放到 Google Drive 归档目录</h4>
-          <p>将上述原始文件放到统一中转目录：</p>
-          <p><code>G:\我的云端硬盘\中转\划船机\</code></p>
-          <ul>
-            <li>无线拉取场次放 1 个 <code>pf550_ble_*.json</code>（或 <code>pf550_board_*.json</code>）即可；</li>
-            <li>串口录制场次放 <code>pf550_curves_*.json</code> + 同时间段 <code>pf550_serial_*.log</code>（<code>.csv</code> 可放可不放）。</li>
+            <li>切到 <b>📡 设备与日志采集</b> 连 <code>PF550-Sync</code> 导出 <code>pf550_ble_*.json</code> 放入 <code>G:\我的云端硬盘\中转\划船机\</code>，或执行 <code>.\tools\dev.ps1 pull -Ble</code>。</li>
+            <li>对 Antigravity 说「<b>分析最新划船日志</b>」，自动产出双版本点评并更新看板。</li>
           </ul>
           <div class="copy-row">
             <button id="btnCopyGdrivePath" style="padding:3px 8px; font-size:11px;">📋 复制网盘路径</button>
-            <button id="btnCopyAgyPrompt" style="padding:3px 8px; font-size:11px;">📋 复制分析指令</button>
+            <button id="btnCopyAgyPrompt" style="padding:3px 8px; font-size:11px;">📋 复制划船指令</button>
           </div>
         </div>
         <div class="guide-step">
-          <h4><span class="pill warn">步骤 3</span> 分析结果如何反传回本看板</h4>
+          <h4><span class="pill info">🚴🏃🏊 骑行/跑步/游泳</span> API 直连或 .FIT</h4>
           <ul>
-            <li><b>方式 A · Antigravity 自动回写（推荐）</b>：在对话中说「<b>分析最新的划船日志</b>」，Agent 会调用 <code>rowing_analyzer.py</code> 计算指标、生成深度教练点评，并自动写入 <code>tools/coach_reports/report_*.json</code> 及重建 <code>reports_bundle.js</code> —— <b>刷新本页即可直接看到新报告</b>。</li>
-            <li><b>方式 B · 手动反传 JSON</b>：若由外部 Gemini / 其他会话生成了 <code>report_*.json</code>，直接<b>拖入本页任意位置</b>或点右上角「📂 导入报告 JSON」即刻渲染；也可点「⚡ 网页直调 Gemini 分析」现场生成并导出归档到 <code>tools/coach_reports/</code>。</li>
+            <li><b>零手工导出（推荐）</b>：已直连 Intervals.icu + Garmin Personal API！直接对 Antigravity 说「<b>分析我最新的骑行 / 跑步 / 游泳</b>」或命令行运行 <code>.\tools\dev.ps1 sport-extract -Sport cycling|running|swimming -Latest</code>。</li>
+            <li><b>本地 .FIT 文件</b>：也支持 <code>-FitFile xxx.fit</code> 零依赖离线解析（含游泳分趟 SWOLF 与跑步动力学）。</li>
+          </ul>
+        </div>
+        <div class="guide-step">
+          <h4><span class="pill warn">🧭 跨项综合复盘</span> 周期负荷与排课</h4>
+          <ul>
+            <li>对 Antigravity 说「<b>帮我做一次近 14 天整体耐力复盘</b>」（或运行 <code>.\tools\dev.ps1 sport-overall -Days 14</code>），自动汇总四项训练量、<code>CTL/ATL/TSB</code>、HRV/睡眠/Body Battery 并给出下周防过训排课。</li>
+            <li>所有报告均支持 <b>💬 常规版 / 🔥 严肃版</b> 双视角切换，并可拖拽 JSON 到本页即时导入。</li>
           </ul>
         </div>
       </div>
@@ -1046,7 +1113,7 @@
     <aside class="sidebar">
       <div class="card" style="padding:12px;">
         <div class="card-title">
-          <span>训练记录库</span>
+          <span id="sidebarListTitle">训练记录库</span>
           <span class="muted" style="font-weight:400;">点击切换</span>
         </div>
         <div class="session-list" id="sessionList">
@@ -1060,12 +1127,12 @@
       <section id="trendsView" class="hidden">
         <div class="card" style="margin-bottom:12px;">
           <div class="card-title">
-            <span>多场训练进步趋势（按时间先后）</span>
-            <div class="ctrl-row" style="margin:0;">
-              <label><input type="checkbox" id="chkTrWatts" checked><span class="dot" style="background:var(--accent)"></span>均功率 (W)</label>
-              <label><input type="checkbox" id="chkTrSmooth" checked><span class="dot" style="background:var(--emerald)"></span>光滑单峰率 (%)</label>
-              <label><input type="checkbox" id="chkTrScore" checked><span class="dot" style="background:var(--amber)"></span>AI 评分</label>
-              <label><input type="checkbox" id="chkTrEff"><span class="dot" style="background:var(--violet)"></span>效率 W/bpm ×100</label>
+            <span id="trendChartTitle">多场训练进步趋势（按时间先后）</span>
+            <div class="ctrl-row" id="trendLegend" style="margin:0;">
+              <label><input type="checkbox" id="chkTrWatts" checked><span class="dot" style="background:var(--accent)"></span><span id="lblTr1">均功率 (W)</span></label>
+              <label><input type="checkbox" id="chkTrSmooth" checked><span class="dot" style="background:var(--emerald)"></span><span id="lblTr2">光滑单峰率 (%)</span></label>
+              <label><input type="checkbox" id="chkTrScore" checked><span class="dot" style="background:var(--amber)"></span><span id="lblTr3">AI 评分</span></label>
+              <label><input type="checkbox" id="chkTrEff"><span class="dot" style="background:var(--violet)"></span><span id="lblTr4">效率 W/bpm ×100</span></label>
             </div>
           </div>
           <div class="canvas-box"><canvas id="trendCanvas"></canvas></div>
@@ -1074,7 +1141,7 @@
           <div class="card-title"><span>历次训练对比总表</span></div>
           <div class="table-wrap">
             <table>
-              <thead>
+              <thead id="trendTableHead">
                 <tr><th>日期时间</th><th>距离</th><th>时长</th><th>均配速</th><th>均功率</th><th>均桨频</th><th>均心率</th><th>W/bpm</th><th>光滑率</th><th>凹陷均位</th><th>AI评分</th><th>硬件状态</th></tr>
               </thead>
               <tbody id="trendTableBody"></tbody>
@@ -1104,12 +1171,13 @@
             </div>
             <div>
               <div style="display:flex; flex-wrap:wrap; align-items:center; gap:7px; margin-bottom:5px;">
+                <span class="sport-tag rowing" id="heroSportTag">🚣 划船</span>
                 <span class="pill info" id="heroEngine">AGY Coach</span>
                 <span class="pill" id="heroMeta">—</span>
                 <span class="pill ok" id="heroFwPill">硬件正常</span>
               </div>
-              <h2 class="hero-title" id="heroHeadline">请选择或导入一场划船分析报告</h2>
-              <p class="hero-summary" id="heroSummary">在「📡 设备与日志采集」拉取离线记录，或在 Antigravity 中说「分析最新划船日志」即可生成深度点评。</p>
+              <h2 class="hero-title" id="heroHeadline">请选择或导入一场训练复盘报告</h2>
+              <p class="hero-summary" id="heroSummary">支持划船、骑行、跑步、游泳专项复盘以及跨项整体耐力与恢复周期复盘。</p>
             </div>
             <div class="subscores-box" id="subscoresBox"></div>
           </div>
@@ -1124,12 +1192,12 @@
 
         <div class="card">
           <div class="card-title">
-            <span>全程逐桨趋势（功率 / 心率 / 桨频 / 凹陷深度）</span>
-            <div class="ctrl-row" style="margin:0;">
-              <label><input type="checkbox" id="chkPgW" checked><span class="dot" style="background:var(--accent)"></span>功率 W</label>
-              <label><input type="checkbox" id="chkPgHr" checked><span class="dot" style="background:var(--coral)"></span>心率 bpm</label>
-              <label><input type="checkbox" id="chkPgSpm" checked><span class="dot" style="background:var(--emerald)"></span>桨频 spm</label>
-              <label><input type="checkbox" id="chkPgDip" checked><span class="dot" style="background:var(--amber)"></span>凹陷 %</label>
+            <span id="progChartTitle">全程逐桨趋势（功率 / 心率 / 桨频 / 凹陷深度）</span>
+            <div class="ctrl-row" id="progChartLegend" style="margin:0;">
+              <label><input type="checkbox" id="chkPgW" checked><span class="dot" style="background:var(--accent)"></span><span id="lblPg1">功率 W</span></label>
+              <label><input type="checkbox" id="chkPgHr" checked><span class="dot" style="background:var(--coral)"></span><span id="lblPg2">心率 bpm</span></label>
+              <label><input type="checkbox" id="chkPgSpm" checked><span class="dot" style="background:var(--emerald)"></span><span id="lblPg3">桨频 spm</span></label>
+              <label><input type="checkbox" id="chkPgDip" checked><span class="dot" style="background:var(--amber)"></span><span id="lblPg4">凹陷 %</span></label>
             </div>
           </div>
           <div class="canvas-box">
@@ -1140,12 +1208,12 @@
 
         <div class="card">
           <div class="card-title">
-            <span>分段节奏与有氧效率分析</span>
+            <span id="splitCardTitle">分段节奏与有氧效率分析</span>
             <span class="muted" id="splitSubInfo" style="font-weight:400;"></span>
           </div>
           <div class="table-wrap">
             <table>
-              <thead>
+              <thead id="splitsHead">
                 <tr><th>分段</th><th>桨数</th><th>均桨频</th><th>均功率</th><th>均配速</th><th>均心率</th><th>效率 W/bpm</th><th>平均峰值力</th><th>峰均比</th><th>峰值位置</th><th>凹陷桨占比</th><th>中段 RMS</th></tr>
               </thead>
               <tbody id="splitsBody"></tbody>
@@ -1154,42 +1222,60 @@
           <div class="insight-callout hidden" id="splitInsightBox"></div>
         </div>
 
-        <div class="split-2">
-          <div class="card">
-            <div class="card-title">
-              <span>典范光滑桨 vs 问题凹陷桨（或插值桨）叠图</span>
-              <div style="display:flex; align-items:center; gap:6px;">
-                <span class="muted" id="cmpSubtitle" style="font-weight:400;"></span>
-                <button id="btnInspectIssueInLab" style="padding:2px 8px; font-size:11px;" title="跳转到「🔬 力曲线实验室」放大查看当前对比桨">🔬 在实验室精查</button>
+        <!-- Rowing-Only Deep Biomechanics & Firmware Cards -->
+        <div id="rowingOnlyPanels" style="display:flex; flex-direction:column; gap:12px;">
+          <div class="split-2">
+            <div class="card">
+              <div class="card-title">
+                <span>典范光滑桨 vs 问题凹陷桨（或插值桨）叠图</span>
+                <div style="display:flex; align-items:center; gap:6px;">
+                  <span class="muted" id="cmpSubtitle" style="font-weight:400;"></span>
+                  <button id="btnInspectIssueInLab" style="padding:2px 8px; font-size:11px;" title="跳转到「🔬 力曲线实验室」放大查看当前对比桨">🔬 在实验室精查</button>
+                </div>
               </div>
+              <div class="ctrl-row" style="margin-bottom:9px;">
+                <span>绿色典范:</span><select id="selExemplar"></select>
+                <span>红/蓝对比:</span><select id="selIssue"></select>
+                <label title="叠加经典圆拱单峰理想基准曲线"><input type="checkbox" id="chkCmpIdeal"><span class="dot" style="background:var(--ideal)"></span>理想基准</label>
+                <label><input type="checkbox" id="chkCmpErg">ErgData比例</label>
+                <label><input type="checkbox" id="chkCmpTop50">顶段放大(50%~100%)</label>
+              </div>
+              <div class="canvas-box" id="cmpCanvasBox"><canvas id="compareCanvas"></canvas></div>
             </div>
-            <div class="ctrl-row" style="margin-bottom:9px;">
-              <span>绿色典范:</span><select id="selExemplar"></select>
-              <span>红/蓝对比:</span><select id="selIssue"></select>
-              <label title="叠加经典圆拱单峰理想基准曲线"><input type="checkbox" id="chkCmpIdeal"><span class="dot" style="background:var(--ideal)"></span>理想基准</label>
-              <label><input type="checkbox" id="chkCmpErg">ErgData比例</label>
-              <label><input type="checkbox" id="chkCmpTop50">顶段放大(50%~100%)</label>
+
+            <div class="card">
+              <div class="card-title">
+                <span>凹陷发生位置分布（拉桨行程 0%–100%）</span>
+                <span class="pill warn" id="dipPeakZone">—</span>
+              </div>
+              <div class="canvas-box"><canvas id="histCanvas"></canvas></div>
+              <div class="insight-callout" id="bioInsightBox" style="margin-top:10px;">—</div>
             </div>
-            <div class="canvas-box" id="cmpCanvasBox"><canvas id="compareCanvas"></canvas></div>
           </div>
 
           <div class="card">
             <div class="card-title">
-              <span>凹陷发生位置分布（拉桨行程 0%–100%）</span>
-              <span class="pill warn" id="dipPeakZone">—</span>
+              <span>PF550_Z 固件与蓝牙链路健康审计</span>
+              <span class="pill ok" id="fwHealthBadge">—</span>
             </div>
-            <div class="canvas-box"><canvas id="histCanvas"></canvas></div>
-            <div class="insight-callout" id="bioInsightBox" style="margin-top:10px;">—</div>
+            <div class="fw-grid" id="fwGrid"></div>
+            <div class="insight-callout hidden" id="fwInsightBox"></div>
           </div>
         </div>
 
-        <div class="card">
-          <div class="card-title">
-            <span>PF550_Z 固件与蓝牙链路健康审计</span>
-            <span class="pill ok" id="fwHealthBadge">—</span>
+        <!-- Non-Rowing Multi-Sport Diagnostics & Zone Distribution -->
+        <div id="multisportExtraPanels" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
+          <div class="card" id="sportDiagCard">
+            <div class="card-title">
+              <span id="sportDiagTitle">专项技术与区间分布诊断</span>
+              <span class="pill info" id="sportDiagBadge">—</span>
+            </div>
+            <div class="split-2">
+              <div id="sportDiagLeft"></div>
+              <div id="sportDiagRight"></div>
+            </div>
+            <div class="insight-callout hidden" id="sportTechInsightBox"></div>
           </div>
-          <div class="fw-grid" id="fwGrid"></div>
-          <div class="insight-callout hidden" id="fwInsightBox"></div>
         </div>
       </section>
     </main>
@@ -1251,10 +1337,10 @@
 </div>
 
 <!-- Offline bundle fallback so file:// also loads archived reports -->
-<script src="coach_reports/reports_bundle.js?v=20261227d" onerror="void 0"></script>
-<script src="studio/store.js?v=20261227d"></script>
-<script src="studio/curve_lab.js?v=20261227d"></script>
-<script src="studio/coach_view.js?v=20261227d"></script>
-<script src="studio/device_sync.js?v=20261227d"></script>
+<script src="coach_reports/reports_bundle.js?v=20261227e" onerror="void 0"></script>
+<script src="studio/store.js?v=20261227e"></script>
+<script src="studio/curve_lab.js?v=20261227e"></script>
+<script src="studio/coach_view.js?v=20261227e"></script>
+<script src="studio/device_sync.js?v=20261227e"></script>
 </body>
 </html>

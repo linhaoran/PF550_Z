@@ -1,0 +1,1288 @@
+{
+  "schema_version": "2.0",
+  "sport": "cycling",
+  "sport_label": "骑行 Cycling",
+  "session_id": "20261221_CYC_i225600816",
+  "date": "2026-12-21",
+  "time_range": "05:40",
+  "activity_name": "室内骑行",
+  "data_source": "intervals+garmin",
+  "exported_at": "2026-12-27T12:12:46",
+  "summary": {
+    "distance_m": 16661,
+    "distance_km": 16.66,
+    "duration_sec": 1670.0,
+    "duration_str": "27:50",
+    "calories": 340,
+    "avg_watts": 178.0,
+    "max_watts": 243.0,
+    "normalized_power": 179.0,
+    "avg_speed_kmh": 35.9,
+    "max_speed_kmh": 39.8,
+    "avg_hr": 147.0,
+    "max_hr": 156,
+    "avg_cadence": 96.5,
+    "training_load": 27.0
+  },
+  "sport_metrics": {
+    "normalized_power": 179.0,
+    "variability_index": 1.006,
+    "intensity_factor": 0.768,
+    "tss": 27.0,
+    "ftp": 233.0,
+    "ef": 1.22,
+    "decoupling_pct": 5.57,
+    "avg_cadence": 96.5,
+    "max_cadence": 108.0,
+    "cadence_std": 7.3,
+    "coasting_pct": 0.5,
+    "elevation_gain_m": null,
+    "lr_balance": null,
+    "hr_zone_pcts": [
+      8.0,
+      56.3,
+      35.6,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "power_zone_pcts": []
+  },
+  "splits": [
+    {
+      "label": "RECOVERY",
+      "distance_km": 0.5,
+      "duration_str": "0:57",
+      "avg_speed_kmh": 31.5,
+      "avg_watts": 159.0,
+      "np": 133.0,
+      "vi": 0.84,
+      "avg_hr": 128.0,
+      "ef": 1.04,
+      "avg_cadence": 82.1,
+      "elevation_gain_m": null
+    },
+    {
+      "label": "WORK",
+      "distance_km": 9.37,
+      "duration_str": "15:43",
+      "avg_speed_kmh": 35.8,
+      "avg_watts": 181.0,
+      "np": 181.0,
+      "vi": 1.0,
+      "avg_hr": 145.0,
+      "ef": 1.25,
+      "avg_cadence": 95.5,
+      "elevation_gain_m": null
+    },
+    {
+      "label": "RECOVERY",
+      "distance_km": 0.2,
+      "duration_str": "0:19",
+      "avg_speed_kmh": 37.2,
+      "avg_watts": 181.0,
+      "np": 180.0,
+      "vi": 0.99,
+      "avg_hr": 147.0,
+      "ef": 1.22,
+      "avg_cadence": 100.3,
+      "elevation_gain_m": null
+    },
+    {
+      "label": "WORK",
+      "distance_km": 5.95,
+      "duration_str": "9:40",
+      "avg_speed_kmh": 36.9,
+      "avg_watts": 181.0,
+      "np": 182.0,
+      "vi": 1.01,
+      "avg_hr": 150.0,
+      "ef": 1.21,
+      "avg_cadence": 99.2,
+      "elevation_gain_m": null
+    },
+    {
+      "label": "RECOVERY",
+      "distance_km": 0.64,
+      "duration_str": "1:11",
+      "avg_speed_kmh": 32.4,
+      "avg_watts": 103.0,
+      "np": 134.0,
+      "vi": 1.3,
+      "avg_hr": 144.0,
+      "ef": 0.93,
+      "avg_cadence": 75.3,
+      "elevation_gain_m": null
+    }
+  ],
+  "time_series": [
+    {
+      "t_min": 0.0,
+      "d_km": 0.01,
+      "w": 157,
+      "hr": 128,
+      "cad": 88,
+      "spd": 33.0,
+      "elev": null
+    },
+    {
+      "t_min": 0.2,
+      "d_km": 0.13,
+      "w": 151,
+      "hr": 131,
+      "cad": 87,
+      "spd": 31.5,
+      "elev": null
+    },
+    {
+      "t_min": 0.5,
+      "d_km": 0.26,
+      "w": 160,
+      "hr": 127,
+      "cad": 85,
+      "spd": 31.8,
+      "elev": null
+    },
+    {
+      "t_min": 0.7,
+      "d_km": 0.38,
+      "w": 164,
+      "hr": 127,
+      "cad": 85,
+      "spd": 31.4,
+      "elev": null
+    },
+    {
+      "t_min": 0.9,
+      "d_km": 0.5,
+      "w": 168,
+      "hr": 129,
+      "cad": 84,
+      "spd": 31.4,
+      "elev": null
+    },
+    {
+      "t_min": 1.2,
+      "d_km": 0.63,
+      "w": 173,
+      "hr": 132,
+      "cad": 88,
+      "spd": 33.0,
+      "elev": null
+    },
+    {
+      "t_min": 1.4,
+      "d_km": 0.75,
+      "w": 175,
+      "hr": 132,
+      "cad": 89,
+      "spd": 32.5,
+      "elev": null
+    },
+    {
+      "t_min": 1.6,
+      "d_km": 0.84,
+      "w": 181,
+      "hr": 133,
+      "cad": 86,
+      "spd": 31.5,
+      "elev": null
+    },
+    {
+      "t_min": 1.9,
+      "d_km": 0.96,
+      "w": 179,
+      "hr": 132,
+      "cad": 87,
+      "spd": 32.5,
+      "elev": null
+    },
+    {
+      "t_min": 2.1,
+      "d_km": 1.09,
+      "w": 180,
+      "hr": 132,
+      "cad": 87,
+      "spd": 30.9,
+      "elev": null
+    },
+    {
+      "t_min": 2.3,
+      "d_km": 1.21,
+      "w": 181,
+      "hr": 139,
+      "cad": 88,
+      "spd": 32.5,
+      "elev": null
+    },
+    {
+      "t_min": 2.6,
+      "d_km": 1.34,
+      "w": 181,
+      "hr": 143,
+      "cad": 86,
+      "spd": 32.2,
+      "elev": null
+    },
+    {
+      "t_min": 2.8,
+      "d_km": 1.45,
+      "w": 182,
+      "hr": 144,
+      "cad": 87,
+      "spd": 32.8,
+      "elev": null
+    },
+    {
+      "t_min": 3.0,
+      "d_km": 1.58,
+      "w": 182,
+      "hr": 140,
+      "cad": 90,
+      "spd": 33.6,
+      "elev": null
+    },
+    {
+      "t_min": 3.3,
+      "d_km": 1.71,
+      "w": 181,
+      "hr": 141,
+      "cad": 91,
+      "spd": 33.5,
+      "elev": null
+    },
+    {
+      "t_min": 3.5,
+      "d_km": 1.85,
+      "w": 182,
+      "hr": 139,
+      "cad": 90,
+      "spd": 33.3,
+      "elev": null
+    },
+    {
+      "t_min": 3.8,
+      "d_km": 1.98,
+      "w": 182,
+      "hr": 140,
+      "cad": 91,
+      "spd": 34.3,
+      "elev": null
+    },
+    {
+      "t_min": 4.0,
+      "d_km": 2.11,
+      "w": 180,
+      "hr": 142,
+      "cad": 87,
+      "spd": 33.2,
+      "elev": null
+    },
+    {
+      "t_min": 4.2,
+      "d_km": 2.24,
+      "w": 181,
+      "hr": 142,
+      "cad": 87,
+      "spd": 33.2,
+      "elev": null
+    },
+    {
+      "t_min": 4.5,
+      "d_km": 2.38,
+      "w": 189,
+      "hr": 144,
+      "cad": 96,
+      "spd": 35.7,
+      "elev": null
+    },
+    {
+      "t_min": 4.7,
+      "d_km": 2.52,
+      "w": 183,
+      "hr": 146,
+      "cad": 98,
+      "spd": 36.0,
+      "elev": null
+    },
+    {
+      "t_min": 4.9,
+      "d_km": 2.66,
+      "w": 183,
+      "hr": 141,
+      "cad": 95,
+      "spd": 35.3,
+      "elev": null
+    },
+    {
+      "t_min": 5.2,
+      "d_km": 2.8,
+      "w": 182,
+      "hr": 146,
+      "cad": 97,
+      "spd": 36.6,
+      "elev": null
+    },
+    {
+      "t_min": 5.4,
+      "d_km": 2.94,
+      "w": 182,
+      "hr": 147,
+      "cad": 98,
+      "spd": 35.8,
+      "elev": null
+    },
+    {
+      "t_min": 5.6,
+      "d_km": 3.08,
+      "w": 183,
+      "hr": 144,
+      "cad": 97,
+      "spd": 36.6,
+      "elev": null
+    },
+    {
+      "t_min": 5.8,
+      "d_km": 3.22,
+      "w": 180,
+      "hr": 142,
+      "cad": 92,
+      "spd": 35.2,
+      "elev": null
+    },
+    {
+      "t_min": 6.1,
+      "d_km": 3.36,
+      "w": 179,
+      "hr": 152,
+      "cad": 102,
+      "spd": 35.5,
+      "elev": null
+    },
+    {
+      "t_min": 6.3,
+      "d_km": 3.5,
+      "w": 182,
+      "hr": 149,
+      "cad": 96,
+      "spd": 36.6,
+      "elev": null
+    },
+    {
+      "t_min": 6.5,
+      "d_km": 3.63,
+      "w": 182,
+      "hr": 150,
+      "cad": 93,
+      "spd": 35.6,
+      "elev": null
+    },
+    {
+      "t_min": 6.8,
+      "d_km": 3.77,
+      "w": 185,
+      "hr": 147,
+      "cad": 96,
+      "spd": 36.6,
+      "elev": null
+    },
+    {
+      "t_min": 7.0,
+      "d_km": 3.91,
+      "w": 183,
+      "hr": 149,
+      "cad": 100,
+      "spd": 37.1,
+      "elev": null
+    },
+    {
+      "t_min": 7.2,
+      "d_km": 4.06,
+      "w": 181,
+      "hr": 149,
+      "cad": 98,
+      "spd": 36.5,
+      "elev": null
+    },
+    {
+      "t_min": 7.5,
+      "d_km": 4.2,
+      "w": 177,
+      "hr": 148,
+      "cad": 98,
+      "spd": 36.1,
+      "elev": null
+    },
+    {
+      "t_min": 7.7,
+      "d_km": 4.34,
+      "w": 180,
+      "hr": 147,
+      "cad": 92,
+      "spd": 36.7,
+      "elev": null
+    },
+    {
+      "t_min": 8.0,
+      "d_km": 4.48,
+      "w": 185,
+      "hr": 147,
+      "cad": 97,
+      "spd": 37.1,
+      "elev": null
+    },
+    {
+      "t_min": 8.2,
+      "d_km": 4.63,
+      "w": 183,
+      "hr": 148,
+      "cad": 98,
+      "spd": 37.3,
+      "elev": null
+    },
+    {
+      "t_min": 8.4,
+      "d_km": 4.77,
+      "w": 181,
+      "hr": 148,
+      "cad": 98,
+      "spd": 36.2,
+      "elev": null
+    },
+    {
+      "t_min": 8.7,
+      "d_km": 4.91,
+      "w": 173,
+      "hr": 150,
+      "cad": 100,
+      "spd": 36.1,
+      "elev": null
+    },
+    {
+      "t_min": 8.9,
+      "d_km": 5.05,
+      "w": 182,
+      "hr": 150,
+      "cad": 99,
+      "spd": 37.4,
+      "elev": null
+    },
+    {
+      "t_min": 9.1,
+      "d_km": 5.2,
+      "w": 192,
+      "hr": 148,
+      "cad": 99,
+      "spd": 37.8,
+      "elev": null
+    },
+    {
+      "t_min": 9.3,
+      "d_km": 5.34,
+      "w": 182,
+      "hr": 150,
+      "cad": 98,
+      "spd": 36.1,
+      "elev": null
+    },
+    {
+      "t_min": 9.6,
+      "d_km": 5.48,
+      "w": 181,
+      "hr": 152,
+      "cad": 95,
+      "spd": 36.3,
+      "elev": null
+    },
+    {
+      "t_min": 9.8,
+      "d_km": 5.62,
+      "w": 183,
+      "hr": 148,
+      "cad": 101,
+      "spd": 36.6,
+      "elev": null
+    },
+    {
+      "t_min": 10.1,
+      "d_km": 5.76,
+      "w": 183,
+      "hr": 150,
+      "cad": 96,
+      "spd": 36.5,
+      "elev": null
+    },
+    {
+      "t_min": 10.3,
+      "d_km": 5.9,
+      "w": 179,
+      "hr": 152,
+      "cad": 101,
+      "spd": 35.8,
+      "elev": null
+    },
+    {
+      "t_min": 10.5,
+      "d_km": 6.06,
+      "w": 183,
+      "hr": 151,
+      "cad": 99,
+      "spd": 38.0,
+      "elev": null
+    },
+    {
+      "t_min": 10.8,
+      "d_km": 6.2,
+      "w": 181,
+      "hr": 149,
+      "cad": 104,
+      "spd": 36.3,
+      "elev": null
+    },
+    {
+      "t_min": 11.0,
+      "d_km": 6.34,
+      "w": 181,
+      "hr": 147,
+      "cad": 97,
+      "spd": 37.4,
+      "elev": null
+    },
+    {
+      "t_min": 11.2,
+      "d_km": 6.49,
+      "w": 181,
+      "hr": 147,
+      "cad": 96,
+      "spd": 36.2,
+      "elev": null
+    },
+    {
+      "t_min": 11.5,
+      "d_km": 6.63,
+      "w": 175,
+      "hr": 148,
+      "cad": 102,
+      "spd": 36.8,
+      "elev": null
+    },
+    {
+      "t_min": 11.7,
+      "d_km": 6.78,
+      "w": 182,
+      "hr": 149,
+      "cad": 96,
+      "spd": 37.4,
+      "elev": null
+    },
+    {
+      "t_min": 11.9,
+      "d_km": 6.92,
+      "w": 182,
+      "hr": 147,
+      "cad": 100,
+      "spd": 37.4,
+      "elev": null
+    },
+    {
+      "t_min": 12.2,
+      "d_km": 7.06,
+      "w": 181,
+      "hr": 144,
+      "cad": 100,
+      "spd": 37.0,
+      "elev": null
+    },
+    {
+      "t_min": 12.4,
+      "d_km": 7.21,
+      "w": 182,
+      "hr": 151,
+      "cad": 99,
+      "spd": 36.7,
+      "elev": null
+    },
+    {
+      "t_min": 12.6,
+      "d_km": 7.35,
+      "w": 183,
+      "hr": 150,
+      "cad": 97,
+      "spd": 36.8,
+      "elev": null
+    },
+    {
+      "t_min": 12.9,
+      "d_km": 7.5,
+      "w": 182,
+      "hr": 144,
+      "cad": 101,
+      "spd": 37.6,
+      "elev": null
+    },
+    {
+      "t_min": 13.1,
+      "d_km": 7.64,
+      "w": 182,
+      "hr": 148,
+      "cad": 107,
+      "spd": 38.0,
+      "elev": null
+    },
+    {
+      "t_min": 13.3,
+      "d_km": 7.79,
+      "w": 182,
+      "hr": 148,
+      "cad": 97,
+      "spd": 36.7,
+      "elev": null
+    },
+    {
+      "t_min": 13.6,
+      "d_km": 7.93,
+      "w": 182,
+      "hr": 147,
+      "cad": 99,
+      "spd": 37.6,
+      "elev": null
+    },
+    {
+      "t_min": 13.8,
+      "d_km": 8.08,
+      "w": 182,
+      "hr": 147,
+      "cad": 101,
+      "spd": 38.0,
+      "elev": null
+    },
+    {
+      "t_min": 14.0,
+      "d_km": 8.23,
+      "w": 182,
+      "hr": 150,
+      "cad": 103,
+      "spd": 37.5,
+      "elev": null
+    },
+    {
+      "t_min": 14.3,
+      "d_km": 8.38,
+      "w": 183,
+      "hr": 149,
+      "cad": 96,
+      "spd": 38.6,
+      "elev": null
+    },
+    {
+      "t_min": 14.5,
+      "d_km": 8.52,
+      "w": 183,
+      "hr": 149,
+      "cad": 101,
+      "spd": 38.1,
+      "elev": null
+    },
+    {
+      "t_min": 14.7,
+      "d_km": 8.67,
+      "w": 182,
+      "hr": 150,
+      "cad": 84,
+      "spd": 38.9,
+      "elev": null
+    },
+    {
+      "t_min": 15.0,
+      "d_km": 8.82,
+      "w": 182,
+      "hr": 147,
+      "cad": 99,
+      "spd": 38.0,
+      "elev": null
+    },
+    {
+      "t_min": 15.2,
+      "d_km": 8.97,
+      "w": 182,
+      "hr": 148,
+      "cad": 99,
+      "spd": 37.5,
+      "elev": null
+    },
+    {
+      "t_min": 15.4,
+      "d_km": 9.11,
+      "w": 183,
+      "hr": 150,
+      "cad": 98,
+      "spd": 37.3,
+      "elev": null
+    },
+    {
+      "t_min": 15.7,
+      "d_km": 9.26,
+      "w": 182,
+      "hr": 150,
+      "cad": 103,
+      "spd": 37.6,
+      "elev": null
+    },
+    {
+      "t_min": 15.9,
+      "d_km": 9.4,
+      "w": 181,
+      "hr": 148,
+      "cad": 101,
+      "spd": 37.3,
+      "elev": null
+    },
+    {
+      "t_min": 16.1,
+      "d_km": 9.54,
+      "w": 197,
+      "hr": 148,
+      "cad": 99,
+      "spd": 38.1,
+      "elev": null
+    },
+    {
+      "t_min": 16.4,
+      "d_km": 9.69,
+      "w": 141,
+      "hr": 145,
+      "cad": 0,
+      "spd": 35.0,
+      "elev": null
+    },
+    {
+      "t_min": 16.6,
+      "d_km": 9.83,
+      "w": 182,
+      "hr": 148,
+      "cad": 96,
+      "spd": 35.6,
+      "elev": null
+    },
+    {
+      "t_min": 16.8,
+      "d_km": 9.97,
+      "w": 181,
+      "hr": 148,
+      "cad": 96,
+      "spd": 37.0,
+      "elev": null
+    },
+    {
+      "t_min": 17.1,
+      "d_km": 10.11,
+      "w": 184,
+      "hr": 146,
+      "cad": 97,
+      "spd": 35.8,
+      "elev": null
+    },
+    {
+      "t_min": 17.3,
+      "d_km": 10.26,
+      "w": 182,
+      "hr": 155,
+      "cad": 102,
+      "spd": 38.6,
+      "elev": null
+    },
+    {
+      "t_min": 17.6,
+      "d_km": 10.42,
+      "w": 188,
+      "hr": 150,
+      "cad": 103,
+      "spd": 38.3,
+      "elev": null
+    },
+    {
+      "t_min": 17.8,
+      "d_km": 10.56,
+      "w": 185,
+      "hr": 150,
+      "cad": 101,
+      "spd": 38.4,
+      "elev": null
+    },
+    {
+      "t_min": 18.0,
+      "d_km": 10.71,
+      "w": 180,
+      "hr": 150,
+      "cad": 105,
+      "spd": 38.0,
+      "elev": null
+    },
+    {
+      "t_min": 18.2,
+      "d_km": 10.86,
+      "w": 182,
+      "hr": 148,
+      "cad": 100,
+      "spd": 38.0,
+      "elev": null
+    },
+    {
+      "t_min": 18.5,
+      "d_km": 11.0,
+      "w": 183,
+      "hr": 149,
+      "cad": 101,
+      "spd": 36.7,
+      "elev": null
+    },
+    {
+      "t_min": 18.7,
+      "d_km": 11.15,
+      "w": 180,
+      "hr": 149,
+      "cad": 99,
+      "spd": 37.4,
+      "elev": null
+    },
+    {
+      "t_min": 18.9,
+      "d_km": 11.25,
+      "w": 179,
+      "hr": 148,
+      "cad": 101,
+      "spd": 38.2,
+      "elev": null
+    },
+    {
+      "t_min": 19.2,
+      "d_km": 11.33,
+      "w": 182,
+      "hr": 148,
+      "cad": 102,
+      "spd": 38.0,
+      "elev": null
+    },
+    {
+      "t_min": 19.4,
+      "d_km": 11.47,
+      "w": 181,
+      "hr": 147,
+      "cad": 94,
+      "spd": 37.3,
+      "elev": null
+    },
+    {
+      "t_min": 19.6,
+      "d_km": 11.62,
+      "w": 180,
+      "hr": 148,
+      "cad": 102,
+      "spd": 38.0,
+      "elev": null
+    },
+    {
+      "t_min": 19.9,
+      "d_km": 11.77,
+      "w": 182,
+      "hr": 150,
+      "cad": 101,
+      "spd": 37.5,
+      "elev": null
+    },
+    {
+      "t_min": 20.1,
+      "d_km": 11.91,
+      "w": 182,
+      "hr": 148,
+      "cad": 98,
+      "spd": 37.6,
+      "elev": null
+    },
+    {
+      "t_min": 20.4,
+      "d_km": 12.06,
+      "w": 182,
+      "hr": 149,
+      "cad": 99,
+      "spd": 36.7,
+      "elev": null
+    },
+    {
+      "t_min": 20.6,
+      "d_km": 12.2,
+      "w": 189,
+      "hr": 149,
+      "cad": 85,
+      "spd": 38.0,
+      "elev": null
+    },
+    {
+      "t_min": 20.8,
+      "d_km": 12.35,
+      "w": 180,
+      "hr": 150,
+      "cad": 98,
+      "spd": 37.9,
+      "elev": null
+    },
+    {
+      "t_min": 21.1,
+      "d_km": 12.49,
+      "w": 179,
+      "hr": 151,
+      "cad": 98,
+      "spd": 36.8,
+      "elev": null
+    },
+    {
+      "t_min": 21.3,
+      "d_km": 12.64,
+      "w": 183,
+      "hr": 156,
+      "cad": 101,
+      "spd": 38.9,
+      "elev": null
+    },
+    {
+      "t_min": 21.5,
+      "d_km": 12.79,
+      "w": 182,
+      "hr": 151,
+      "cad": 102,
+      "spd": 37.3,
+      "elev": null
+    },
+    {
+      "t_min": 21.8,
+      "d_km": 12.94,
+      "w": 180,
+      "hr": 151,
+      "cad": 104,
+      "spd": 38.0,
+      "elev": null
+    },
+    {
+      "t_min": 22.0,
+      "d_km": 13.08,
+      "w": 184,
+      "hr": 150,
+      "cad": 102,
+      "spd": 37.5,
+      "elev": null
+    },
+    {
+      "t_min": 22.2,
+      "d_km": 13.23,
+      "w": 182,
+      "hr": 151,
+      "cad": 99,
+      "spd": 38.3,
+      "elev": null
+    },
+    {
+      "t_min": 22.4,
+      "d_km": 13.38,
+      "w": 191,
+      "hr": 151,
+      "cad": 99,
+      "spd": 37.6,
+      "elev": null
+    },
+    {
+      "t_min": 22.7,
+      "d_km": 13.52,
+      "w": 182,
+      "hr": 150,
+      "cad": 99,
+      "spd": 38.0,
+      "elev": null
+    },
+    {
+      "t_min": 22.9,
+      "d_km": 13.67,
+      "w": 194,
+      "hr": 151,
+      "cad": 100,
+      "spd": 38.6,
+      "elev": null
+    },
+    {
+      "t_min": 23.1,
+      "d_km": 13.82,
+      "w": 183,
+      "hr": 150,
+      "cad": 101,
+      "spd": 38.1,
+      "elev": null
+    },
+    {
+      "t_min": 23.4,
+      "d_km": 13.96,
+      "w": 182,
+      "hr": 151,
+      "cad": 105,
+      "spd": 39.1,
+      "elev": null
+    },
+    {
+      "t_min": 23.6,
+      "d_km": 14.11,
+      "w": 183,
+      "hr": 150,
+      "cad": 99,
+      "spd": 37.3,
+      "elev": null
+    },
+    {
+      "t_min": 23.9,
+      "d_km": 14.25,
+      "w": 181,
+      "hr": 150,
+      "cad": 104,
+      "spd": 38.0,
+      "elev": null
+    },
+    {
+      "t_min": 24.1,
+      "d_km": 14.4,
+      "w": 181,
+      "hr": 150,
+      "cad": 100,
+      "spd": 37.3,
+      "elev": null
+    },
+    {
+      "t_min": 24.3,
+      "d_km": 14.55,
+      "w": 182,
+      "hr": 149,
+      "cad": 102,
+      "spd": 37.3,
+      "elev": null
+    },
+    {
+      "t_min": 24.6,
+      "d_km": 14.71,
+      "w": 180,
+      "hr": 151,
+      "cad": 100,
+      "spd": 37.5,
+      "elev": null
+    },
+    {
+      "t_min": 24.8,
+      "d_km": 14.85,
+      "w": 181,
+      "hr": 150,
+      "cad": 101,
+      "spd": 37.3,
+      "elev": null
+    },
+    {
+      "t_min": 25.0,
+      "d_km": 14.99,
+      "w": 191,
+      "hr": 148,
+      "cad": 97,
+      "spd": 37.3,
+      "elev": null
+    },
+    {
+      "t_min": 25.3,
+      "d_km": 15.14,
+      "w": 182,
+      "hr": 154,
+      "cad": 101,
+      "spd": 37.5,
+      "elev": null
+    },
+    {
+      "t_min": 25.5,
+      "d_km": 15.28,
+      "w": 182,
+      "hr": 153,
+      "cad": 100,
+      "spd": 37.4,
+      "elev": null
+    },
+    {
+      "t_min": 25.7,
+      "d_km": 15.43,
+      "w": 179,
+      "hr": 149,
+      "cad": 98,
+      "spd": 37.0,
+      "elev": null
+    },
+    {
+      "t_min": 26.0,
+      "d_km": 15.58,
+      "w": 182,
+      "hr": 151,
+      "cad": 104,
+      "spd": 38.6,
+      "elev": null
+    },
+    {
+      "t_min": 26.2,
+      "d_km": 15.72,
+      "w": 181,
+      "hr": 154,
+      "cad": 104,
+      "spd": 38.0,
+      "elev": null
+    },
+    {
+      "t_min": 26.4,
+      "d_km": 15.87,
+      "w": 180,
+      "hr": 153,
+      "cad": 101,
+      "spd": 37.6,
+      "elev": null
+    },
+    {
+      "t_min": 26.7,
+      "d_km": 16.02,
+      "w": 180,
+      "hr": 154,
+      "cad": 0,
+      "spd": 38.8,
+      "elev": null
+    },
+    {
+      "t_min": 26.9,
+      "d_km": 16.16,
+      "w": 179,
+      "hr": 150,
+      "cad": 89,
+      "spd": 37.3,
+      "elev": null
+    },
+    {
+      "t_min": 27.1,
+      "d_km": 16.3,
+      "w": 120,
+      "hr": 148,
+      "cad": 93,
+      "spd": 36.2,
+      "elev": null
+    },
+    {
+      "t_min": 27.4,
+      "d_km": 16.43,
+      "w": 122,
+      "hr": 141,
+      "cad": 94,
+      "spd": 35.1,
+      "elev": null
+    },
+    {
+      "t_min": 27.6,
+      "d_km": 16.57,
+      "w": 122,
+      "hr": 141,
+      "cad": 95,
+      "spd": 35.8,
+      "elev": null
+    },
+    {
+      "t_min": 27.8,
+      "d_km": 16.66,
+      "w": 0,
+      "hr": 136,
+      "cad": 0,
+      "spd": 4.4,
+      "elev": null
+    }
+  ],
+  "scores_baseline": {
+    "overall": 81,
+    "power_discipline": 98,
+    "aerobic_efficiency": 83,
+    "cadence_control": 88,
+    "pacing": 52
+  },
+  "ai_coach": {
+    "engine": "AGY Cycling Coach",
+    "headline": "05:40 早骑 VI 1.006 极其平稳，但连轴疲劳推高心率与脱钩",
+    "executive_summary": "本场 27:50 / 16.66km 清晨骑行功率执行极其精准（均功 178W / NP 179W，VI 仅 1.006，空踩 0.5%），踏频也全程维持在轻快的 96.5 rpm。但受 12-19（Load 106）与 12-20（Load 52）连续两天大负荷骑划叠加，外加 05:40 早起睡眠 6.87h 的影响，同等 181W 下心率偏高至 147 bpm（Z3 占 35.6%），并出现 +5.57% 的有氧脱钩。",
+    "scores": {
+      "overall": 79,
+      "power_discipline": 95,
+      "aerobic_efficiency": 71,
+      "cadence_control": 82,
+      "pacing": 78
+    },
+    "strengths": [
+      "ERG 功率稳态堪称标杆：均功 178W / NP 179W（VI 1.006），空踩仅 0.5%，无任何功率毛刺。",
+      "早起坚持出勤，主课 181W 功率未出现掉功。"
+    ],
+    "focus_areas": [
+      "心率漂移偏大：Pw:Hr 脱钩达 +5.57%，第二主课段 181W 时心率攀升至 150 bpm（EF 从 1.25 降至 1.21），35.6% 时间进入 Z3 节奏灰区。",
+      "踏频偏高（主课 99–100 rpm）：在清晨微疲劳状态下偏高转速容易额外抬升心肺开销（对比 12-24 同 181W / 88.6 rpm 心率低 11 bpm）。"
+    ],
+    "next_session_drills": [
+      "清晨 05:40 骑行前先补水 300ml 并给足 6–8 分钟渐进热身，若 15 分钟内心率已飙过 145 bpm，主动降功 15–20W 守住 Z2。",
+      "尝试把稳态巡航踏频从 96–100 rpm 略回调至 88–92 rpm，降低纯心肺开销、提升 EF。"
+    ],
+    "pacing_analysis": "功率曲线纹丝不动（两段工作均 181W），但心率从 145 -> 147 -> 150 bpm 持续上漂，+5.57% 脱钩清晰记录了 12-19/20 连轴转后的残余心血管负荷。",
+    "biomechanics_analysis": "96.5 rpm 均踏频（主课高达 100.3 rpm）虽轻快但对当前有氧底子略偏耗心率，微调回 90 rpm 左右会更省心率。"
+  },
+  "ai_coach_editions": {
+    "standard": {
+      "engine": "AGY Cycling Coach",
+      "headline": "05:40 早骑 VI 1.006 极其平稳，但连轴疲劳推高心率与脱钩",
+      "executive_summary": "本场 27:50 / 16.66km 清晨骑行功率执行极其精准（均功 178W / NP 179W，VI 仅 1.006，空踩 0.5%），踏频也全程维持在轻快的 96.5 rpm。但受 12-19（Load 106）与 12-20（Load 52）连续两天大负荷骑划叠加，外加 05:40 早起睡眠 6.87h 的影响，同等 181W 下心率偏高至 147 bpm（Z3 占 35.6%），并出现 +5.57% 的有氧脱钩。",
+      "scores": {
+        "overall": 79,
+        "power_discipline": 95,
+        "aerobic_efficiency": 71,
+        "cadence_control": 82,
+        "pacing": 78
+      },
+      "strengths": [
+        "ERG 功率稳态堪称标杆：均功 178W / NP 179W（VI 1.006），空踩仅 0.5%，无任何功率毛刺。",
+        "早起坚持出勤，主课 181W 功率未出现掉功。"
+      ],
+      "focus_areas": [
+        "心率漂移偏大：Pw:Hr 脱钩达 +5.57%，第二主课段 181W 时心率攀升至 150 bpm（EF 从 1.25 降至 1.21），35.6% 时间进入 Z3 节奏灰区。",
+        "踏频偏高（主课 99–100 rpm）：在清晨微疲劳状态下偏高转速容易额外抬升心肺开销（对比 12-24 同 181W / 88.6 rpm 心率低 11 bpm）。"
+      ],
+      "next_session_drills": [
+        "清晨 05:40 骑行前先补水 300ml 并给足 6–8 分钟渐进热身，若 15 分钟内心率已飙过 145 bpm，主动降功 15–20W 守住 Z2。",
+        "尝试把稳态巡航踏频从 96–100 rpm 略回调至 88–92 rpm，降低纯心肺开销、提升 EF。"
+      ],
+      "pacing_analysis": "功率曲线纹丝不动（两段工作均 181W），但心率从 145 -> 147 -> 150 bpm 持续上漂，+5.57% 脱钩清晰记录了 12-19/20 连轴转后的残余心血管负荷。",
+      "biomechanics_analysis": "96.5 rpm 均踏频（主课高达 100.3 rpm）虽轻快但对当前有氧底子略偏耗心率，微调回 90 rpm 左右会更省心率。"
+    },
+    "strict": {
+      "engine": "AGY Cycling Coach (Strict)",
+      "headline": "28分钟即脱钩 +5.57% 且 35.6% 陷灰区：盲目死磕功率忽视心率",
+      "executive_summary": "本场是典型的“只盯 ERG 功率、不看心率与恢复状态”的反面教材：前两日（12-19 Load 106 + 12-20 Load 52）已明显累积负荷，今早 05:40 仅睡 6.87h 却硬锁 181W 恒功不放，结果短短 27:50 就跑出 +5.57% 的严重正脱钩（远超 5% 红线），EF 跌至 1.22，高达 35.6% 的时间滑入高耗低效的 Z3 灰区（HR 150 bpm）。更糟的是，99–100 rpm 的高转速进一步放大了心率漂移。",
+      "scores": {
+        "overall": 68,
+        "power_discipline": 88,
+        "aerobic_efficiency": 58,
+        "cadence_control": 72,
+        "pacing": 65
+      },
+      "strengths": [
+        "功率锁死能力过硬（VI 1.006、空踩 0.5%）。"
+      ],
+      "focus_areas": [
+        "有氧脱钩超红线：仅 28 分钟就出现 +5.57% Pw:Hr 脱钩（正常应 <3–5%），EF 仅 1.22（较 12-24 低 0.08）。",
+        "Z3 灰区失守：35.6% 时长落入 Z3，既没有 Z2 轻松燃脂的低压优势，也达不到阈值/VO2 的突破强度。",
+        "高转速放大心血管负荷：100 rpm 空转感偏强，在清晨脱水/欠睡态下进一步推高心率。"
+      ],
+      "next_session_drills": [
+        "心率熔断红线：Z2 早骑遇心率超 142 bpm 必须立刻降功 15–20W，严禁为保“180W 整数面子”硬刷 Z3 灰区。",
+        "大负荷日（单日 Load > 80）后 48 小时内，早骑功率封顶 155W 且踏频稳在 88–90 rpm；若只想维持减脂，优先 45 分钟 Z1–Z2 快走或 140W 排酸骑。"
+      ],
+      "pacing_analysis": "短短 28 分钟内 EF 从 1.25 掉至 1.21、心率单边上漂至 150 bpm，属于不合格的稳态配功管理。",
+      "biomechanics_analysis": "踏频飙至 99–100 rpm 并非效率提升，而是清晨疲劳下的扭矩代偿；将稳态踏频回调至 88–92 rpm 后心率可立降 5–8 bpm。"
+    }
+  }
+}

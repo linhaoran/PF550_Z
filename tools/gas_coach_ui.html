@@ -1,0 +1,1071 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>PF550_Z 私人 AI 教练</title>
+<style>
+  :root {
+    --bg: #080c12;
+    --panel: #101723;
+    --panel2: #162030;
+    --border: #233148;
+    --text: #e6edf7;
+    --muted: #8b9bb4;
+    --accent: #38bdf8;
+    --emerald: #34d399;
+    --amber: #fbbf24;
+    --coral: #fb7185;
+    --violet: #a78bfa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .hidden { display: none !important; }
+  .muted { color: var(--muted); }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 11.5px;
+    background: rgba(148, 163, 184, 0.14);
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: #bae6fd;
+  }
+
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 14px;
+    background: linear-gradient(180deg, #121b2b, #0c121d);
+    border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .brand h1 { margin: 0; font-size: 15px; font-weight: 800; }
+  .hdr-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+  .pill {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--panel2);
+    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+  .pill.ok { color: #86efac; border-color: rgba(52, 211, 153, 0.45); background: rgba(52, 211, 153, 0.13); }
+  .pill.info { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.12); }
+  .pill.warn { color: #fde68a; border-color: rgba(251, 191, 36, 0.45); background: rgba(251, 191, 36, 0.12); }
+  .pill.err { color: #fda4af; border-color: rgba(251, 113, 133, 0.45); background: rgba(251, 113, 133, 0.14); }
+
+  button, a.btn-link {
+    font-family: inherit;
+    font-size: 12px;
+    color: var(--text);
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 5px 10px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background 0.14s ease, border-color 0.14s ease;
+  }
+  button:hover, a.btn-link:hover { background: #1f2e46; border-color: #3a5073; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary {
+    background: linear-gradient(135deg, #0284c7, #2563eb);
+    border-color: #38bdf8;
+    color: #fff;
+  }
+  button.active-tab {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent);
+    color: #e0f2fe;
+  }
+  button.strict-active {
+    background: rgba(251, 113, 133, 0.22);
+    border-color: var(--coral);
+    color: #ffe4e6;
+  }
+
+  /* Readiness Ribbon */
+  .readiness-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    padding: 8px 14px;
+    background: #0c1320;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .rd-chip { display: inline-flex; align-items: center; gap: 5px; }
+  .rd-chip b { color: var(--text); }
+
+  /* Sport Filter Bar */
+  .sport-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 9px 14px 2px;
+    max-width: 1520px;
+    margin: 0 auto;
+  }
+  .sport-chip {
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 12px;
+  }
+  .sport-chip.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent);
+    color: #e0f2fe;
+  }
+
+  .layout {
+    display: grid;
+    grid-template-columns: 300px 1fr;
+    gap: 12px;
+    padding: 10px 14px 32px;
+    max-width: 1520px;
+    margin: 0 auto;
+  }
+  @media (max-width: 960px) {
+    .layout { grid-template-columns: 1fr; }
+  }
+  .sidebar { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .main-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 12px 14px;
+  }
+  .card-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 0 0 9px 0;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #cbd5e1;
+  }
+
+  .sess-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 540px;
+    overflow-y: auto;
+    padding-right: 2px;
+  }
+  @media (max-width: 960px) {
+    .sess-list { max-height: 260px; }
+  }
+  .sess-item {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--panel2);
+    border: 1px solid transparent;
+    cursor: pointer;
+  }
+  .sess-item:hover { border-color: #3a5073; }
+  .sess-item.active {
+    border-color: var(--accent);
+    background: rgba(56, 189, 248, 0.11);
+  }
+  .sess-top { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 12px; }
+  .sess-meta { display: flex; flex-wrap: wrap; gap: 6px; color: var(--muted); font-size: 11px; margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .sess-head { font-size: 11.5px; color: #cbd5e1; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .hero {
+    display: grid;
+    grid-template-columns: 112px 1fr;
+    gap: 14px;
+    align-items: center;
+  }
+  @media (max-width: 600px) {
+    .hero { grid-template-columns: 1fr; }
+  }
+  .score-box {
+    width: 104px;
+    height: 104px;
+    border-radius: 50%;
+    border: 4px solid var(--accent);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(circle at center, rgba(56, 189, 248, 0.14), transparent 72%);
+    margin: 0 auto;
+  }
+  .score-box .num { font-size: 30px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
+  .score-box .lbl { font-size: 10.5px; color: var(--muted); margin-top: 3px; }
+
+  .subscores {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .sub-item { background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; }
+  .sub-item .top { display: flex; justify-content: space-between; font-size: 11.5px; margin-bottom: 4px; }
+  .bar-track { height: 6px; border-radius: 999px; background: #0a101a; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; }
+
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 8px;
+  }
+  .kpi {
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+  .kpi .k { font-size: 11px; color: var(--muted); }
+  .kpi .v { font-size: 15.5px; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .kpi .s { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+  .split-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  @media (max-width: 780px) {
+    .split-2 { grid-template-columns: 1fr; }
+  }
+
+  .issue-card {
+    padding: 9px 11px;
+    border-radius: 8px;
+    background: var(--panel2);
+    border-left: 3px solid var(--amber);
+    margin-bottom: 8px;
+  }
+  .issue-card.high { border-left-color: var(--coral); }
+  .issue-card.low { border-left-color: var(--accent); }
+  .drill-card {
+    padding: 9px 11px;
+    border-radius: 8px;
+    background: rgba(52, 211, 153, 0.08);
+    border: 1px solid rgba(52, 211, 153, 0.28);
+    margin-bottom: 8px;
+  }
+
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #0b1019;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 7px 9px; border-bottom: 1px solid rgba(35, 49, 72, 0.7); text-align: left; white-space: nowrap; }
+  th { background: #111927; color: var(--muted); font-size: 11px; font-weight: 600; }
+  tr:last-child td { border-bottom: none; }
+
+  .canvas-box {
+    width: 100%;
+    height: 220px;
+    background: #070b11;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .canvas-box canvas { width: 100%; height: 100%; display: block; }
+
+  .loading-box {
+    padding: 40px 16px;
+    text-align: center;
+    color: var(--muted);
+  }
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 20px;
+    transform: translateX(-50%) translateY(20px);
+    background: rgba(15, 23, 42, 0.96);
+    border: 1px solid rgba(56, 189, 248, 0.55);
+    color: #e0f2fe;
+    padding: 8px 15px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease, transform 0.2s ease;
+    z-index: 99;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <span>🏆</span>
+    <h1>PF550_Z 私人 AI 教练</h1>
+    <span class="pill ok">Google Drive 私有</span>
+    <span class="pill" id="syncTimeBadge">加载中...</span>
+  </div>
+  <div class="hdr-actions">
+    <button id="btnViewSession" class="active-tab">📋 单场复盘</button>
+    <button id="btnViewTrends">📈 历史趋势</button>
+    <button id="btnSyncWellness">🔄 刷新体能</button>
+    <button id="btnUploadFile">📤 上传日志/报告</button>
+    <a class="btn-link" href="https://linhaoran.github.io/PF550_Z/" target="_blank" rel="noopener">📡 蓝牙拉取器</a>
+    <input type="file" id="inpFileUpload" class="hidden" accept=".json,.csv,.log">
+  </div>
+</header>
+
+<div class="readiness-bar" id="readinessBar">
+  <span class="muted">正在从 Google Drive 读取体能与恢复状态...</span>
+</div>
+
+<div class="sport-bar" id="sportFilterBar">
+  <button class="sport-chip active" data-sport="all">全部 (<span id="cntAll">0</span>)</button>
+  <button class="sport-chip" data-sport="rowing">🚣 划船 (<span id="cntRowing">0</span>)</button>
+  <button class="sport-chip" data-sport="cycling">🚴 骑行 (<span id="cntCycling">0</span>)</button>
+  <button class="sport-chip" data-sport="running">🏃 跑步 (<span id="cntRunning">0</span>)</button>
+  <button class="sport-chip" data-sport="swimming">🏊 游泳 (<span id="cntSwimming">0</span>)</button>
+  <button class="sport-chip" data-sport="overall">🧭 综合复盘 (<span id="cntOverall">0</span>)</button>
+</div>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div class="card">
+      <div class="card-title">
+        <span id="sidebarTitle">全项训练记录库</span>
+        <button id="btnReload" style="padding:3px 8px; font-size:11px;">刷新</button>
+      </div>
+      <div class="sess-list" id="sessionList">
+        <div class="loading-box">正在加载 Drive 报告...</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>📂 Drive 待分析原始日志</span>
+        <span class="pill" id="rawCountPill">0</span>
+      </div>
+      <div id="rawLogsList" class="muted" style="font-size:11.5px;">加载中...</div>
+    </div>
+  </aside>
+
+  <main class="main-col">
+    <!-- Trends View -->
+    <section class="card hidden" id="trendsPanel">
+      <div class="card-title">
+        <span>📈 多场历史评分与体能演变趋势</span>
+        <span class="pill info" id="trendsSub">—</span>
+      </div>
+      <div class="canvas-box" style="height:260px;"><canvas id="trendsCanvas"></canvas></div>
+      <div class="table-wrap" style="margin-top:10px;">
+        <table>
+          <thead>
+            <tr><th>日期</th><th>项目</th><th>距离/周期</th><th>均功/配速</th><th>心率</th><th>常规分</th><th>严肃分</th><th>结论</th></tr>
+          </thead>
+          <tbody id="trendsBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Single Session View -->
+    <div id="sessionPanel" style="display:flex; flex-direction:column; gap:12px;">
+      <div class="card" id="emptyState">
+        <div class="loading-box">正在从 Google Drive <code>中转/划船机/coach_reports/</code> 加载私人复盘报告...</div>
+      </div>
+
+      <div id="reportContent" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
+        <!-- Hero & Dual Edition Switch -->
+        <div class="card">
+          <div class="card-title">
+            <span id="repHeaderTitle">—</span>
+            <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+              <button id="btnEdStd">💬 常规教练版</button>
+              <button id="btnEdStrict">🔥 严肃教练版</button>
+              <button id="btnCloudGemini" class="primary hidden">⚡ 云端 Gemini 补充点评</button>
+            </div>
+          </div>
+
+          <div class="hero">
+            <div class="score-box" id="scoreRing">
+              <div class="num" id="scoreNum">—</div>
+              <div class="lbl" id="scoreLbl">综合评分</div>
+            </div>
+            <div>
+              <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:6px;">
+                <span class="pill info" id="sportBadge">划船</span>
+                <span class="pill" id="engineBadge">—</span>
+                <span class="pill" id="dateBadge">—</span>
+              </div>
+              <h2 id="aiHeadline" style="margin:0 0 6px; font-size:16px; line-height:1.35;">—</h2>
+              <p id="aiSummary" class="muted" style="margin:0; font-size:12.5px; color:#cbd5e1;">—</p>
+              <div class="subscores" id="subscoresGrid"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- KPI Grid -->
+        <div class="kpi-grid" id="kpiGrid"></div>
+
+        <!-- Highlights / Issues / Drills / Next Plan -->
+        <div class="split-2">
+          <div class="card">
+            <div class="card-title"><span>✨ 核心亮点 &amp; 关键诊断问题</span></div>
+            <ul id="highlightsList" style="margin:0 0 10px; padding-left:18px; color:#a7f3d0;"></ul>
+            <div id="issuesList"></div>
+          </div>
+          <div class="card">
+            <div class="card-title"><span>🎯 针对性练习 &amp; 下一课方案</span></div>
+            <div id="drillsList"></div>
+            <div id="nextPlanBox" style="padding:10px 11px; border-radius:8px; background:rgba(56,189,248,0.09); border:1px solid rgba(56,189,248,0.3);"></div>
+          </div>
+        </div>
+
+        <!-- Progression / Time-Series Chart -->
+        <div class="card" id="progCard">
+          <div class="card-title">
+            <span id="progTitle">全程功率 / 配速与心率演变</span>
+            <span class="pill" id="progLegend">蓝=功率/配速 · 红=心率 · 绿=频次</span>
+          </div>
+          <div class="canvas-box"><canvas id="progCanvas"></canvas></div>
+        </div>
+
+        <!-- Rowing Featured Force Curves -->
+        <div class="card hidden" id="curveCard">
+          <div class="card-title">
+            <span>🚣 精选力曲线对比（标杆桨 vs 问题/插值桨）</span>
+            <span class="pill ok">绿=标杆 · 红=凹陷/问题</span>
+          </div>
+          <div class="canvas-box"><canvas id="curveCanvas"></canvas></div>
+          <div id="curveNote" class="muted" style="font-size:11.5px; margin-top:6px;"></div>
+        </div>
+
+        <!-- Splits / Breakdown Table -->
+        <div class="card">
+          <div class="card-title">
+            <span id="splitsTitle">分段节奏与有氧效率</span>
+            <span class="pill" id="splitsCount">—</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead id="splitsHead"></thead>
+              <tbody id="splitsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+
+  const SPORT_META = {
+    rowing:   { icon: '🚣', name: '划船', subscores: [['catch', '抓水', '#38bdf8'], ['smoothness', '连贯', '#34d399'], ['pacing', '配速', '#fbbf24'], ['efficiency', '效率', '#a78bfa']] },
+    cycling:  { icon: '🚴', name: '骑行', subscores: [['power_discipline', '配功 VI', '#fbbf24'], ['aerobic_efficiency', '有氧 EF', '#34d399'], ['cadence_control', '踏频', '#38bdf8'], ['pacing', '节奏', '#a78bfa']] },
+    running:  { icon: '🏃', name: '跑步', subscores: [['pacing', '配速', '#38bdf8'], ['aerobic_efficiency', 'Pa:Hr', '#34d399'], ['cadence_form', '跑姿', '#fbbf24'], ['zone_discipline', '心率', '#a78bfa']] },
+    swimming: { icon: '🏊', name: '游泳', subscores: [['efficiency', 'SWOLF', '#22d3ee'], ['pacing', '衰减', '#38bdf8'], ['stroke_stability', '划水', '#34d399'], ['density', '游休', '#a78bfa']] },
+    overall:  { icon: '🧭', name: '综合复盘', subscores: [['load_balance', '负荷', '#38bdf8'], ['recovery', '恢复', '#34d399'], ['polarization', '极化', '#fbbf24'], ['consistency', '节律', '#a78bfa']] },
+  };
+
+  const st = {
+    reports: [],
+    rawLogs: [],
+    wellness: null,
+    hasGeminiKey: false,
+    sportFilter: 'all',
+    selectedId: null,
+    view: 'session',
+    edition: (() => { try { return localStorage.getItem('pf550_gas_edition') === 'strict' ? 'strict' : 'standard'; } catch { return 'standard'; } })(),
+  };
+
+  let toastTimer = null;
+  function showToast(msg, ms = 2800) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), ms);
+  }
+
+  function esc(s) {
+    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+  function fmtVal(v, suf = '') {
+    return (v === null || v === undefined || v === '' || Number.isNaN(v)) ? '—' : `${v}${suf}`;
+  }
+  function getSport(r) {
+    const sp = String((r && r.sport) || 'rowing').toLowerCase();
+    return SPORT_META[sp] ? sp : 'rowing';
+  }
+  function getScoreColor(sc) {
+    if (sc >= 85) return '#34d399';
+    if (sc >= 72) return '#38bdf8';
+    if (sc >= 60) return '#fbbf24';
+    return '#fb7185';
+  }
+  function resolveCoach(r) {
+    const ed = {};
+    if (r && r.ai_coach_editions) {
+      if (r.ai_coach_editions.standard) ed.standard = r.ai_coach_editions.standard;
+      if (r.ai_coach_editions.strict) ed.strict = r.ai_coach_editions.strict;
+    }
+    if (r && r.ai_coach) {
+      const k = String(r.ai_coach.engine || '').toLowerCase().includes('strict') ? 'strict' : 'standard';
+      if (!ed[k]) ed[k] = r.ai_coach;
+    }
+    let key = st.edition;
+    if (key === 'strict' && !ed.strict && ed.standard) key = 'standard';
+    if (key === 'standard' && !ed.standard && ed.strict) key = 'strict';
+    return { key, ai: ed[key] || (r && r.ai_coach) || {}, ed, hasStd: !!ed.standard, hasStrict: !!ed.strict };
+  }
+
+  function prepCanvas(canvas) {
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(240, Math.floor(rect.width)), h = Math.max(150, Math.floor(rect.height));
+    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+
+  function renderReadiness() {
+    const bar = $('readinessBar');
+    const rd = st.wellness && st.wellness.current_readiness;
+    if (!rd) {
+      bar.innerHTML = '<span class="muted">暂无 <code>wellness_context.json</code>（点击右上角「🔄 刷新体能」或运行定时触发器即可自动生成）</span>';
+      return;
+    }
+    const tsbCol = (rd.tsb ?? 0) < -15 ? '#fb7185' : ((rd.tsb ?? 0) > 5 ? '#34d399' : '#fbbf24');
+    bar.innerHTML = [
+      `<span class="rd-chip"><span class="muted">体能 CTL</span> <b>${fmtVal(rd.ctl)}</b></span>`,
+      `<span class="rd-chip"><span class="muted">疲劳 ATL</span> <b>${fmtVal(rd.atl)}</b></span>`,
+      `<span class="rd-chip"><span class="muted">状态 TSB</span> <b style="color:${tsbCol}">${fmtVal(rd.tsb)}</b></span>`,
+      `<span class="rd-chip"><span class="muted">静息 RHR</span> <b>${fmtVal(rd.latest_rhr, ' bpm')}</b></span>`,
+      `<span class="rd-chip"><span class="muted">夜间 HRV</span> <b style="color:#34d399">${fmtVal(rd.latest_hrv, ' ms')}</b></span>`,
+      `<span class="rd-chip"><span class="muted">睡眠</span> <b>${fmtVal(rd.latest_sleep_h, ' h')}</b></span>`,
+      `<span class="rd-chip"><span class="muted">电量 BB</span> <b>${fmtVal(rd.latest_body_battery_low)}–${fmtVal(rd.latest_body_battery_high)}</b></span>`,
+      `<span class="rd-chip"><span class="muted">7日步数</span> <b>${fmtVal(rd.avg_steps_7d)}</b></span>`,
+    ].join('');
+  }
+
+  function renderRawLogs() {
+    $('rawCountPill').textContent = st.rawLogs.length;
+    if (!st.rawLogs.length) {
+      $('rawLogsList').innerHTML = '暂无待分析的 <code>pf550_ble_*.json</code> 日志。';
+      return;
+    }
+    $('rawLogsList').innerHTML = st.rawLogs.slice(0, 8).map(f =>
+      `<div style="display:flex; justify-content:space-between; gap:6px; padding:4px 0; border-bottom:1px solid rgba(35,49,72,0.5);">
+        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#cbd5e1;" title="${esc(f.name)}">${esc(f.name)}</span>
+        <span style="white-space:nowrap;">${f.size_kb}KB · ${esc(f.updated_at.slice(5))}</span>
+      </div>`
+    ).join('');
+  }
+
+  function getFiltered() {
+    return st.sportFilter === 'all' ? st.reports : st.reports.filter(r => getSport(r) === st.sportFilter);
+  }
+
+  function renderSidebar() {
+    const cnt = { all: st.reports.length, rowing: 0, cycling: 0, running: 0, swimming: 0, overall: 0 };
+    st.reports.forEach(r => { cnt[getSport(r)]++; });
+    $('cntAll').textContent = cnt.all;
+    $('cntRowing').textContent = cnt.rowing;
+    $('cntCycling').textContent = cnt.cycling;
+    $('cntRunning').textContent = cnt.running;
+    $('cntSwimming').textContent = cnt.swimming;
+    $('cntOverall').textContent = cnt.overall;
+    document.querySelectorAll('.sport-chip').forEach(b => b.classList.toggle('active', b.dataset.sport === st.sportFilter));
+
+    const list = getFiltered();
+    const smTitle = SPORT_META[st.sportFilter];
+    $('sidebarTitle').textContent = smTitle ? `${smTitle.icon} ${smTitle.name}记录库` : '全项训练记录库';
+    if (!list.length) {
+      $('sessionList').innerHTML = '<div class="muted" style="padding:14px 4px; text-align:center;">暂无该项目的复盘报告。<br>本地运行 <code>.\\tools\\dev.ps1 sync-coach</code> 或点右上角「上传日志/报告」即可同步到 Drive。</div>';
+      return;
+    }
+    if (!list.some(r => r.session_id === st.selectedId)) st.selectedId = list[0].session_id;
+
+    $('sessionList').innerHTML = list.map(r => {
+      const sp = getSport(r), sm = SPORT_META[sp], s = r.summary || {};
+      const res = resolveCoach(r), sc = (res.ai.scores && res.ai.scores.overall) || (r.scores_baseline && r.scores_baseline.overall) || 0;
+      const meta = sp === 'rowing'
+        ? `${s.distance_m || 0}m · ${s.avg_watts || 0}W · 光滑 ${(r.biomechanics && r.biomechanics.smooth_rate_pct) || 0}%`
+        : sp === 'overall'
+          ? `${s.window_days || 14}天 · ${s.total_sessions || 0}场 · ${s.total_hours || 0}h`
+          : `${s.distance_km ? s.distance_km + 'km' : (s.distance_m || 0) + 'm'} · ${s.duration_str || '—'} · ${s.avg_pace_str || (s.avg_watts ? s.avg_watts + 'W' : '')}`;
+      const edTag = res.hasStd && res.hasStrict ? '双版' : (res.hasStrict ? '严肃版' : (res.hasStd ? '常规版' : '量化'));
+      return `<div class="sess-item ${r.session_id === st.selectedId ? 'active' : ''}" data-id="${esc(r.session_id)}">
+        <div class="sess-top">
+          <span>${sm.icon} ${esc(r.date || r.session_id)} <span class="pill" style="padding:0 5px; font-size:10px;">${edTag}</span></span>
+          <span style="color:${getScoreColor(sc)}">${sc} 分</span>
+        </div>
+        <div class="sess-meta">${esc(meta)}</div>
+        ${res.ai.headline ? `<div class="sess-head">${esc(res.ai.headline)}</div>` : ''}
+      </div>`;
+    }).join('');
+
+    $('sessionList').querySelectorAll('.sess-item').forEach(node => {
+      node.onclick = () => {
+        st.selectedId = node.dataset.id;
+        st.view = 'session';
+        renderAll();
+      };
+    });
+  }
+
+  function buildKpis(r, sp) {
+    const s = r.summary || {}, b = r.biomechanics || {}, m = r.sport_metrics || {};
+    if (sp === 'rowing') {
+      return [
+        ['总距离 / 时长', `${s.distance_m || 0} m`, `${s.duration_str || '—'} · ${s.stroke_count || 0} 桨`, 'var(--text)'],
+        ['平均配速 /500m', s.avg_pace_str || '—', `最快 ${s.best_pace_str || '—'}`, 'var(--accent)'],
+        ['平均 / 峰值功率', `${s.avg_watts || 0} W`, `最高 ${s.max_watts || 0} W · 阻力 ${s.avg_drag || '—'}`, 'var(--emerald)'],
+        ['心率 / 功率效率', s.avg_hr ? `${s.avg_hr}/${s.max_hr} bpm` : '无心率', s.watts_per_hr ? `${s.watts_per_hr} W/bpm` : '—', 'var(--coral)'],
+        ['光滑单峰率', `${b.smooth_rate_pct || 0}%`, `中段 RMS ${b.avg_mid_rms_pct || 0}%`, 'var(--emerald)'],
+        ['峰值位置 / 峰均比', `${b.avg_peak_pos_pct || 0}%`, `峰均比 ${b.avg_peak_avg_ratio || 0} · 桨频 ${s.avg_spm || 0}`, 'var(--amber)'],
+      ];
+    }
+    if (sp === 'cycling') {
+      return [
+        ['距离 / 时长', `${fmtVal(s.distance_km, ' km')}`, `${s.duration_str || '—'} · 爬升 ${fmtVal(m.elevation_gain_m, 'm')}`, 'var(--text)'],
+        ['均功 / NP', `${fmtVal(s.avg_watts, 'W')} / ${fmtVal(s.normalized_power, 'W')}`, `VI ${fmtVal(m.variability_index)} · TSS ${fmtVal(m.tss)}`, 'var(--amber)'],
+        ['有氧效率 EF', fmtVal(m.ef, ' W/bpm'), `Pw:Hr 脱钩 ${fmtVal(m.decoupling_pct, '%')}`, 'var(--emerald)'],
+        ['心率 / 踏频', s.avg_hr ? `${s.avg_hr}/${s.max_hr || '—'} bpm` : '—', `${fmtVal(m.avg_cadence, ' rpm')} · 滑行 ${fmtVal(m.coasting_pct, '%')}`, 'var(--coral)'],
+      ];
+    }
+    if (sp === 'running') {
+      return [
+        ['距离 / 时长', `${fmtVal(s.distance_km, ' km')}`, `${s.duration_str || '—'} · 爬升 ${fmtVal(m.elevation_gain_m, 'm')}`, 'var(--text)'],
+        ['均配速 / GAP', `${s.avg_pace_str || '—'} /km`, `GAP ${m.gap_str || '—'}`, 'var(--accent)'],
+        ['心率 / 脱钩', s.avg_hr ? `${s.avg_hr}/${s.max_hr || '—'} bpm` : '—', `Pa:Hr ${fmtVal(m.decoupling_pct, '%')}`, 'var(--coral)'],
+        ['步频 / 触地 GCT', fmtVal(m.avg_cadence_spm, ' spm'), `GCT ${fmtVal(m.gct_ms, 'ms')} · 步幅 ${fmtVal(m.avg_stride_m, 'm')}`, 'var(--amber)'],
+      ];
+    }
+    if (sp === 'swimming') {
+      return [
+        ['总游距 / 有效时长', `${s.distance_m || 0} m`, `${s.duration_str || '—'} (总 ${s.elapsed_str || '—'})`, 'var(--text)'],
+        ['均配速 /100m', s.avg_pace_str || '—', `最快 ${s.best_pace_str || '—'}`, 'var(--accent)'],
+        ['平均 SWOLF', fmtVal(m.avg_swolf), `最佳 ${fmtVal(m.best_swolf)} · 漂移 ${fmtVal(m.swolf_drift)}`, 'var(--emerald)'],
+        ['游休密度 / DPS', fmtVal(m.swim_rest_density_pct, '%'), `DPS ${fmtVal(m.dps_m, ' m/划')}`, 'var(--amber)'],
+      ];
+    }
+    return [
+      ['统计周期', `${s.window_days || 14} 天`, `${s.total_sessions || 0} 场 · ${s.total_hours || 0} h`, 'var(--text)'],
+      ['CTL / ATL / TSB', `${fmtVal(m.ctl)} / ${fmtVal(m.atl)}`, `TSB ${fmtVal(m.tsb)}`, 'var(--accent)'],
+      ['静息 RHR / HRV', `${fmtVal(m.avg_rhr)} bpm`, `HRV ${fmtVal(m.avg_hrv)} ms`, 'var(--emerald)'],
+      ['睡眠 / 电量 BB', `${fmtVal(m.avg_sleep_h, ' h')}`, `BB ${fmtVal(m.avg_body_battery_high)} · 步数 ${fmtVal(m.avg_steps)}`, 'var(--amber)'],
+    ];
+  }
+
+  function renderSplits(r, sp) {
+    const splits = r.splits || [];
+    $('splitsCount').textContent = `共 ${splits.length} 项`;
+    if (sp === 'rowing') {
+      $('splitsTitle').textContent = '500m 分段节奏与力曲线质量';
+      $('splitsHead').innerHTML = '<tr><th>分段</th><th>桨数</th><th>均功</th><th>配速</th><th>心率</th><th>W/bpm</th><th>峰值位</th><th>凹陷率</th></tr>';
+      $('splitsBody').innerHTML = splits.map(x => `<tr>
+        <td><b>${esc(x.label)}</b></td><td>${x.strokes}</td><td style="color:var(--accent);font-weight:700;">${x.avg_watts}W</td>
+        <td>${esc(x.avg_pace_str)}</td><td style="color:var(--coral);">${x.avg_hr || '—'}</td><td>${x.watts_per_hr || '—'}</td>
+        <td>${x.avg_peak_pos_pct}%</td><td>${x.dip_rate_pct}%</td></tr>`).join('');
+    } else if (sp === 'overall') {
+      $('splitsTitle').textContent = '周期跨项目训练结构';
+      $('splitsHead').innerHTML = '<tr><th>项目</th><th>场次</th><th>时长</th><th>占比</th><th>距离</th><th>负荷</th></tr>';
+      $('splitsBody').innerHTML = splits.map(x => `<tr>
+        <td><b>${esc(x.label || x.sport)}</b></td><td>${x.sessions}</td><td>${x.duration_h}h</td>
+        <td style="color:var(--emerald);">${x.share_pct}%</td><td>${x.distance_km}km</td><td style="color:var(--amber);">${x.load}</td></tr>`).join('');
+    } else {
+      $('splitsTitle').textContent = '分段 / 分组明细';
+      $('splitsHead').innerHTML = '<tr><th>分段</th><th>距离</th><th>时长</th><th>功率/配速</th><th>心率</th><th>效率/SWOLF</th></tr>';
+      $('splitsBody').innerHTML = splits.length ? splits.map(x => `<tr>
+        <td><b>${esc(x.label)}</b></td>
+        <td>${x.distance_km ? x.distance_km + 'km' : (x.distance_m ? x.distance_m + 'm' : '—')}</td>
+        <td>${esc(x.duration_str || '—')}</td>
+        <td style="color:var(--accent);font-weight:700;">${esc(x.pace_str || (x.avg_watts ? x.avg_watts + 'W' : '—'))}</td>
+        <td style="color:var(--coral);">${fmtVal(x.avg_hr)}</td>
+        <td style="color:var(--emerald);">${fmtVal(x.swolf ?? x.ef)}</td></tr>`).join('')
+        : '<tr><td colspan="6" class="muted" style="text-align:center;">暂无分段明细</td></tr>';
+    }
+  }
+
+  function drawProgression(r, sp) {
+    const series = sp === 'rowing' ? (r.stroke_series || []) : (r.time_series || []);
+    if (series.length < 2) {
+      $('progCard').classList.add('hidden');
+      return;
+    }
+    $('progCard').classList.remove('hidden');
+    const { ctx, w, h } = prepCanvas($('progCanvas'));
+    const pad = { l: 42, r: 36, t: 16, b: 24 };
+    const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+    const sx = i => pad.l + (i / (series.length - 1)) * pw;
+
+    const getV1 = d => sp === 'rowing' ? d.w : (sp === 'cycling' ? d.w : (sp === 'running' ? d.pace_s : (sp === 'swimming' ? d.pace_100m : d.ctl)));
+    const getV2 = d => sp === 'overall' ? d.atl : d.hr;
+    const invert1 = (sp === 'running' || sp === 'swimming');
+
+    const a1 = series.map(getV1).filter(v => v > 0);
+    const a2 = series.map(getV2).filter(v => v > 0);
+    const min1 = a1.length ? (invert1 ? Math.min(...a1) * 0.92 : 0) : 0;
+    const max1 = a1.length ? Math.max(...a1) * 1.12 : 100;
+    const min2 = a2.length ? Math.max(0, Math.min(...a2) * 0.85) : 0;
+    const max2 = a2.length ? Math.max(...a2) * 1.12 : 180;
+
+    ctx.strokeStyle = '#1b2638'; ctx.lineWidth = 1; ctx.fillStyle = '#64748b'; ctx.font = '10px ui-monospace, monospace';
+    for (let g = 0; g <= 4; g++) {
+      const y = pad.t + (ph * g) / 4;
+      ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+      const lVal = invert1 ? (min1 + (max1 - min1) * (g / 4)) : (min1 + (max1 - min1) * (1 - g / 4));
+      ctx.textAlign = 'right'; ctx.fillText(Math.round(lVal), pad.l - 5, y + 3);
+      ctx.textAlign = 'left'; ctx.fillText(Math.round(min2 + (max2 - min2) * (1 - g / 4)), w - pad.r + 5, y + 3);
+    }
+
+    const plot = (getter, lo, hi, col, width, inv) => {
+      const span = Math.max(1e-6, hi - lo);
+      ctx.strokeStyle = col; ctx.lineWidth = width; ctx.beginPath();
+      let started = false;
+      series.forEach((d, i) => {
+        const v = getter(d);
+        if (!v || v <= 0) return;
+        const n = Math.max(0, Math.min(1, (v - lo) / span));
+        const y = pad.t + (inv ? n : 1 - n) * ph;
+        if (!started) { ctx.moveTo(sx(i), y); started = true; } else ctx.lineTo(sx(i), y);
+      });
+      ctx.stroke();
+    };
+    if (a2.length) plot(getV2, min2, max2, '#fb7185', 1.8, false);
+    if (a1.length) plot(getV1, min1, max1, '#38bdf8', 2.2, invert1);
+  }
+
+  function drawFeaturedCurves(r, sp) {
+    const fc = (sp === 'rowing' && Array.isArray(r.featured_curves)) ? r.featured_curves : [];
+    if (!fc.length) {
+      $('curveCard').classList.add('hidden');
+      return;
+    }
+    $('curveCard').classList.remove('hidden');
+    const ex = fc.find(c => c.role === 'exemplar') || fc[0];
+    const is = fc.find(c => c.role === 'issue' || c.role === 'interpolated') || fc[1] || null;
+    const ptsOf = c => c ? ((c.raw_pts && c.raw_pts.length) ? c.raw_pts : (c.pm5_pts || []).map(v => v / 2.248)) : [];
+    const p1 = ptsOf(ex), p2 = ptsOf(is);
+    const peak = Math.max(1, ...p1, ...p2);
+
+    const { ctx, w, h } = prepCanvas($('curveCanvas'));
+    const pad = { l: 42, r: 16, t: 16, b: 24 };
+    const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+    const sy = v => pad.t + ph - (v / (peak * 1.12)) * ph;
+
+    ctx.strokeStyle = '#1b2638'; ctx.lineWidth = 1; ctx.fillStyle = '#64748b'; ctx.font = '10px ui-monospace, monospace';
+    for (let g = 0; g <= 4; g++) {
+      const y = pad.t + (ph * g) / 4;
+      ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+      ctx.textAlign = 'right'; ctx.fillText(Math.round(peak * 1.12 * (1 - g / 4)), pad.l - 5, y + 3);
+    }
+    const plotArr = (arr, col) => {
+      if (arr.length < 2) return;
+      ctx.strokeStyle = col; ctx.lineWidth = 2.3; ctx.beginPath();
+      arr.forEach((v, i) => {
+        const x = pad.l + (i / (arr.length - 1)) * pw;
+        if (i === 0) ctx.moveTo(x, sy(v)); else ctx.lineTo(x, sy(v));
+      });
+      ctx.stroke();
+    };
+    plotArr(p1, '#34d399');
+    plotArr(p2, '#fb7185');
+    $('curveNote').textContent =
+      `绿线标杆：#${ex.id} (${ex.meters || 0}m · ${ex.watts || 0}W · 凹陷 ${ex.dip_pct ?? 0}%)` +
+      (is ? `   |   红线问题：#${is.id} (${is.meters || 0}m · ${is.watts || 0}W · 凹陷 ${is.dip_pct ?? 0}%)` : '');
+  }
+
+  function renderSession() {
+    const list = getFiltered();
+    const r = list.find(x => x.session_id === st.selectedId) || list[0];
+    if (!r) {
+      $('emptyState').classList.remove('hidden');
+      $('emptyState').innerHTML = '<div class="loading-box">当前筛选下暂无复盘报告。<br>请在本地运行 <code>.\\tools\\dev.ps1 sync-coach</code> 将 <code>tools/coach_reports/</code> 同步到 Google Drive。</div>';
+      $('reportContent').classList.add('hidden');
+      return;
+    }
+    $('emptyState').classList.add('hidden');
+    $('reportContent').classList.remove('hidden');
+
+    const sp = getSport(r), sm = SPORT_META[sp];
+    const res = resolveCoach(r), ai = res.ai || {};
+    const scores = ai.scores || r.scores_baseline || {};
+    const overall = scores.overall ?? 0;
+
+    $('repHeaderTitle').textContent = `${sm.icon} ${r.activity_name || r.session_id}`;
+    $('sportBadge').textContent = `${sm.icon} ${sm.name}`;
+    $('engineBadge').textContent = ai.engine || '量化基线';
+    $('dateBadge').textContent = `${r.date || ''} ${r.time_range || ''}`.trim();
+
+    $('btnEdStd').className = (res.key === 'standard' ? 'active-tab' : '');
+    $('btnEdStd').disabled = !res.hasStd && res.hasStrict;
+    $('btnEdStrict').className = (res.key === 'strict' ? 'strict-active' : '');
+    $('btnEdStrict').disabled = !res.hasStrict && res.hasStd;
+    $('btnCloudGemini').classList.toggle('hidden', !st.hasGeminiKey);
+
+    $('scoreNum').textContent = overall;
+    $('scoreNum').style.color = getScoreColor(overall);
+    $('scoreRing').style.borderColor = getScoreColor(overall);
+    $('scoreLbl').textContent = res.key === 'strict' ? '严肃评分' : '综合评分';
+
+    $('aiHeadline').textContent = ai.headline || '（尚未生成 AI 教练点评，可本地运行对应 Coach Skill 或配置云端 Gemini）';
+    $('aiSummary').textContent = ai.summary_paragraph || '';
+
+    $('subscoresGrid').innerHTML = sm.subscores.map(([k, lbl, col]) => {
+      const v = scores[k];
+      const pct = v !== undefined && v !== null ? Math.min(100, Math.max(0, Number(v))) : 0;
+      return `<div class="sub-item">
+        <div class="top"><span class="muted">${lbl}</span><b style="color:${col}">${v ?? '—'}</b></div>
+        <div class="bar-track"><div class="bar-fill" style="width:${pct}%; background:${col};"></div></div>
+      </div>`;
+    }).join('');
+
+    $('kpiGrid').innerHTML = buildKpis(r, sp).map(([k, v, s, col]) =>
+      `<div class="kpi"><div class="k">${k}</div><div class="v" style="color:${col}">${esc(v)}</div><div class="s">${esc(s)}</div></div>`
+    ).join('');
+
+    const hls = ai.highlights || [];
+    $('highlightsList').innerHTML = hls.length
+      ? hls.map(x => `<li style="margin-bottom:4px;">${esc(x)}</li>`).join('')
+      : '<li class="muted">暂无亮点记录</li>';
+
+    const issues = ai.issues || [];
+    $('issuesList').innerHTML = issues.length ? issues.map(it => {
+      const sev = String(it.severity || 'medium').toLowerCase();
+      return `<div class="issue-card ${sev}">
+        <div style="font-weight:700; margin-bottom:3px;">${esc(it.title || '诊断项')} <span class="pill ${sev === 'high' ? 'err' : 'warn'}">${esc(sev)}</span></div>
+        ${it.evidence ? `<div style="font-size:12px;"><b>证据：</b>${esc(it.evidence)}</div>` : ''}
+        ${it.root_cause ? `<div style="font-size:12px;" class="muted"><b>根因：</b>${esc(it.root_cause)}</div>` : ''}
+        ${it.fix ? `<div style="font-size:12px; color:#86efac;"><b>改进：</b>${esc(it.fix)}</div>` : ''}
+      </div>`;
+    }).join('') : '<div class="muted">本场暂无显著问题项。</div>';
+
+    const drills = ai.drills || [];
+    $('drillsList').innerHTML = drills.length ? drills.map(d =>
+      `<div class="drill-card">
+        <div style="font-weight:700; color:#6ee7b7;">${esc(d.name || '专项练习')}</div>
+        ${d.protocol ? `<div style="font-size:12px; margin-top:2px;"><b>执行：</b>${esc(d.protocol)}</div>` : ''}
+        ${d.cue ? `<div style="font-size:12px; color:#bae6fd;"><b>发力提示：</b>${esc(d.cue)}</div>` : ''}
+      </div>`
+    ).join('') : '<div class="muted" style="margin-bottom:8px;">暂无专项练习卡片。</div>';
+
+    const np = ai.next_session_plan || {};
+    $('nextPlanBox').innerHTML = np.goal
+      ? `<div style="font-weight:700; color:#7dd3fc; margin-bottom:4px;">📅 下一课建议：${esc(np.goal)}</div>
+         <div style="font-size:12px;"><b>强度/配速：</b>${esc(np.target_pace_or_zone || np.target_pace || '—')} · <b>量：</b>${esc(np.duration_or_distance || np.distance || '—')}</div>
+         ${np.key_focus ? `<div style="font-size:12px; color:#cbd5e1; margin-top:3px;"><b>核心关注：</b>${esc(np.key_focus)}</div>` : ''}`
+      : '<div class="muted">暂无下一课计划。</div>';
+
+    renderSplits(r, sp);
+    drawProgression(r, sp);
+    drawFeaturedCurves(r, sp);
+  }
+
+  function renderTrends() {
+    const list = getFiltered().slice().reverse();
+    $('trendsSub').textContent = `共 ${list.length} 场`;
+    $('trendsBody').innerHTML = list.slice().reverse().map(r => {
+      const sp = getSport(r), sm = SPORT_META[sp], s = r.summary || {}, res = resolveCoach(r);
+      const sStd = res.ed.standard && res.ed.standard.scores ? res.ed.standard.scores.overall : '—';
+      const sStr = res.ed.strict && res.ed.strict.scores ? res.ed.strict.scores.overall : '—';
+      return `<tr>
+        <td>${esc(r.date || r.session_id)}</td><td>${sm.icon} ${sm.name}</td>
+        <td>${sp === 'overall' ? `${s.window_days || 14}天` : (s.distance_km ? s.distance_km + 'km' : (s.distance_m || 0) + 'm')}</td>
+        <td>${esc(s.avg_watts ? s.avg_watts + 'W' : (s.avg_pace_str || '—'))}</td>
+        <td>${fmtVal(s.avg_hr)}</td>
+        <td style="color:var(--accent);font-weight:700;">${sStd}</td>
+        <td style="color:var(--coral);font-weight:700;">${sStr}</td>
+        <td style="max-width:260px; overflow:hidden; text-overflow:ellipsis;">${esc((res.ai && res.ai.headline) || '—')}</td>
+      </tr>`;
+    }).join('');
+
+    const { ctx, w, h } = prepCanvas($('trendsCanvas'));
+    if (list.length < 2) {
+      ctx.fillStyle = '#64748b'; ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('至少需要 2 场报告才能绘制历史趋势折线', w / 2, h / 2);
+      return;
+    }
+    const pad = { l: 38, r: 16, t: 18, b: 26 };
+    const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+    const sx = i => pad.l + (i / (list.length - 1)) * pw;
+    const sy = v => pad.t + ph - (Math.max(0, Math.min(100, v)) / 100) * ph;
+
+    ctx.strokeStyle = '#1b2638'; ctx.lineWidth = 1; ctx.fillStyle = '#64748b'; ctx.font = '10px ui-monospace, monospace';
+    [0, 50, 75, 100].forEach(g => {
+      const y = sy(g);
+      ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+      ctx.textAlign = 'right'; ctx.fillText(g, pad.l - 5, y + 3);
+    });
+
+    const plotScores = (pick, col) => {
+      ctx.strokeStyle = col; ctx.lineWidth = 2.4; ctx.beginPath();
+      let started = false;
+      list.forEach((r, i) => {
+        const v = pick(r);
+        if (!v) return;
+        const x = sx(i), y = sy(v);
+        if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      list.forEach((r, i) => {
+        const v = pick(r);
+        if (!v) return;
+        ctx.fillStyle = col; ctx.beginPath(); ctx.arc(sx(i), sy(v), 3.5, 0, Math.PI * 2); ctx.fill();
+      });
+    };
+    plotScores(r => { const res = resolveCoach(r); return (res.ed.standard && res.ed.standard.scores && res.ed.standard.scores.overall) || (r.scores_baseline && r.scores_baseline.overall); }, '#38bdf8');
+    plotScores(r => { const res = resolveCoach(r); return res.ed.strict && res.ed.strict.scores && res.ed.strict.scores.overall; }, '#fb7185');
+  }
+
+  function renderAll() {
+    $('btnViewSession').classList.toggle('active-tab', st.view === 'session');
+    $('btnViewTrends').classList.toggle('active-tab', st.view === 'trends');
+    $('sessionPanel').classList.toggle('hidden', st.view !== 'session');
+    $('trendsPanel').classList.toggle('hidden', st.view !== 'trends');
+    renderReadiness();
+    renderRawLogs();
+    renderSidebar();
+    if (st.view === 'session') renderSession();
+    else renderTrends();
+  }
+
+  function loadBootstrap() {
+    $('syncTimeBadge').textContent = '加载中...';
+    if (typeof google === 'undefined' || !google.script || !google.script.run) {
+      $('emptyState').innerHTML = '<div class="loading-box">本页面需通过 Google Apps Script Web App 打开（<code>doGet()</code>）。本地电脑请直接使用 <code>.\\tools\\dev.ps1 coach</code>。</div>';
+      return;
+    }
+    google.script.run
+      .withSuccessHandler(data => {
+        st.reports = data.reports || [];
+        st.rawLogs = data.raw_logs || [];
+        st.wellness = data.wellness_context || null;
+        st.hasGeminiKey = !!data.has_gemini_key;
+        $('syncTimeBadge').textContent = `已同步 ${String(data.loaded_at || '').slice(11, 16)}`;
+        $('syncTimeBadge').className = 'pill ok';
+        renderAll();
+      })
+      .withFailureHandler(err => {
+        $('syncTimeBadge').textContent = '加载失败';
+        $('syncTimeBadge').className = 'pill err';
+        $('emptyState').innerHTML = `<div class="loading-box" style="color:#fda4af;">加载 Drive 报告失败：${esc(err && err.message ? err.message : err)}</div>`;
+      })
+      .getCoachBootstrap();
+  }
+
+  // --- Wire UI ---
+  document.querySelectorAll('.sport-chip').forEach(btn => {
+    btn.onclick = () => { st.sportFilter = btn.dataset.sport; renderAll(); };
+  });
+  $('btnViewSession').onclick = () => { st.view = 'session'; renderAll(); };
+  $('btnViewTrends').onclick = () => { st.view = 'trends'; renderAll(); };
+  $('btnReload').onclick = loadBootstrap;
+
+  $('btnEdStd').onclick = () => {
+    st.edition = 'standard';
+    try { localStorage.setItem('pf550_gas_edition', 'standard'); } catch {}
+    renderSession();
+  };
+  $('btnEdStrict').onclick = () => {
+    st.edition = 'strict';
+    try { localStorage.setItem('pf550_gas_edition', 'strict'); } catch {}
+    renderSession();
+  };
+
+  $('btnSyncWellness').onclick = () => {
+    const btn = $('btnSyncWellness');
+    btn.disabled = true; btn.textContent = '🔄 同步中...';
+    google.script.run
+      .withSuccessHandler(res => {
+        st.wellness = res.wellness_context || st.wellness;
+        renderReadiness();
+        showToast('Intervals + Garmin 体能数据已刷新');
+        btn.disabled = false; btn.textContent = '🔄 刷新体能';
+      })
+      .withFailureHandler(err => {
+        showToast(`刷新失败：${err.message || err}`, 4000);
+        btn.disabled = false; btn.textContent = '🔄 刷新体能';
+      })
+      .syncWellnessNow();
+  };
+
+  $('btnUploadFile').onclick = () => $('inpFileUpload').click();
+  $('inpFileUpload').onchange = async ev => {
+    const f = ev.target.files[0];
+    ev.target.value = '';
+    if (!f) return;
+    const text = await f.text();
+    showToast(`正在上传 ${f.name} 到 Google Drive...`);
+    google.script.run
+      .withSuccessHandler(res => {
+        showToast(`已写入 Drive: ${res.folder}/${res.filename}`);
+        loadBootstrap();
+      })
+      .withFailureHandler(err => showToast(`上传失败：${err.message || err}`, 4000))
+      .uploadRowingLog(f.name, text);
+  };
+
+  $('btnCloudGemini').onclick = () => {
+    if (!st.selectedId) return;
+    const btn = $('btnCloudGemini');
+    btn.disabled = true; btn.textContent = '⚡ 云端分析中...';
+    google.script.run
+      .withSuccessHandler(res => {
+        const idx = st.reports.findIndex(x => x.session_id === res.report.session_id);
+        if (idx >= 0) st.reports[idx] = res.report;
+        renderAll();
+        showToast('云端 Gemini 双版本点评已生成并写回 Google Drive');
+        btn.disabled = false; btn.textContent = '⚡ 云端 Gemini 补充点评';
+      })
+      .withFailureHandler(err => {
+        showToast(`Gemini 失败：${err.message || err}`, 4000);
+        btn.disabled = false; btn.textContent = '⚡ 云端 Gemini 补充点评';
+      })
+      .runCloudGeminiReview(st.selectedId, 'both');
+  };
+
+  window.addEventListener('resize', () => { if (st.reports.length) renderAll(); });
+  loadBootstrap();
+})();
+</script>
+</body>
+</html>
