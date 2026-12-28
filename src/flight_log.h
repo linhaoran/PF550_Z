@@ -114,24 +114,46 @@ void flight_log_request_flush(bool flush_session, uint32_t delay_ms);
  */
 bool flight_log_is_flushing(void);
 
-/* ---------- Binary / Text Query Helpers for BLE Sync Service (src/ble_sync.c) ---------- */
+/**
+ * Returns true if a rowing workout session is currently active in RAM.
+ */
+bool flight_log_is_active(void);
+
+/* ---------- Wall-Clock Sync (PF550-Sync v2 TIME command) ---------- */
+#define FL_EPOCH_MIN 1700000000u /* >= this value in fl_sess_hdr.start_time means UTC Unix epoch */
+
+int  flight_log_set_clock(uint32_t unix_s, int8_t tz_qhr);
+bool flight_log_get_clock(uint32_t *epoch_out, int8_t *tz_out);
+
+/* ---------- Lightweight Persisted Runtime Config (A-Zone CFG record, zero DTS change) ---------- */
+struct fl_persisted_cfg {
+	uint16_t idle_timeout_s; /* 0 or 60..3600 (default CONFIG_PF550_IDLE_TIMEOUT_SEC) */
+	uint8_t  led_dim;        /* 0=normal, 1=night 20%, 2=night off (alerts only) */
+	uint16_t sync_idle_s;    /* 30..300 (default 60) */
+};
+
+void flight_log_get_cfg(struct fl_persisted_cfg *out);
+int  flight_log_save_cfg(const struct fl_persisted_cfg *cfg);
+
+/* ---------- Binary / JSON Query Helpers for BLE Sync Service v2 (src/ble_sync.c) ---------- */
 struct fl_sync_sess_info {
-	uint8_t  hdr_raw[64];
-	uint8_t  is_coach;   /* 1 = COACH (64B stroke), 0 = DEBUG (16B sample) */
-	uint8_t  ring_id;    /* 0 = COACH/B1, 1 = B2 fault vault */
+	uint8_t  hdr_raw[64]; /* 64B fl_sess_hdr with resolved real start_time & tz_qhr */
+	uint8_t  is_coach;    /* 1 = COACH (64B stroke), 0 = DEBUG (16B sample) */
+	uint8_t  ring_id;     /* 0 = COACH/B1, 1 = B2 fault vault */
 	uint8_t  start_pg;
-	uint8_t  rec_size;   /* 64 or 16 */
+	uint8_t  rec_size;    /* 64 or 16 */
 	uint16_t rec_count;
 };
 
-int flight_log_sync_format_stat(char *buf, size_t len);
-int flight_log_sync_format_list(char *buf, size_t len);
+int flight_log_sync_format_stat_json(char *buf, size_t len);
+int flight_log_sync_iter_list_json(bool (*cb)(const char *chunk, void *ctx), void *ctx);
 int flight_log_sync_iter_events(size_t max_count,
 				bool (*cb)(const char *line, void *ctx), void *ctx);
 int flight_log_sync_find_session(uint32_t session_id, struct fl_sync_sess_info *out);
 int flight_log_sync_read_records(const struct fl_sync_sess_info *info,
 				 uint16_t start_idx, uint16_t count, void *dst);
-int flight_log_sync_clear(const char *target, char *msg, size_t msg_len);
+int flight_log_sync_flush_now(char *json_out, size_t len);
+int flight_log_sync_clear(const char *target, char *json_out, size_t len);
 
 #if IS_ENABLED(CONFIG_SHELL)
 int flight_log_shell_stat(const struct shell *sh);

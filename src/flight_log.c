@@ -27,13 +27,12 @@ LOG_MODULE_REGISTER(flight_log, LOG_LEVEL_INF);
 #define FL_EV_STAGE_BYTES     2048u       /* 2 KB RAM staging for A-zone events */
 
 #define FL_SESS_MAGIC         0x50465331u /* "PFS1" (DEBUG 5s snapshot session) */
-#define FL_SESS_VERSION       1u
+#define FL_SESS_VERSION       2u          /* v2: 16B/5s + native start_time & tz_qhr */
 #define FL_MAX_RAM_SAMPLES    1408u       /* 1408 * 16 B = 22,528 B (22 KB -> 117 min @ 5s) */
 #define FL_MAX_SESS_PAGES     6u          /* 6 * 4096 = 24,576 B >= 64 + 22,528 B */
 
 #define FL_COACH_MAGIC         0x50464331u /* "PFC1" (COACH 64B/stroke force-curve session) */
-#define FL_COACH_VERSION_V1    1u          /* v1: 40-pt linear uint8 curve (legacy read-compat) */
-#define FL_COACH_VERSION       2u          /* v2: 2nd-order 4-bit DPCM2 (up to 78 pts in 40B) */
+#define FL_COACH_VERSION       3u          /* v3: 2nd-order 4-bit DPCM2 (78 pts) + native start_time & tz_qhr */
 #define FL_COACH_PAGES         (FL_B1_PAGES + FL_B2_PAGES) /* 20 + 12 = 32 pages (128 KB) */
 #define FL_COACH_CURVE_BYTES   40u
 #define FL_COACH_DPCM2_MAX_PTS 78u         /* 2B (y0, y1) + 38B (76 x 4-bit residuals) = 78 pts */
@@ -98,11 +97,12 @@ struct fl_coach_stroke {
 };
 BUILD_ASSERT(sizeof(struct fl_coach_stroke) == 64u, "fl_coach_stroke must be 64B");
 
-/* 64-byte workout session header (stored at offset 0 of session's first page) */
+/* 64-byte workout session header v3 (stored at offset 0 of session's first page) */
 struct fl_sess_hdr {
 	uint32_t magic;
-	uint32_t session_id;
-	uint32_t boot_seq;
+	uint16_t session_id;
+	uint16_t boot_seq;
+	uint32_t start_time; /* >= FL_EPOCH_MIN: UTC Unix epoch; < FL_EPOCH_MIN: unsynced uptime_s */
 	uint16_t version;
 	uint16_t fault_mask;
 	uint16_t duration_s;
@@ -124,8 +124,10 @@ struct fl_sess_hdr {
 	uint16_t sample_count;
 	uint8_t  samples_wrapped;
 	uint8_t  end_reason; /* 0=STOP, 1=ROWER_DISC, 2=IDLE_SLEEP, 3=MANUAL */
-	uint16_t reserved;
-	uint32_t reserved2;
+	uint16_t gap_strokes;
+	uint16_t interp_points;
+	uint8_t  avg_drag;
+	int8_t   tz_qhr;     /* UTC offset in 15-min steps (UTC+8 = +32, -128 = unknown) */
 	uint32_t data_crc32;
 	uint32_t hdr_crc32;
 };
@@ -267,6 +269,8 @@ struct fl_live_session {
 	uint8_t  rower_disc_reason;
 	uint8_t  periph_disc_reason;
 	uint8_t  end_reason;
+	uint32_t start_time; /* >= FL_EPOCH_MIN: UTC Unix epoch; else uptime_s at workout start */
+	int8_t   tz_qhr;     /* 15-min UTC offset or -128 */
 #if IS_ENABLED(CONFIG_PF550_LOG_PROFILE_COACH)
 	uint16_t gap_strokes;
 	uint32_t interp_points;
@@ -276,6 +280,18 @@ struct fl_live_session {
 };
 
 static struct fl_live_session live;
+
+/* Wall-clock anchor synced via BLE TIME command (16 B RAM) */
+static int64_t g_boot_epoch_s; /* 0 = unsynced; >0 = unix_s - (k_uptime_get() / 1000) */
+static int8_t  g_tz_qhr = -128;
+
+/* Persisted runtime config (restored from A-zone CFG records on boot) */
+static struct fl_persisted_cfg g_persisted_cfg = {
+	.idle_timeout_s = CONFIG_PF550_IDLE_TIMEOUT_SEC,
+	.led_dim        = 0u,
+	.sync_idle_s    = 60u,
+};
+static bool g_cfg_replaying;
 
 /* Monotonic tick counters preserved across idle -> active session transitions */
 static bool     g_have_prev_tick;
@@ -338,6 +354,83 @@ static void format_fault_mask(uint16_t mask, char *buf, size_t len)
 	}
 }
 
+static inline bool cfg_is_default(const struct fl_persisted_cfg *c)
+{
+	return c->idle_timeout_s == CONFIG_PF550_IDLE_TIMEOUT_SEC &&
+	       c->led_dim == 0u &&
+	       c->sync_idle_s == 60u;
+}
+
+static void parse_cfg_from_text(const char *txt, uint8_t len, struct fl_persisted_cfg *out)
+{
+	if (!txt || len < 5u || memcmp(txt, "CFG ", 4u) != 0) {
+		return;
+	}
+	char buf[FL_EV_MAX_TEXT + 1];
+	uint8_t n = (len < sizeof(buf) - 1u) ? len : (uint8_t)(sizeof(buf) - 1u);
+	memcpy(buf, txt, n);
+	buf[n] = '\0';
+
+	const char *p;
+	if ((p = strstr(buf, "idle=")) != NULL) {
+		int v = atoi(p + 5);
+		if (v == 0 || (v >= 60 && v <= 3600)) {
+			out->idle_timeout_s = (uint16_t)v;
+		}
+	}
+	if ((p = strstr(buf, "dim=")) != NULL) {
+		int v = atoi(p + 4);
+		if (v >= 0 && v <= 2) {
+			out->led_dim = (uint8_t)v;
+		}
+	}
+	if ((p = strstr(buf, "sync=")) != NULL) {
+		int v = atoi(p + 5);
+		if (v >= 30 && v <= 300) {
+			out->sync_idle_s = (uint16_t)v;
+		}
+	}
+}
+
+static void ev_write_cfg_direct_locked(const struct flash_area *fa)
+{
+	if (g_cfg_replaying || cfg_is_default(&g_persisted_cfg)) {
+		return;
+	}
+	char txt[64];
+	int n = snprintk(txt, sizeof(txt), "CFG idle=%u dim=%u sync=%u",
+			 g_persisted_cfg.idle_timeout_s,
+			 g_persisted_cfg.led_dim,
+			 g_persisted_cfg.sync_idle_s);
+	if (n <= 0) {
+		return;
+	}
+	uint8_t tlen = (uint8_t)n;
+	uint16_t pad = (uint16_t)align4(tlen);
+	uint16_t rsz = (uint16_t)(sizeof(struct fl_ev_rec_hdr) + pad);
+	if (ev_cur_off + rsz > FL_PAGE_SIZE) {
+		return;
+	}
+	struct fl_ev_rec_hdr rh = {
+		.magic = FL_EV_REC_MAGIC,
+		.level = FL_EV_INF,
+		.text_len = tlen,
+		.uptime_ms = k_uptime_get_32(),
+		.crc32 = 0u,
+	};
+	rh.crc32 = calc_ev_rec_crc(&rh, (const uint8_t *)txt);
+	uint8_t raw[sizeof(rh) + 64u];
+	memcpy(raw, &rh, sizeof(rh));
+	memcpy(raw + sizeof(rh), txt, tlen);
+	for (uint16_t i = tlen; i < pad; i++) {
+		raw[sizeof(rh) + i] = 0xFFu;
+	}
+	off_t dst = (off_t)ev_cur_page * FL_PAGE_SIZE + ev_cur_off;
+	if (flash_area_write(fa, dst, raw, rsz) == 0) {
+		ev_cur_off += rsz;
+	}
+}
+
 /* ---------- Low-Level A-Zone (Event Journal) Flash Operations ---------- */
 static int ev_open_page_locked(const struct flash_area *fa, uint8_t page_idx, uint32_t page_seq)
 {
@@ -361,6 +454,8 @@ static int ev_open_page_locked(const struct flash_area *fa, uint8_t page_idx, ui
 	ev_cur_page = page_idx;
 	ev_cur_off = sizeof(hdr);
 	ev_cur_seq = page_seq;
+	/* Auto-preserve non-default runtime CFG across A-zone page wrap */
+	ev_write_cfg_direct_locked(fa);
 	return 0;
 }
 
@@ -387,10 +482,14 @@ static void ev_scan_locked(void)
 		return;
 	}
 
-	uint32_t best_seq = 0;
-	uint8_t  best_page = 0;
-	uint32_t max_boot = 0;
-	uint32_t boot_recs = 0;
+	struct {
+		uint8_t  page;
+		uint32_t seq;
+		uint32_t boot;
+	} pages[FL_EV_PAGES];
+	size_t n_pages = 0u;
+	uint32_t max_boot = 0u;
+	uint32_t boot_recs = 0u;
 
 	for (uint8_t p = 0; p < FL_EV_PAGES; p++) {
 		struct fl_ev_page_hdr hdr;
@@ -399,37 +498,53 @@ static void ev_scan_locked(void)
 			if (hdr.boot_seq != 0xFFFFFFFFu && hdr.boot_seq > max_boot) {
 				max_boot = hdr.boot_seq;
 			}
-			if (hdr.page_seq >= best_seq) {
-				best_seq = hdr.page_seq;
-				best_page = p;
+			pages[n_pages].page = p;
+			pages[n_pages].seq = hdr.page_seq;
+			pages[n_pages].boot = hdr.boot_seq;
+			++n_pages;
+		}
+	}
+	/* Sort ascending by page_seq so the newest CFG record wins cleanly */
+	for (size_t i = 0; i < n_pages; i++) {
+		for (size_t j = i + 1; j < n_pages; j++) {
+			if (pages[j].seq < pages[i].seq) {
+				__typeof__(pages[0]) tmp = pages[i];
+				pages[i] = pages[j];
+				pages[j] = tmp;
 			}
-			/* Scan valid records on this page so multiple boots on the same 4 KB page advance boot_seq */
-			off_t pbase = (off_t)p * FL_PAGE_SIZE;
-			uint32_t poff = sizeof(struct fl_ev_page_hdr);
-			while (poff + sizeof(struct fl_ev_rec_hdr) <= FL_PAGE_SIZE) {
-				struct fl_ev_rec_hdr rh;
-				if (flash_area_read(fa, pbase + poff, &rh, sizeof(rh)) != 0 ||
-				    rh.magic != FL_EV_REC_MAGIC || rh.text_len == 0u ||
-				    rh.text_len > FL_EV_MAX_TEXT) {
-					break;
-				}
-				uint32_t rsz = sizeof(rh) + align4(rh.text_len);
-				if (poff + rsz > FL_PAGE_SIZE) {
-					break;
-				}
-				char prefix[16];
-				uint8_t plen = (rh.text_len < sizeof(prefix)) ? rh.text_len : (uint8_t)sizeof(prefix);
-				if (flash_area_read(fa, pbase + poff + sizeof(rh), prefix, plen) == 0) {
-					uint32_t b = parse_boot_num_from_text(prefix, plen);
+		}
+	}
+
+	for (size_t idx = 0; idx < n_pages; idx++) {
+		off_t pbase = (off_t)pages[idx].page * FL_PAGE_SIZE;
+		uint32_t poff = sizeof(struct fl_ev_page_hdr);
+		while (poff + sizeof(struct fl_ev_rec_hdr) <= FL_PAGE_SIZE) {
+			struct fl_ev_rec_hdr rh;
+			if (flash_area_read(fa, pbase + poff, &rh, sizeof(rh)) != 0 ||
+			    rh.magic != FL_EV_REC_MAGIC || rh.text_len == 0u ||
+			    rh.text_len > FL_EV_MAX_TEXT) {
+				break;
+			}
+			uint32_t rsz = sizeof(rh) + align4(rh.text_len);
+			if (poff + rsz > FL_PAGE_SIZE) {
+				break;
+			}
+			char txt[FL_EV_MAX_TEXT + 1];
+			if (flash_area_read(fa, pbase + poff + sizeof(rh), txt, rh.text_len) == 0) {
+				txt[rh.text_len] = '\0';
+				if (calc_ev_rec_crc(&rh, (const uint8_t *)txt) == rh.crc32) {
+					uint32_t b = parse_boot_num_from_text(txt, rh.text_len);
 					if (b > 0u) {
 						++boot_recs;
 						if (b > max_boot) {
 							max_boot = b;
 						}
+					} else if (rh.text_len >= 5u && memcmp(txt, "CFG ", 4u) == 0) {
+						parse_cfg_from_text(txt, rh.text_len, &g_persisted_cfg);
 					}
 				}
-				poff += rsz;
 			}
+			poff += rsz;
 		}
 	}
 
@@ -438,12 +553,14 @@ static void ev_scan_locked(void)
 	}
 	cur_boot_seq = max_boot + 1u;
 
-	if (best_seq == 0u) {
+	if (n_pages == 0u) {
 		(void)ev_open_page_locked(fa, 0u, 1u);
 		flash_area_close(fa);
 		return;
 	}
 
+	uint8_t best_page = pages[n_pages - 1u].page;
+	uint32_t best_seq = pages[n_pages - 1u].seq;
 	ev_cur_page = best_page;
 	ev_cur_seq = best_seq;
 	ev_cur_off = sizeof(struct fl_ev_page_hdr);
@@ -639,7 +756,7 @@ static bool coach_verify_session(const struct coach_fa *cf, uint8_t start_page,
 		return false;
 	}
 	if (h.magic != FL_COACH_MAGIC ||
-	    (h.version != FL_COACH_VERSION_V1 && h.version != FL_COACH_VERSION) ||
+	    h.version != FL_COACH_VERSION ||
 	    h.sample_count > FL_COACH_MAX_STROKES) {
 		return false;
 	}
@@ -1220,12 +1337,49 @@ static void fl_flush_handler(struct k_work *work)
 	k_mutex_unlock(&flash_mutex);
 }
 
+static void capture_live_start_clock_locked(void)
+{
+	int64_t up_s = k_uptime_get() / 1000;
+	if (g_boot_epoch_s > 0) {
+		live.start_time = (uint32_t)(g_boot_epoch_s + up_s);
+		live.tz_qhr = g_tz_qhr;
+	} else {
+		live.start_time = (up_s < (int64_t)FL_EPOCH_MIN) ? (uint32_t)up_s : 0u;
+		live.tz_qhr = -128;
+	}
+}
+
+static uint32_t resolve_hdr_epoch(const struct fl_sess_hdr *h, int8_t *tz_out)
+{
+	if (h->start_time >= FL_EPOCH_MIN) {
+		if (tz_out) {
+			*tz_out = h->tz_qhr;
+		}
+		return h->start_time;
+	}
+	k_spinlock_key_t key = k_spin_lock(&ram_lock);
+	int64_t be = g_boot_epoch_s;
+	int8_t  tz = g_tz_qhr;
+	k_spin_unlock(&ram_lock, key);
+	if (h->boot_seq == (uint16_t)cur_boot_seq && be > 0 && h->start_time > 0u) {
+		if (tz_out) {
+			*tz_out = tz;
+		}
+		return (uint32_t)(be + (int64_t)h->start_time);
+	}
+	if (tz_out) {
+		*tz_out = -128;
+	}
+	return 0u;
+}
+
 /* ---------- Live Session Helper (RAM only, spinlock-safe) ---------- */
 static void reset_live_session_locked(uint32_t now_ms)
 {
 	memset(&live, 0, sizeof(live));
 	live.min_active_drx = 255u;
 	live.last_tick_ms = now_ms;
+	live.tz_qhr = -128;
 #if IS_ENABLED(CONFIG_PF550_LOG_PROFILE_COACH)
 	coach_reset_curve_locked();
 #endif
@@ -1266,14 +1420,17 @@ static void snapshot_and_queue_session(uint8_t end_reason, uint32_t now_ms, uint
 			uint16_t avg_drag = live.drag_cnt ? (uint16_t)(live.drag_sum / live.drag_cnt) : 0u;
 			flush_hdr.magic = FL_COACH_MAGIC;
 			flush_hdr.version = FL_COACH_VERSION;
-			flush_hdr.reserved = live.gap_strokes;
-			flush_hdr.reserved2 = (live.interp_points & 0xFFFFu) | ((uint32_t)(avg_drag & 0xFFu) << 16);
+			flush_hdr.gap_strokes = live.gap_strokes;
+			flush_hdr.interp_points = (uint16_t)(live.interp_points > 65535u ? 65535u : live.interp_points);
+			flush_hdr.avg_drag = (uint8_t)(avg_drag > 255u ? 255u : avg_drag);
 #else
 			flush_hdr.magic = FL_SESS_MAGIC;
 			flush_hdr.version = FL_SESS_VERSION;
 #endif
-			flush_hdr.session_id = next_session_id++;
-			flush_hdr.boot_seq = cur_boot_seq;
+			flush_hdr.session_id = (uint16_t)(next_session_id++);
+			flush_hdr.boot_seq = (uint16_t)cur_boot_seq;
+			flush_hdr.start_time = live.start_time;
+			flush_hdr.tz_qhr = live.tz_qhr;
 			flush_hdr.fault_mask = live.fault_mask;
 			flush_hdr.duration_s = (uint16_t)dur_s;
 			flush_hdr.meters = (uint16_t)(live.cur_meters > 65535u ? 65535u : live.cur_meters);
@@ -1432,6 +1589,7 @@ void flight_log_on_row_frame(const uint8_t *data, uint8_t len, uint32_t now_ms)
 			live.active = true;
 			live.start_ms = now_ms;
 			live.last_act_ms = now_ms;
+			capture_live_start_clock_locked();
 		}
 		if (live.active && !atomic_get(&flush_in_progress)) {
 			live.last_act_ms = now_ms;
@@ -1517,6 +1675,7 @@ void flight_log_on_row_frame(const uint8_t *data, uint8_t len, uint32_t now_ms)
 			live.active = true;
 			live.start_ms = now_ms;
 			live.last_act_ms = now_ms;
+			capture_live_start_clock_locked();
 			live.have_base = true;
 			/* Fresh workout starting from 0m/0 strokes: avoid subtracting the first 3-5m stroke! */
 			live.base_meters = (meters <= 15u && strokes <= 2u) ? 0u : meters;
@@ -2116,9 +2275,9 @@ int flight_log_shell_list(const struct shell *sh)
 		const struct fl_sess_hdr *h = &list_items_buf[i].h;
 		char fstr[80];
 		format_fault_mask(h->fault_mask, fstr, sizeof(fstr));
-		uint16_t gap_s = h->reserved;
-		uint16_t int_p = (uint16_t)(h->reserved2 & 0xFFFFu);
-		uint8_t  avg_d = (uint8_t)((h->reserved2 >> 16) & 0xFFu);
+		uint16_t gap_s = h->gap_strokes;
+		uint16_t int_p = h->interp_points;
+		uint8_t  avg_d = h->avg_drag;
 		shell_print(sh, "  #%-3u B%-3u %4us %4um %4uW  %3u/%-3u  %3u  %3u/%-4u  %u+%u/%-3u   %4u   %2u  [%s]",
 			    h->session_id, h->boot_seq, h->duration_s, h->meters, h->avg_watts,
 			    h->avg_hr, h->max_hr, avg_d, gap_s, int_p,
@@ -2190,9 +2349,9 @@ int flight_log_shell_dump(const struct shell *sh, const char *arg1, const char *
 
 	char fstr[96];
 	format_fault_mask(h.fault_mask, fstr, sizeof(fstr));
-	uint16_t gap_s = h.reserved;
-	uint16_t int_p = (uint16_t)(h.reserved2 & 0xFFFFu);
-	uint8_t  avg_d = (uint8_t)((h.reserved2 >> 16) & 0xFFu);
+	uint16_t gap_s = h.gap_strokes;
+	uint16_t int_p = h.interp_points;
+	uint8_t  avg_d = h.avg_drag;
 
 	shell_print(sh, "=== COACH Session #%u (Boot #%u, end=%u, rowerDisc=0x%02x, periphDisc=0x%02x, ver=%u) ===",
 		    h.session_id, h.boot_seq, h.end_reason,
@@ -2504,21 +2663,89 @@ bool flight_log_is_flushing(void)
 	return atomic_get(&flush_in_progress) != 0 || atomic_get(&pending_flush_session) != 0;
 }
 
-static inline int sync_append_clamp(int cur, int r, size_t cap)
+bool flight_log_is_active(void)
 {
-	if (cap == 0u) {
-		return 0;
-	}
-	if (r < 0) {
-		return cur;
-	}
-	int next = cur + r;
-	return (next >= (int)cap) ? ((int)cap - 1) : next;
+	k_spinlock_key_t key = k_spin_lock(&ram_lock);
+	bool act = live.active;
+	k_spin_unlock(&ram_lock, key);
+	return act;
 }
 
-int flight_log_sync_format_stat(char *buf, size_t len)
+int flight_log_set_clock(uint32_t unix_s, int8_t tz_qhr)
 {
-	if (!buf || len < 64u) {
+	if (unix_s < FL_EPOCH_MIN || unix_s > 4102444800u || tz_qhr < -48 || tz_qhr > 56) {
+		return -EINVAL;
+	}
+	int64_t up_s = k_uptime_get() / 1000;
+	k_spinlock_key_t key = k_spin_lock(&ram_lock);
+	g_boot_epoch_s = (int64_t)unix_s - up_s;
+	g_tz_qhr = tz_qhr;
+	/* Also upgrade currently running unsynced live session in place */
+	if (live.active && live.start_time > 0u && live.start_time < FL_EPOCH_MIN) {
+		live.start_time = (uint32_t)(g_boot_epoch_s + (int64_t)live.start_time);
+		live.tz_qhr = tz_qhr;
+	}
+	k_spin_unlock(&ram_lock, key);
+	return 0;
+}
+
+bool flight_log_get_clock(uint32_t *epoch_out, int8_t *tz_out)
+{
+	k_spinlock_key_t key = k_spin_lock(&ram_lock);
+	int64_t be = g_boot_epoch_s;
+	int8_t  tz = g_tz_qhr;
+	k_spin_unlock(&ram_lock, key);
+	if (be <= 0) {
+		if (epoch_out) {
+			*epoch_out = 0u;
+		}
+		if (tz_out) {
+			*tz_out = -128;
+		}
+		return false;
+	}
+	if (epoch_out) {
+		*epoch_out = (uint32_t)(be + (k_uptime_get() / 1000));
+	}
+	if (tz_out) {
+		*tz_out = tz;
+	}
+	return true;
+}
+
+void flight_log_get_cfg(struct fl_persisted_cfg *out)
+{
+	if (!out) {
+		return;
+	}
+	k_spinlock_key_t key = k_spin_lock(&ram_lock);
+	*out = g_persisted_cfg;
+	k_spin_unlock(&ram_lock, key);
+}
+
+int flight_log_save_cfg(const struct fl_persisted_cfg *cfg)
+{
+	if (!cfg) {
+		return -EINVAL;
+	}
+	if ((cfg->idle_timeout_s != 0u && (cfg->idle_timeout_s < 60u || cfg->idle_timeout_s > 3600u)) ||
+	    cfg->led_dim > 2u ||
+	    cfg->sync_idle_s < 30u || cfg->sync_idle_s > 300u) {
+		return -EINVAL;
+	}
+	k_spinlock_key_t key = k_spin_lock(&ram_lock);
+	g_persisted_cfg = *cfg;
+	k_spin_unlock(&ram_lock, key);
+
+	flight_log_event(FL_EV_INF, "CFG idle=%u dim=%u sync=%u",
+			 cfg->idle_timeout_s, cfg->led_dim, cfg->sync_idle_s);
+	flight_log_request_flush(false, 200u);
+	return 0;
+}
+
+int flight_log_sync_format_stat_json(char *buf, size_t len)
+{
+	if (!buf || len < 128u) {
 		return -EINVAL;
 	}
 	k_mutex_lock(&flash_mutex, K_FOREVER);
@@ -2538,55 +2765,45 @@ int flight_log_sync_format_stat(char *buf, size_t len)
 	uint16_t fmask = live.fault_mask;
 	uint16_t ev_q = ev_stage_len;
 	uint32_t ev_d = ev_stage_drops;
+	bool clk_ok = (g_boot_epoch_s > 0);
 	k_spin_unlock(&ram_lock, key);
 
-	char fstr[80];
-	format_fault_mask(fmask, fstr, sizeof(fstr));
-
-	int n = 0;
-	n = sync_append_clamp(n,
-		snprintk(buf + n, len - (size_t)n,
-			 "=== PF550_Z Flight Recorder (v%s [%s] %s) ===\n"
-			 "Boot #%u | NextSess #%u | LastResetCause=0x%08x\n"
-			 "A  Zone (28 KB Events) : cur_pg=%u/%u off=%uB seq=%u | RAM_stage=%uB drops=%u\n",
-			 PF550_FW_VERSION, PF550_LOG_PROFILE_NAME, PF550_GIT_SHA,
-			 cur_boot_seq, next_session_id, boot_reset_cause,
-			 ev_cur_page, FL_EV_PAGES, ev_cur_off, ev_cur_seq, ev_q, ev_d),
-		len);
 #if IS_ENABLED(CONFIG_PF550_LOG_PROFILE_COACH)
-	if (n < (int)len - 1) {
-		n = sync_append_clamp(n,
-			snprintk(buf + n, len - (size_t)n,
-				 "B  Zone (128 KB Coach) : sessions=%u pages=%u/%u (%u%%) next_pg=%u\n"
-				 "Live RAM Buffer (40 KB): active=%d strokes=%u/%u (%u%%) faults=[%s]\n",
-				 c_cnt, c_pg, FL_COACH_PAGES, (unsigned)((c_pg * 100u) / FL_COACH_PAGES),
-				 coach_ring.next_page, act ? 1 : 0, cnt, FL_COACH_MAX_STROKES,
-				 (unsigned)((cnt * 100u) / FL_COACH_MAX_STROKES), fstr),
-			len);
-	}
+	int n = snprintk(buf, len,
+			 "{\"boot\":%u,\"next_sid\":%u,\"reset_cause\":%u,\"clock_synced\":%s,"
+			 "\"a_zone\":{\"pg\":%u,\"total_pg\":%u,\"off\":%u,\"stage_b\":%u,\"drops\":%u},"
+			 "\"b_zone\":{\"mode\":\"COACH\",\"sessions\":%u,\"pg\":%u,\"total_pg\":%u},"
+			 "\"ram\":{\"active\":%s,\"cnt\":%u,\"max\":%u,\"fmask\":%u}}\n",
+			 cur_boot_seq, next_session_id, boot_reset_cause, clk_ok ? "true" : "false",
+			 ev_cur_page, FL_EV_PAGES, ev_cur_off, ev_q, ev_d,
+			 c_cnt, c_pg, FL_COACH_PAGES,
+			 act ? "true" : "false", cnt, FL_COACH_MAX_STROKES, fmask);
 #else
-	if (n < (int)len - 1) {
-		n = sync_append_clamp(n,
-			snprintk(buf + n, len - (size_t)n,
-				 "B1 Zone (80 KB Normal) : sessions=%u pages=%u/%u next_pg=%u\n"
-				 "B2 Zone (48 KB Faults) : sessions=%u pages=%u/%u next_pg=%u\n"
-				 "Live RAM Buffer (22 KB): active=%d ticks=%u/%u (%u%%) faults=[%s]\n",
-				 b1_cnt, b1_pg, FL_B1_PAGES, b1_ring.next_page,
-				 b2_cnt, b2_pg, FL_B2_PAGES, b2_ring.next_page,
-				 act ? 1 : 0, cnt, FL_MAX_RAM_SAMPLES,
-				 (unsigned)((cnt * 100u) / FL_MAX_RAM_SAMPLES), fstr),
-			len);
-	}
+	int n = snprintk(buf, len,
+			 "{\"boot\":%u,\"next_sid\":%u,\"reset_cause\":%u,\"clock_synced\":%s,"
+			 "\"a_zone\":{\"pg\":%u,\"total_pg\":%u,\"off\":%u,\"stage_b\":%u,\"drops\":%u},"
+			 "\"b_zone\":{\"mode\":\"DEBUG\",\"b1_sess\":%u,\"b1_pg\":%u,\"b1_total\":%u,"
+			 "\"b2_sess\":%u,\"b2_pg\":%u,\"b2_total\":%u},"
+			 "\"ram\":{\"active\":%s,\"cnt\":%u,\"max\":%u,\"fmask\":%u}}\n",
+			 cur_boot_seq, next_session_id, boot_reset_cause, clk_ok ? "true" : "false",
+			 ev_cur_page, FL_EV_PAGES, ev_cur_off, ev_q, ev_d,
+			 b1_cnt, b1_pg, FL_B1_PAGES, b2_cnt, b2_pg, FL_B2_PAGES,
+			 act ? "true" : "false", cnt, FL_MAX_RAM_SAMPLES, fmask);
 #endif
-	return n;
+	if (n < 0) {
+		return -EIO;
+	}
+	return ((size_t)n >= len) ? (int)(len - 1u) : n;
 }
 
-int flight_log_sync_format_list(char *buf, size_t len)
+int flight_log_sync_iter_list_json(bool (*cb)(const char *chunk, void *ctx), void *ctx)
 {
-	if (!buf || len < 64u) {
+	if (!cb) {
 		return -EINVAL;
 	}
-	int n = 0;
+	char line[220];
+	bool cont = true;
+
 	k_mutex_lock(&flash_mutex, K_FOREVER);
 #if IS_ENABLED(CONFIG_PF550_LOG_PROFILE_COACH)
 	struct coach_fa cf;
@@ -2617,41 +2834,31 @@ int flight_log_sync_format_list(char *buf, size_t len)
 			}
 		}
 	}
-	n = sync_append_clamp(n,
-		snprintk(buf + n, len - (size_t)n,
-			 "--- COACH-128K (%u sessions, %u/%u pages = %u%%) ---\n",
-			 (unsigned)cnt, used_pgs, FL_COACH_PAGES,
-			 (unsigned)((used_pgs * 100u) / FL_COACH_PAGES)),
-		len);
-	if (cnt == 0) {
-		if (n < (int)len - 1) {
-			n = sync_append_clamp(n, snprintk(buf + n, len - (size_t)n, "  (empty)\n"), len);
-		}
-	} else {
-		if (n < (int)len - 1) {
-			n = sync_append_clamp(n,
-				snprintk(buf + n, len - (size_t)n,
-					 "  ID  Boot  Dur   Dist   AvgW  HR(a/m) drag gapS/intP drop/skip strokes pgs Faults\n"),
-				len);
-		}
-		for (size_t i = 0; i < cnt && n + 140 < (int)len; i++) {
-			const struct fl_sess_hdr *h = &list_items_buf[i].h;
-			char fstr[64];
-			format_fault_mask(h->fault_mask, fstr, sizeof(fstr));
-			uint16_t gap_s = h->reserved;
-			uint16_t int_p = (uint16_t)(h->reserved2 & 0xFFFFu);
-			uint8_t avg_d = (uint8_t)((h->reserved2 >> 16) & 0xFFu);
-			n = sync_append_clamp(n,
-				snprintk(buf + n, len - (size_t)n,
-					 "  #%-3u B%-3u %4us %4um %4uW  %3u/%-3u  %3u  %3u/%-4u  %u+%u/%-3u   %4u   %2u  [%s]\n",
-					 h->session_id, h->boot_seq, h->duration_s, h->meters, h->avg_watts,
-					 h->avg_hr, h->max_hr, avg_d, gap_s, int_p,
-					 h->row_drops, h->aux_drops, h->pf550_skips,
-					 h->sample_count, coach_pages_needed(h->sample_count), fstr),
-				len);
-		}
+	snprintk(line, sizeof(line),
+		 "{\"mode\":\"COACH\",\"used_pg\":%u,\"total_pg\":%u,\"sessions\":[",
+		 used_pgs, FL_COACH_PAGES);
+	cont = cb(line, ctx);
+	for (size_t i = 0; cont && i < cnt; i++) {
+		const struct fl_sess_hdr *h = &list_items_buf[i].h;
+		int8_t tz = -128;
+		uint32_t ts = resolve_hdr_epoch(h, &tz);
+		snprintk(line, sizeof(line),
+			 "%s{\"id\":%u,\"boot\":%u,\"ts\":%u,\"tz\":%d,\"dur\":%u,\"m\":%u,"
+			 "\"w\":%u,\"hr_a\":%u,\"hr_m\":%u,\"drag\":%u,\"strokes\":%u,"
+			 "\"pgs\":%u,\"gap\":%u,\"interp\":%u,\"drops\":%u,\"fmask\":%u}",
+			 i ? "," : "",
+			 h->session_id, h->boot_seq, ts, (int)tz, h->duration_s, h->meters,
+			 h->avg_watts, h->avg_hr, h->max_hr, h->avg_drag, h->sample_count,
+			 coach_pages_needed(h->sample_count), h->gap_strokes, h->interp_points,
+			 (unsigned)(h->row_drops + h->aux_drops), h->fault_mask);
+		cont = cb(line, ctx);
+	}
+	if (cont) {
+		cont = cb("]}\n", ctx);
 	}
 #else
+	size_t cnt = 0;
+	uint32_t used_pgs = 0;
 	const struct fl_ring_state *rings[2] = { &b2_ring, &b1_ring };
 	for (int ri = 0; ri < 2; ri++) {
 		const struct fl_ring_state *r = rings[ri];
@@ -2659,39 +2866,63 @@ int flight_log_sync_format_list(char *buf, size_t len)
 		if (flash_area_open(r->part_id, &fa) != 0) {
 			continue;
 		}
-		size_t cnt = 0;
 		for (uint8_t p = 0; p < r->num_pages && cnt < ARRAY_SIZE(list_items_buf); p++) {
 			struct fl_sess_hdr h;
 			if (ring_verify_session(fa, r->num_pages, p, &h)) {
-				list_items_buf[cnt].h = h;
-				list_items_buf[cnt].pg = p;
-				++cnt;
+				/* Deduplicate sessions stored in both B1 and B2 */
+				bool dup = false;
+				for (size_t k = 0; k < cnt; k++) {
+					if (list_items_buf[k].h.session_id == h.session_id) {
+						dup = true;
+						break;
+					}
+				}
+				if (!dup) {
+					list_items_buf[cnt].h = h;
+					list_items_buf[cnt].pg = p;
+					used_pgs += sess_pages_needed(h.sample_count);
+					++cnt;
+				}
 			}
 		}
 		flash_area_close(fa);
-		if (n < (int)len - 1) {
-			n = sync_append_clamp(n,
-				snprintk(buf + n, len - (size_t)n,
-					 "--- %s (%u sessions) ---\n", r->label, (unsigned)cnt),
-				len);
+	}
+	for (size_t i = 0; i < cnt; i++) {
+		for (size_t j = i + 1; j < cnt; j++) {
+			if (list_items_buf[j].h.session_id < list_items_buf[i].h.session_id) {
+				struct fl_sess_hdr th = list_items_buf[i].h;
+				uint8_t tp = list_items_buf[i].pg;
+				list_items_buf[i] = list_items_buf[j];
+				list_items_buf[j].h = th;
+				list_items_buf[j].pg = tp;
+			}
 		}
-		for (size_t i = 0; i < cnt && n + 140 < (int)len; i++) {
-			const struct fl_sess_hdr *h = &list_items_buf[i].h;
-			char fstr[64];
-			format_fault_mask(h->fault_mask, fstr, sizeof(fstr));
-			n = sync_append_clamp(n,
-				snprintk(buf + n, len - (size_t)n,
-					 "  #%-3u B%-3u %4us %4um %4uW  %3u/%-3u   %3u  %2u.%us  %u+%u/%-3u  %4u  [%s]\n",
-					 h->session_id, h->boot_seq, h->duration_s, h->meters, h->avg_watts,
-					 h->avg_hr, h->max_hr, h->min_drx,
-					 h->max_stroke_dt_ds / 10u, h->max_stroke_dt_ds % 10u,
-					 h->row_drops, h->aux_drops, h->pf550_skips, h->sample_count, fstr),
-				len);
-		}
+	}
+	snprintk(line, sizeof(line),
+		 "{\"mode\":\"DEBUG\",\"used_pg\":%u,\"total_pg\":%u,\"sessions\":[",
+		 used_pgs, FL_B1_PAGES + FL_B2_PAGES);
+	cont = cb(line, ctx);
+	for (size_t i = 0; cont && i < cnt; i++) {
+		const struct fl_sess_hdr *h = &list_items_buf[i].h;
+		int8_t tz = -128;
+		uint32_t ts = resolve_hdr_epoch(h, &tz);
+		snprintk(line, sizeof(line),
+			 "%s{\"id\":%u,\"boot\":%u,\"ts\":%u,\"tz\":%d,\"dur\":%u,\"m\":%u,"
+			 "\"w\":%u,\"hr_a\":%u,\"hr_m\":%u,\"drag\":0,\"strokes\":%u,"
+			 "\"pgs\":%u,\"gap\":0,\"interp\":0,\"drops\":%u,\"fmask\":%u}",
+			 i ? "," : "",
+			 h->session_id, h->boot_seq, ts, (int)tz, h->duration_s, h->meters,
+			 h->avg_watts, h->avg_hr, h->max_hr, h->sample_count,
+			 sess_pages_needed(h->sample_count),
+			 (unsigned)(h->row_drops + h->aux_drops), h->fault_mask);
+		cont = cb(line, ctx);
+	}
+	if (cont) {
+		cont = cb("]}\n", ctx);
 	}
 #endif
 	k_mutex_unlock(&flash_mutex);
-	return n;
+	return cont ? 0 : -ECANCELED;
 }
 
 int flight_log_sync_iter_events(size_t max_count,
@@ -2825,6 +3056,12 @@ int flight_log_sync_find_session(uint32_t session_id, struct fl_sync_sess_info *
 	for (uint8_t p = 0; p < FL_COACH_PAGES; p++) {
 		struct fl_sess_hdr h;
 		if (coach_verify_session(&cf, p, &h) && h.session_id == session_id) {
+			int8_t tz = -128;
+			uint32_t ts = resolve_hdr_epoch(&h, &tz);
+			if (ts >= FL_EPOCH_MIN) {
+				h.start_time = ts;
+				h.tz_qhr = tz;
+			}
 			memcpy(out->hdr_raw, &h, sizeof(h));
 			out->is_coach = 1u;
 			out->ring_id = 0u;
@@ -2848,6 +3085,12 @@ int flight_log_sync_find_session(uint32_t session_id, struct fl_sync_sess_info *
 		for (uint8_t p = 0; p < r->num_pages; p++) {
 			struct fl_sess_hdr h;
 			if (ring_verify_session(fa, r->num_pages, p, &h) && h.session_id == session_id) {
+				int8_t tz = -128;
+				uint32_t ts = resolve_hdr_epoch(&h, &tz);
+				if (ts >= FL_EPOCH_MIN) {
+					h.start_time = ts;
+					h.tz_qhr = tz;
+				}
 				memcpy(out->hdr_raw, &h, sizeof(h));
 				out->is_coach = 0u;
 				out->ring_id = (uint8_t)(ri == 0 ? 1u : 0u); /* 1=B2, 0=B1 */
@@ -2936,7 +3179,53 @@ int flight_log_sync_read_records(const struct fl_sync_sess_info *info,
 	return err;
 }
 
-int flight_log_sync_clear(const char *target, char *msg, size_t msg_len)
+int flight_log_sync_flush_now(char *json_out, size_t len)
+{
+	uint32_t now = k_uptime_get_32();
+	k_spinlock_key_t key = k_spin_lock(&ram_lock);
+	bool act = live.active;
+	uint16_t cnt = live.count;
+	uint32_t idle_ms = live.last_act_ms ? (now - live.last_act_ms) : 0u;
+	k_spin_unlock(&ram_lock, key);
+
+	/* Refuse if user is actively pulling strokes (recent activity < 6s) */
+	if (act && idle_ms < 6000u) {
+		if (json_out && len) {
+			snprintk(json_out, len, "{\"ok\":false,\"err\":\"rowing_active\"}\n");
+		}
+		return -EBUSY;
+	}
+	if (!act || cnt == 0u) {
+		flight_log_request_flush(false, 0u);
+		if (json_out && len) {
+			snprintk(json_out, len, "{\"ok\":true,\"flushed\":false,\"msg\":\"ram_empty\"}\n");
+		}
+		return 0;
+	}
+
+	uint32_t before_sid = next_session_id;
+	snapshot_and_queue_session(3u, now, 0u);
+
+	uint32_t waited = 0u;
+	while (flight_log_is_flushing() && waited < 8000u) {
+		k_msleep(20);
+		waited += 20u;
+	}
+	bool saved = (next_session_id > before_sid);
+	if (json_out && len) {
+		if (saved) {
+			snprintk(json_out, len,
+				 "{\"ok\":true,\"flushed\":true,\"sid\":%u,\"records\":%u}\n",
+				 before_sid, cnt);
+		} else {
+			snprintk(json_out, len,
+				 "{\"ok\":true,\"flushed\":false,\"msg\":\"below_threshold\"}\n");
+		}
+	}
+	return 0;
+}
+
+int flight_log_sync_clear(const char *target, char *json_out, size_t len)
 {
 	if (!target) {
 		return -EINVAL;
@@ -2946,8 +3235,8 @@ int flight_log_sync_clear(const char *target, char *msg, size_t msg_len)
 	bool active_now = live.active;
 	k_spin_unlock(&ram_lock, akey);
 	if (active_now) {
-		if (msg && msg_len) {
-			snprintk(msg, msg_len, "ERR: workout active, stop rowing before CLEAR\n");
+		if (json_out && len) {
+			snprintk(json_out, len, "{\"ok\":false,\"err\":\"rowing_active\"}\n");
 		}
 		return -EBUSY;
 	}
@@ -2956,8 +3245,8 @@ int flight_log_sync_clear(const char *target, char *msg, size_t msg_len)
 	bool do_b1 = (strcmp(target, "all") == 0 || strcmp(target, "normal") == 0 || strcmp(target, "coach") == 0);
 	bool do_b2 = (strcmp(target, "all") == 0 || strcmp(target, "fault") == 0 || strcmp(target, "coach") == 0);
 	if (!do_ev && !do_b1 && !do_b2) {
-		if (msg && msg_len) {
-			snprintk(msg, msg_len, "Invalid target '%s' (use all|events|coach)\n", target);
+		if (json_out && len) {
+			snprintk(json_out, len, "{\"ok\":false,\"err\":\"invalid_target\"}\n");
 		}
 		return -EINVAL;
 	}
@@ -2966,11 +3255,17 @@ int flight_log_sync_clear(const char *target, char *msg, size_t msg_len)
 		k_spinlock_key_t key = k_spin_lock(&ram_lock);
 		ev_stage_len = 0u;
 		ev_stage_drops = 0u;
+		/* Reset persisted runtime CFG to defaults when clearing A-zone */
+		g_persisted_cfg.idle_timeout_s = CONFIG_PF550_IDLE_TIMEOUT_SEC;
+		g_persisted_cfg.led_dim = 0u;
+		g_persisted_cfg.sync_idle_s = 60u;
 		k_spin_unlock(&ram_lock, key);
 		(void)erase_entire_part_locked(FIXED_PARTITION_ID(storage_partition), FL_EV_PAGES);
 		const struct flash_area *fa = NULL;
 		if (flash_area_open(FIXED_PARTITION_ID(storage_partition), &fa) == 0) {
+			g_cfg_replaying = true;
 			(void)ev_open_page_locked(fa, 0u, 1u);
+			g_cfg_replaying = false;
 			flash_area_close(fa);
 		}
 	}
@@ -2994,8 +3289,8 @@ int flight_log_sync_clear(const char *target, char *msg, size_t msg_len)
 	}
 #endif
 	k_mutex_unlock(&flash_mutex);
-	if (msg && msg_len) {
-		snprintk(msg, msg_len, "Cleared target=%s OK\n", target);
+	if (json_out && len) {
+		snprintk(json_out, len, "{\"ok\":true,\"cleared\":\"%s\"}\n", target);
 	}
 	return 0;
 }

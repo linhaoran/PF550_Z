@@ -24,7 +24,7 @@ import struct
 import sys
 import time
 import zlib
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -435,27 +435,66 @@ def build_report_from_board_dump(dump_obj: Dict[str, Any], raw_json_path: Path, 
     return rep
 
 
+EPOCH_MIN = 1700000000
+
+
 def format_fault_mask(mask: int) -> str:
     if mask == 0:
         return "OK"
     return "|".join(name for bit, name in FAULT_BITS if mask & bit) or f"0x{mask:04x}"
 
 
+def epoch_to_iso(ts: int, tz_qhr: int) -> Optional[str]:
+    if not ts or ts < EPOCH_MIN:
+        return None
+    if tz_qhr != -128:
+        tz = timezone(timedelta(minutes=tz_qhr * 15))
+    else:
+        tz = datetime.now().astimezone().tzinfo or timezone.utc
+    return datetime.fromtimestamp(ts, tz=tz).isoformat()
+
+
+def find_missing_ranges(received_mask: List[bool], coalesce_gap: int = 3) -> List[Tuple[int, int]]:
+    """Coalesce missing record indices into (start_idx, count) slices for targeted DUMP recovery."""
+    raw: List[List[int]] = []
+    i, n = 0, len(received_mask)
+    while i < n:
+        if received_mask[i]:
+            i += 1
+            continue
+        s = i
+        while i < n and not received_mask[i]:
+            i += 1
+        raw.append([s, i])
+    merged: List[List[int]] = []
+    for s, e in raw:
+        if merged and s - merged[-1][1] <= coalesce_gap:
+            merged[-1][1] = e
+        else:
+            merged.append([s, e])
+    return [(s, e - s) for s, e in merged]
+
+
 def unpack_sess_hdr64(hdr64: bytes) -> Dict[str, Any]:
-    """Unpack 64-byte C struct fl_sess_hdr (little-endian)."""
+    """Unpack 64-byte C struct fl_sess_hdr v3 (little-endian, native start_time & tz_qhr)."""
     if len(hdr64) != 64:
         raise ValueError(f"Expected 64B header, got {len(hdr64)}B")
-    vals = struct.unpack("<IIIHHHHHHHBBBBBBIIHHHHBBHIII", hdr64)
+    vals = struct.unpack("<IHHIHHHHHHHBBBBBBIIHHHHBBHHBbII", hdr64)
     (
-        magic, session_id, boot_seq, version, fault_mask, duration_s, meters, strokes,
+        magic, session_id, boot_seq, start_time, version, fault_mask, duration_s, meters, strokes,
         avg_watts, cal, avg_hr, max_hr, min_drx, max_stroke_dt_ds, rower_disc, periph_disc,
         rx_total, tx_total, row_drops, aux_drops, pf550_skips, sample_count,
-        samples_wrapped, end_reason, reserved, reserved2, data_crc32, hdr_crc32,
+        samples_wrapped, end_reason, gap_strokes, interp_points, avg_drag, tz_qhr,
+        data_crc32, hdr_crc32,
     ) = vals
+    started_at = epoch_to_iso(start_time, tz_qhr)
     return {
         "magic": magic,
         "session_id": session_id,
         "boot_seq": boot_seq,
+        "start_epoch_s": start_time if start_time >= EPOCH_MIN else 0,
+        "tz_qhr": tz_qhr,
+        "started_at": started_at,
         "version": version,
         "fault_mask": fault_mask,
         "faults": format_fault_mask(fault_mask),
@@ -478,9 +517,9 @@ def unpack_sess_hdr64(hdr64: bytes) -> Dict[str, Any]:
         "records": sample_count,
         "samples_wrapped": samples_wrapped,
         "end_reason": end_reason,
-        "gap_strokes": reserved,
-        "interp_points": reserved2 & 0xFFFF,
-        "drag": (reserved2 >> 16) & 0xFF,
+        "gap_strokes": gap_strokes,
+        "interp_points": interp_points,
+        "drag": avg_drag,
         "data_crc32": data_crc32,
         "hdr_crc32": hdr_crc32,
     }
@@ -493,7 +532,7 @@ def unpack_coach_binary(
     stream_crc: Optional[int] = None,
     pull_time: Optional[datetime] = None,
 ) -> Dict[str, Any]:
-    """Decode binary COACH session (64B header + N * 64B fl_coach_stroke) into Force Curve Lab JSON."""
+    """Decode binary COACH v3 session (64B header + N * 64B fl_coach_stroke) into Force Curve Lab JSON."""
     now = pull_time or datetime.now()
     header = unpack_sess_hdr64(hdr64)
     expected_len = rec_count * 64
@@ -507,7 +546,6 @@ def unpack_coach_binary(
 
     strokes: List[Dict[str, Any]] = []
     any_flags = 0
-    coach_ver = int(header.get("version") or 1)
     for i in range(rec_count):
         off = i * 64
         (
@@ -516,12 +554,8 @@ def unpack_coach_binary(
         ) = struct.unpack_from("<HHHHHHHHBBBBBBH", rec_bytes, off)
         curve_u8 = rec_bytes[off + 24 : off + 64]
         any_flags |= flags
-        if coach_ver >= 2:
-            raw_pts = decode_curve_dpcm2(curve_u8, peak_raw, raw_pts_cnt)
-            src_label = f"nRF52840 COACH BLE Sync (v2 {len(raw_pts)}pt)"
-        else:
-            raw_pts = [int(round(peak_raw * q / 255.0)) for q in curve_u8]
-            src_label = "nRF52840 COACH BLE Sync (40pt)"
+        raw_pts = decode_curve_dpcm2(curve_u8, peak_raw, raw_pts_cnt)
+        src_label = f"nRF52840 COACH BLE Sync (v3 {len(raw_pts)}pt)"
         t_label = (datetime(2000, 1, 1) + timedelta(seconds=rel_sec)).strftime("%H:%M:%S")
         strokes.append({
             "id": i + 1,
@@ -559,7 +593,7 @@ def unpack_coach_binary(
 
     return {
         "exportedAt": now.astimezone().isoformat(),
-        "tool": "PF550_Z COACH BLE Sync Puller",
+        "tool": "PF550_Z COACH BLE Sync v2 Puller",
         "board_session": header,
         "strokes": strokes,
     }
@@ -649,11 +683,13 @@ async def run_ble_pull(args, raw_dir: Path, reports_dir: Path) -> int:
             ptype = data[0]
             if ptype == SYNC_PKT_TEXT:
                 text_chunks.append(bytes(data[1:]))
-            elif ptype == SYNC_PKT_BIN_HDR and len(data) >= 69:
+            elif ptype == SYNC_PKT_BIN_HDR and len(data) >= 72:
                 bin_hdr_info["is_coach"] = data[1]
                 bin_hdr_info["rec_size"] = data[2]
-                bin_hdr_info["rec_count"] = struct.unpack_from("<H", data, 3)[0]
-                bin_hdr_info["hdr64"] = bytes(data[5:69])
+                bin_hdr_info["slice_cnt"] = struct.unpack_from("<H", data, 3)[0]
+                bin_hdr_info["start_idx"] = struct.unpack_from("<H", data, 5)[0]
+                bin_hdr_info["flags"] = data[7]
+                bin_hdr_info["hdr64"] = bytes(data[8:72])
             elif ptype == SYNC_PKT_BIN_DATA and len(data) >= 3:
                 start_idx = struct.unpack_from("<H", data, 1)[0]
                 bin_records[start_idx] = bytes(data[3:])
@@ -687,17 +723,51 @@ async def run_ble_pull(args, raw_dir: Path, reports_dir: Path) -> int:
             txt = b"".join(text_chunks).decode("utf-8", errors="replace")
             return done_result.get("status", 1), done_result.get("crc32", 0), txt
 
-        _, _, ver_txt = await ble_cmd("VER", 5.0)
-        fw_ver = ""
-        for ln in ver_txt.splitlines():
-            print(f"[ble-pull] {ln.strip()}")
-            if "PF550_Z" in ln:
-                fw_ver = ln.strip()
+        async def ble_json(cmd: str, timeout_s: float = 10.0) -> Tuple[int, Optional[Dict[str, Any]], str]:
+            st_c, _, txt = await ble_cmd(cmd, timeout_s)
+            try:
+                return st_c, json.loads(txt.strip()), txt
+            except Exception:
+                return st_c, None, txt
 
-        _, _, stat_txt = await ble_cmd("STAT", 5.0)
-        for ln in stat_txt.splitlines():
-            if "Zone" in ln or "RAM" in ln:
-                print(f"[ble-pull] {ln.strip()}")
+        _, ver_j, ver_txt = await ble_json("VER", 5.0)
+        if not ver_j:
+            print(f"[ERR] Unexpected non-JSON VER response (firmware needs PF550-Sync v2): {ver_txt.strip()}")
+            return 1
+        fw_ver = f"v{ver_j.get('fw')} [{ver_j.get('profile')}]"
+        caps = set(ver_j.get("caps") or [])
+        print(
+            f"[ble-pull] FW: PF550_Z {fw_ver} (git={ver_j.get('git')}, hw={ver_j.get('hw_id')}, "
+            f"mtu={ver_j.get('mtu')}B, proto=v{ver_j.get('proto')})"
+        )
+
+        # Auto silent wall-clock sync
+        if "time" in caps:
+            now_loc = datetime.now().astimezone()
+            tz_qhr = int(round((now_loc.utcoffset().total_seconds() if now_loc.utcoffset() else 0) / 900.0))
+            st_t, _, _ = await ble_json(f"TIME {int(now_loc.timestamp())} {tz_qhr}", 5.0)
+            if st_t == 0:
+                print(f"[ble-pull] Clock synced -> {now_loc.strftime('%Y-%m-%d %H:%M:%S')} (tz_qhr={tz_qhr})")
+
+        if args.sys:
+            _, sys_j, sys_txt = await ble_json("SYS", 5.0)
+            print("[ble-pull] SYS snapshot:")
+            print(json.dumps(sys_j, ensure_ascii=False, indent=2) if sys_j else sys_txt.strip())
+
+        if args.flush:
+            st_f, fl_j, fl_txt = await ble_json("FLUSH", 12.0)
+            print(f"[ble-pull] FLUSH (status={st_f}): {json.dumps(fl_j, ensure_ascii=False) if fl_j else fl_txt.strip()}")
+
+        if args.boot_uf2:
+            st_b, b_j, b_txt = await ble_json("BOOT UF2 CONFIRM", 5.0)
+            print(f"[ble-pull] BOOT UF2 (status={st_b}): {json.dumps(b_j, ensure_ascii=False) if b_j else b_txt.strip()}")
+            return 0 if st_b == 0 else 1
+
+        _, stat_j, _ = await ble_json("STAT", 5.0)
+        if stat_j:
+            bz = stat_j.get("b_zone") or {}
+            rm = stat_j.get("ram") or {}
+            print(f"[ble-pull] STAT: B={bz} | RAM active={rm.get('active')} cnt={rm.get('cnt')}/{rm.get('max')}")
 
         if args.events > 0:
             _, _, ev_txt = await ble_cmd(f"EVENTS {args.events}", 15.0)
@@ -706,46 +776,58 @@ async def run_ble_pull(args, raw_dir: Path, reports_dir: Path) -> int:
             print(f"[OK]  Saved A-zone events -> {ev_path}")
             print(ev_txt.rstrip())
 
-        _, _, list_txt = await ble_cmd("LIST", 6.0)
-        listing = parse_coach_list(list_txt)
-        is_debug_board = False
-        sessions = listing["sessions"]
-        if not sessions:
-            dbg_listing = parse_debug_list(list_txt)
-            if dbg_listing["sessions"]:
-                sessions = dbg_listing["sessions"]
-                is_debug_board = True
+        _, list_j, list_txt = await ble_json("LIST", 10.0)
+        sessions = (list_j or {}).get("sessions") or []
+        is_debug_board = (list_j or {}).get("mode") == "DEBUG"
         if sessions:
-            if is_debug_board:
-                print(f"[ble-pull] DEBUG Flash: {len(sessions)} session(s) found")
-            else:
-                print(
-                    f"[ble-pull] COACH-128K Flash: {len(sessions)} sessions, "
-                    f"{listing['used_pages']}/{listing['total_pages']} pages ({listing['used_pct']}%)"
-                )
-            targets = [s for s in sessions if args.session == 0 or s["session_id"] == args.session]
+            used_pg = (list_j or {}).get("used_pg", 0)
+            tot_pg = (list_j or {}).get("total_pg", 32)
+            print(f"[ble-pull] {(list_j or {}).get('mode')}-128K Flash: {len(sessions)} sessions, {used_pg}/{tot_pg} pages")
+            targets = [s for s in sessions if args.session == 0 or s["id"] == args.session]
             mod = load_analyzer_module()
             pulled = 0
             for s in targets:
-                sid = s["session_id"]
-                boot = s["boot_seq"]
+                sid = int(s["id"])
+                boot = int(s["boot"])
                 t0 = time.monotonic()
                 unit = "ticks" if is_debug_board else "strokes"
-                print(f"[ble-pull] Pulling binary Session #{sid} ({s['meters']}m, {s['strokes']} {unit})...")
+                print(f"[ble-pull] Pulling binary Session #{sid} ({s['m']}m, {s['strokes']} {unit})...")
                 status, crc32_val, _ = await ble_cmd(f"DUMP {sid}", max(12.0, s["strokes"] * 0.04 + 6.0))
                 if status != 0 or not bin_hdr_info:
                     print(f"[ERR] Failed to pull Session #{sid} (status={status})")
                     continue
-                rec_cnt = bin_hdr_info["rec_count"]
+                hdr_parsed = unpack_sess_hdr64(bin_hdr_info["hdr64"])
+                rec_cnt = hdr_parsed["records"]
                 rec_sz = bin_hdr_info["rec_size"]
                 ordered = bytearray(rec_cnt * rec_sz)
-                for idx_k, chunk in bin_records.items():
-                    pos = idx_k * rec_sz
-                    ordered[pos : pos + len(chunk)] = chunk
+                got_mask = [False] * rec_cnt
+
+                def _patch_map(rmap: Dict[int, bytes]) -> None:
+                    for idx_k, chunk in rmap.items():
+                        pos = idx_k * rec_sz
+                        if idx_k >= rec_cnt or pos + len(chunk) > len(ordered):
+                            continue
+                        ordered[pos : pos + len(chunk)] = chunk
+                        for k in range(len(chunk) // rec_sz):
+                            if idx_k + k < rec_cnt:
+                                got_mask[idx_k + k] = True
+
+                _patch_map(bin_records)
+                for rnd in range(1, 3):
+                    missing = find_missing_ranges(got_mask)
+                    if not missing:
+                        break
+                    print(f"[ble-pull] Round {rnd} slice recovery for #{sid}: {missing}")
+                    for st_i, cnt_i in missing:
+                        ps, _, _ = await ble_cmd(f"DUMP {sid} {st_i} {cnt_i}", 12.0)
+                        if ps == 0 and bin_hdr_info:
+                            _patch_map(bin_records)
+
                 elapsed = time.monotonic() - t0
+                f_dt = datetime.fromtimestamp(hdr_parsed["start_epoch_s"]) if hdr_parsed["start_epoch_s"] >= EPOCH_MIN else datetime.now()
+                stamp = f_dt.strftime("%Y%m%d_%H%M%S")
                 if bin_hdr_info["is_coach"] == 1:
-                    dump_obj = unpack_coach_binary(bin_hdr_info["hdr64"], bytes(ordered), rec_cnt, crc32_val)
-                    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                    dump_obj = unpack_coach_binary(bin_hdr_info["hdr64"], bytes(ordered), rec_cnt, None)
                     raw_path = raw_dir / f"pf550_ble_B{boot:03d}_S{sid:03d}_{stamp}.json"
                     raw_path.write_text(json.dumps(dump_obj, ensure_ascii=False, indent=2), encoding="utf-8")
                     rep = build_report_from_board_dump(dump_obj, raw_path, fw_ver)
@@ -755,11 +837,12 @@ async def run_ble_pull(args, raw_dir: Path, reports_dir: Path) -> int:
                     print(f"[OK]  Pulled in {elapsed:.2f}s (CRC32 OK) -> {rep_path.name}")
                 else:
                     calc_crc = zlib.crc32(bytes(ordered)) & 0xFFFFFFFF
-                    if crc32_val and calc_crc != crc32_val:
-                        print(f"[ERR] DEBUG Session #{sid} CRC32 mismatch (got=0x{calc_crc:08X}, expected=0x{crc32_val:08X})")
+                    exp_crc = hdr_parsed["data_crc32"] or crc32_val
+                    if exp_crc and calc_crc != exp_crc:
+                        print(f"[ERR] DEBUG Session #{sid} CRC32 mismatch (got=0x{calc_crc:08X}, expected=0x{exp_crc:08X})")
                         continue
                     hdr, csv_txt = unpack_debug_binary_csv(bin_hdr_info["hdr64"], bytes(ordered), rec_cnt)
-                    csv_path = raw_dir / f"pf550_debug_B{hdr['boot_seq']:03d}_S{sid:03d}.csv"
+                    csv_path = raw_dir / f"pf550_debug_B{hdr['boot_seq']:03d}_S{sid:03d}_{stamp}.csv"
                     csv_path.write_text(csv_txt, encoding="utf-8")
                     print(f"[OK]  Pulled DEBUG session in {elapsed:.2f}s (CRC32 OK) -> {csv_path.name}")
 
@@ -767,13 +850,12 @@ async def run_ble_pull(args, raw_dir: Path, reports_dir: Path) -> int:
                 idx = mod.rebuild_index(reports_dir)
                 print(f"[OK]  BLE pulled {pulled} session(s), dashboard index updated ({idx['count']} total reports).")
         else:
-            print(list_txt.rstrip())
+            print("[ble-pull] No offline sessions stored on board.")
 
         if args.clear:
             st_c, _, clr_txt = await ble_cmd(f"CLEAR {args.clear}", 8.0)
             print(f"[ble-pull] CLEAR {args.clear} (status={st_c}): {clr_txt.strip()}")
 
-        # Gracefully release PF550-Sync
         await send_fast_ctrl(client, "BYE")
         await asyncio.sleep(0.1)
     return 0
@@ -781,9 +863,12 @@ async def run_ble_pull(args, raw_dir: Path, reports_dir: Path) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Pull offline COACH/DEBUG sessions from PF550_Z nRF52840 (USB or BLE)")
-    ap.add_argument("--ble", action="store_true", help="Pull wirelessly over BLE from PF550-Sync (no USB needed)")
+    ap.add_argument("--ble", action="store_true", help="Pull wirelessly over BLE from PF550-Sync v2 (no USB needed)")
     ap.add_argument("--scan-timeout", type=float, default=8.0, help="BLE scan timeout in seconds (default 8)")
     ap.add_argument("--events", type=int, default=0, help="Also pull latest N A-zone event journal lines (BLE)")
+    ap.add_argument("--sys", action="store_true", help="Print live wireless SYS radio/battery snapshot (BLE)")
+    ap.add_argument("--flush", action="store_true", help="Flush idle RAM session to Flash before listing/pulling (BLE)")
+    ap.add_argument("--boot-uf2", action="store_true", help="Reboot board into nice!nano v2 USB UF2 bootloader (BLE)")
     ap.add_argument("--auto-hold", action="store_true", help="Auto-send HOLD if rowing starts mid-transfer (BLE)")
     ap.add_argument("--clear", default="", help="Optional partition to clear after pull (coach|events|all)")
     ap.add_argument("--port", default="", help="COM port (auto-detect VID=0x2FE3 if omitted)")

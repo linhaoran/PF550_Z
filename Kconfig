@@ -79,6 +79,20 @@ config PF550_SIM_MODE
 	  Generates synthetic PF-R550 0x00FE main frames and 0x0140 force curve frames
 	  at boot. Can also be toggled dynamically at runtime via USB shell `pf sim on|off|stop`.
 
+config PF550_SYNC_ALLOW_SIM
+	bool "Allow wireless BLE PF550-Sync SIM command (DEV/DEBUG only)"
+	default n
+	help
+	  Allows controlling the desk rowing simulator over BLE PF550-Sync.
+	  Enabled in DEBUG profile (DEV board), disabled in COACH profile (PROD board).
+
+config PF550_SYNC_ALLOW_UF2
+	bool "Allow wireless BLE PF550-Sync BOOT UF2 CONFIRM command"
+	default y
+	help
+	  Allows rebooting into the nice!nano v2 Adafruit UF2 USB bootloader via
+	  GPREGRET=0x57 after explicit confirmation when not actively rowing.
+
 choice PF550_LOG_PROFILE
 	prompt "Onboard Flight Recorder Profile (128 KB B1+B2 Flash)"
 	default PF550_LOG_PROFILE_DEBUG

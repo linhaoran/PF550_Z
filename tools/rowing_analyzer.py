@@ -424,9 +424,20 @@ def extract_session_report(json_path: Path, log_path: Optional[Path] = None) -> 
     hr_by_t_ms = log_info.pop("_hr_by_t_ms", []) if log_info.get("available") else []
     hr_by_meters = log_info.pop("_hr_by_meters", []) if log_info.get("available") else []
 
-    # Infer session timestamp from filename, exportedAt ISO timestamp, or now()
+    # Infer session timestamp: board_session.started_at (native v3 RTC) -> filename -> exportedAt -> now()
+    started_at_iso = (board_sess.get("started_at") or "") if board_sess else ""
+    dt_started = None
+    if started_at_iso:
+        try:
+            dt_started = datetime.fromisoformat(started_at_iso.replace("Z", "+00:00"))
+        except Exception:
+            dt_started = None
+
     fn_match = re.search(r"(\d{8})_(\d{6})", json_path.name)
-    if fn_match:
+    if dt_started is not None:
+        session_id = dt_started.strftime("%Y%m%d_%H%M%S")
+        date_str = dt_started.strftime("%Y-%m-%d")
+    elif fn_match:
         d_str, t_str = fn_match.group(1), fn_match.group(2)
         session_id = f"{d_str}_{t_str}"
         date_str = f"{d_str[:4]}-{d_str[4:6]}-{d_str[6:8]}"
@@ -922,20 +933,32 @@ def rebuild_index(reports_dir: Path) -> Dict[str, Any]:
         f"window.__COACH_REPORTS_DATA__ = {json.dumps(full_reports, ensure_ascii=False)};\n"
     )
     (reports_dir / "reports_bundle.js").write_text(bundle_js, encoding="utf-8")
+    # Compact pure-JSON bundle so Google Apps Script reads all reports in 1 Drive RPC instead of N
+    bundle_json_obj = {
+        "updated_at": index_obj["updated_at"],
+        "count": len(full_reports),
+        "files": [e["file"] for e in entries],
+        "reports": full_reports,
+    }
+    (reports_dir / "reports_bundle.json").write_text(
+        json.dumps(bundle_json_obj, ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8",
+    )
     return index_obj
 
 
 def mirror_reports_to_dir(reports_dir: Path, mirror_dir: Path) -> int:
-    """Mirror report_*.json and reports_index.json to a target folder (e.g. Google Drive coach_reports/)."""
+    """Mirror report_*.json, reports_index.json, and reports_bundle.json to a target folder."""
     import shutil
     mirror_dir.mkdir(parents=True, exist_ok=True)
     copied = 0
     for src in sorted(reports_dir.glob("report_*.json")):
         shutil.copy2(src, mirror_dir / src.name)
         copied += 1
-    idx_src = reports_dir / "reports_index.json"
-    if idx_src.exists():
-        shutil.copy2(idx_src, mirror_dir / idx_src.name)
+    for meta_name in ("reports_index.json", "reports_bundle.json"):
+        meta_src = reports_dir / meta_name
+        if meta_src.exists():
+            shutil.copy2(meta_src, mirror_dir / meta_src.name)
     return copied
 
 

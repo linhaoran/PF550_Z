@@ -30,6 +30,7 @@ static bool use_gpio;
 static enum status_led_mode cur_mode = LED_MODE_BOOT;
 static uint32_t mode_start_ms;
 static int override_mode = -1;
+static uint8_t dim_mode = 0u; /* 0=normal, 1=night 20%, 2=night off except GRACE/ERROR */
 static int32_t last_duty_us = -1;
 
 static const char *const mode_names[LED_MODE_COUNT] = {
@@ -176,7 +177,29 @@ void status_led_update(enum status_led_mode mode, uint32_t now_ms)
 		cur_mode = eff;
 		mode_start_ms = now_ms;
 	}
-	apply_duty_us(eval_duty_us(eff, now_ms - mode_start_ms));
+	uint32_t duty = eval_duty_us(eff, now_ms - mode_start_ms);
+	if (override_mode < 0) {
+		if (dim_mode == 1u && duty > 0u) {
+			duty = (duty + 4u) / 5u; /* ~20% soft night glow (min 1us) */
+			if (duty == 0u) {
+				duty = 1u;
+			}
+		} else if (dim_mode == 2u && eff != LED_MODE_ERROR && eff != LED_MODE_GRACE) {
+			duty = 0u;
+		}
+	}
+	apply_duty_us(duty);
+}
+
+void status_led_set_dim(uint8_t mode)
+{
+	dim_mode = (mode <= 2u) ? mode : 0u;
+	last_duty_us = -1; /* Force immediate PWM refresh */
+}
+
+uint8_t status_led_get_dim(void)
+{
+	return dim_mode;
 }
 
 void status_led_set_override(int mode)

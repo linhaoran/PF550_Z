@@ -570,6 +570,7 @@
   .sport-tag.cycling { color: #fde68a; background: rgba(251, 191, 36, 0.14); border-color: rgba(251, 191, 36, 0.4); }
   .sport-tag.running { color: #86efac; background: rgba(52, 211, 153, 0.14); border-color: rgba(52, 211, 153, 0.4); }
   .sport-tag.swimming { color: #67e8f9; background: rgba(6, 182, 212, 0.16); border-color: rgba(34, 211, 238, 0.45); }
+  .sport-tag.other { color: #fdba74; background: rgba(251, 146, 60, 0.16); border-color: rgba(251, 146, 60, 0.45); }
   .sport-tag.overall { color: #ddd6fe; background: rgba(167, 139, 250, 0.16); border-color: rgba(167, 139, 250, 0.45); }
   .zone-bars { display: flex; flex-direction: column; gap: 7px; }
   .zone-row { display: grid; grid-template-columns: 112px 1fr 56px; align-items: center; gap: 8px; font-size: 12px; }
@@ -646,6 +647,115 @@
     border-radius: 14px;
     padding: 18px 20px;
     box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+  }
+
+  /* BLE Sync Telemetry / Progress / Events / RPE Enhancements */
+  .ble-dev-panel {
+    padding: 9px 11px;
+    border-radius: 9px;
+    background: #0b111c;
+    border: 1px solid var(--border);
+    margin-bottom: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ble-meter-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+  @media (max-width: 680px) { .ble-meter-grid { grid-template-columns: 1fr; } }
+  .ble-meter-box {
+    background: rgba(22, 32, 48, 0.55);
+    border: 1px solid rgba(35, 49, 72, 0.9);
+    border-radius: 7px;
+    padding: 7px 9px;
+  }
+  .ble-bar-track {
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: #172235;
+    overflow: hidden;
+    margin: 4px 0;
+  }
+  .ble-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #0ea5e9, #34d399);
+    transition: width 0.25s ease;
+    width: 0%;
+  }
+  .ble-bar-fill.warn { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+  .ble-bar-fill.err { background: linear-gradient(90deg, #ef4444, #fb7185); }
+  .ble-progress-card {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(56, 189, 248, 0.08);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    margin-bottom: 10px;
+  }
+  tr.row-new td:first-child { box-shadow: inset 3px 0 0 #38bdf8; }
+  .ble-rpe-strip {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(16, 23, 35, 0.8);
+    border: 1px solid var(--border);
+    width: 100%;
+  }
+  .ble-chip-row { display: flex; flex-wrap: wrap; gap: 4px; }
+  .ble-chip {
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--panel2);
+    color: var(--muted);
+    font-size: 11px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .ble-chip.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: #38bdf8;
+    color: #e0f2fe;
+    font-weight: 700;
+  }
+  .ble-chip.rpe-chip.active {
+    background: rgba(251, 191, 36, 0.24);
+    border-color: #fbbf24;
+    color: #fef3c7;
+  }
+  .ble-ev-viewer {
+    background: #070b11;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 9px;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 11px;
+    line-height: 1.45;
+    max-height: 190px;
+    overflow-y: auto;
+    margin-bottom: 9px;
+  }
+  .ble-ev-ln { white-space: pre-wrap; word-break: break-word; color: #cbd5e1; }
+  .ble-ev-ln.wrn { color: #fde68a; }
+  .ble-ev-ln.err { color: #fda4af; font-weight: 600; }
+  .ble-ev-ln.flt { color: #fb7185; background: rgba(251, 113, 133, 0.12); padding: 1px 4px; border-radius: 3px; font-weight: 700; }
+  .ble-danger-strip {
+    margin-bottom: 9px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(239, 68, 68, 0.06);
+    border: 1px solid rgba(239, 68, 68, 0.25);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
   }
   .modal h2 { margin: 0 0 8px; font-size: 16px; }
   .field { margin-bottom: 11px; }
@@ -946,38 +1056,186 @@
     <div style="display:flex; flex-direction:column; gap:12px;">
       <div class="card">
         <div class="card-title">
-          <span>📡 无线蓝牙拉取板载黑匣子（PF550-Sync）</span>
-          <span class="pill" id="bleSyncStateBadge">未连接</span>
+          <span>📡 无线蓝牙拉取板载黑匣子（PF550-Sync v2）</span>
+          <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
+            <span class="pill hidden" id="bleBoardRoleBadge"></span>
+            <span class="pill" id="bleSyncStateBadge">未连接</span>
+          </div>
         </div>
         <p class="muted" style="margin:0 0 10px; font-size:12px;">
-          无需拔插 USB。板子处于 <b>无表头待机</b>、<b>课程结束后 30s</b> 或 <b>停桨 60s</b> 时自动开启 <code>PF550-Sync</code> 广播；拉取完成的场次自动同步到 <b>🔬 力曲线实验室</b> 与 <b>🏆 AI 复盘教练</b>。
+          无需拔插 USB。连接后自动静默校时（<code>TIME</code>），精准记录真实训练日期时间；全程 CRC32 校验 + 缺包区间精准补传（<code>DUMP &lt;id&gt; start cnt</code>），拉取完成的场次自动同步到 <b>🔬 力曲线实验室</b> 与 <b>🏆 AI 复盘教练</b>。
         </p>
-        <div style="display:flex; flex-wrap:wrap; gap:7px; margin-bottom:10px;">
-          <button class="primary" id="btnBleConnect">🔌 连接 PF550-Sync</button>
-          <button id="btnBleRefresh" disabled>🔄 刷新场次</button>
-          <button id="btnBlePullAll" disabled>⬇ 拉取全部场次</button>
-          <button id="btnBleEvents" disabled>📜 拉取 A区事件(50条)</button>
-          <button id="btnBleExportEvents" disabled>💾 导出事件 .log</button>
-          <button id="btnBleDisconnect" disabled>断开连接</button>
+
+        <!-- Device Telemetry & Storage Watermark -->
+        <div class="ble-dev-panel hidden" id="bleDevPanel">
+          <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px;">
+            <div style="display:flex; flex-wrap:wrap; gap:5px;">
+              <span class="pill info" id="bleDevProfilePill">—</span>
+              <span class="pill" id="bleDevHwIdPill">HW-ID: —</span>
+              <span class="pill" id="bleDevMtuPill">MTU —</span>
+              <span class="pill" id="bleDevClockPill">时钟 —</span>
+              <span class="pill" id="bleDevResetPill">Reset —</span>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:5px;">
+              <button id="btnBleSys" style="padding:2px 8px; font-size:11px;" title="拉取无线实时系统与四路电台状态快照 (SYS)">📡 实时状态</button>
+              <button id="btnBleToggleOps" style="padding:2px 8px; font-size:11px;" title="展开/收起无线配置、唤醒、灯效、模拟与 UF2 刷机运维">⚙️ 运维设置</button>
+              <button id="btnBleTagBoard" style="padding:2px 8px; font-size:11px;" title="为当前芯片 HW-ID 设置本机别名">🏷 标记此板</button>
+              <button id="btnBleResetHist" style="padding:2px 8px; font-size:11px;" title="重置本机“已拉取/已导出”状态记忆">🧹 重置记录</button>
+            </div>
+          </div>
+          <div class="ble-meter-grid">
+            <div class="ble-meter-box">
+              <div style="display:flex; justify-content:space-between; font-size:11.5px;">
+                <b id="bleStorageLabel">B 区黑匣子存储</b>
+                <b id="bleStoragePct">—</b>
+              </div>
+              <div class="ble-bar-track"><div class="ble-bar-fill" id="bleStorageBar"></div></div>
+              <div class="muted" id="bleStorageSub" style="font-size:11px;">—</div>
+            </div>
+            <div class="ble-meter-box">
+              <div style="display:flex; justify-content:space-between; font-size:11.5px;">
+                <b>A 区事件 &amp; RAM 缓冲</b>
+                <b id="bleRamStatus">—</b>
+              </div>
+              <div class="ble-bar-track"><div class="ble-bar-fill" id="bleRamBar"></div></div>
+              <div class="muted" id="bleRamSub" style="font-size:11px;">—</div>
+            </div>
+          </div>
+
+          <!-- Live SYS Snapshot Strip -->
+          <div class="hidden" id="bleSysGrid" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:6px;"></div>
+
+          <!-- Collapsible Wireless Ops & Runtime Config Drawer -->
+          <div class="hidden" id="bleOpsPanel" style="padding:8px 10px; border-radius:8px; background:rgba(16,23,35,0.9); border:1px solid var(--border); display:flex; flex-direction:column; gap:7px; font-size:11.5px;">
+            <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px;">
+              <b>⚙️ 无线持久化参数与板载运维</b>
+              <div style="display:flex; flex-wrap:wrap; gap:5px;">
+                <button id="btnBleOpsWake" style="padding:2px 8px; font-size:11px;">👁 WAKE 唤醒</button>
+                <button id="btnBleOpsFlush" style="padding:2px 8px; font-size:11px;">⚡ FLUSH 落盘</button>
+                <button id="btnBleOpsReboot" style="padding:2px 8px; font-size:11px; color:#fde68a;">🔄 软重启</button>
+                <button class="danger" id="btnBleOpsUf2" style="padding:2px 8px; font-size:11px;">🚀 进 UF2 刷机</button>
+              </div>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+              <label>休眠:
+                <select id="selBleCfgIdle" style="padding:2px 6px; font-size:11px;">
+                  <option value="0">0s (关闭)</option><option value="300">300s</option><option value="600">600s</option>
+                  <option value="900">900s</option><option value="1800">1800s</option><option value="3600">3600s</option>
+                </select>
+              </label>
+              <label>夜间灯:
+                <select id="selBleCfgDim" style="padding:2px 6px; font-size:11px;">
+                  <option value="0">0 正常</option><option value="1">1 低亮20%</option><option value="2">2 熄灭</option>
+                </select>
+              </label>
+              <label>停桨开同步:
+                <select id="selBleCfgSync" style="padding:2px 6px; font-size:11px;">
+                  <option value="30">30s</option><option value="60">60s</option><option value="120">120s</option><option value="180">180s</option>
+                </select>
+              </label>
+              <button class="primary" id="btnBleSaveCfg" style="padding:2px 9px; font-size:11px;">💾 保存配置</button>
+              <label style="margin-left:auto;">灯效:
+                <select id="selBleLedTest" style="padding:2px 6px; font-size:11px;">
+                  <option value="auto">auto</option><option value="10">10 快闪找板</option><option value="1">1 呼吸</option><option value="4">4 常亮</option>
+                </select>
+                <button id="btnBleOpsLed" style="padding:2px 7px; font-size:11px;">设灯</button>
+              </label>
+            </div>
+            <div class="hidden" id="bleOpsSimRow" style="display:flex; align-items:center; gap:6px; border-top:1px solid var(--border); padding-top:6px;">
+              <span class="muted">DEV 无线模拟器：</span>
+              <button class="primary" id="btnBleSimOn" style="padding:2px 8px; font-size:11px;">SIM on</button>
+              <button id="btnBleSimStop" style="padding:2px 8px; font-size:11px;">SIM stop</button>
+              <button id="btnBleSimOff" style="padding:2px 8px; font-size:11px;">SIM off</button>
+            </div>
+          </div>
         </div>
 
-        <div class="table-wrap" style="max-height:220px; overflow-y:auto; margin-bottom:10px; border:1px solid var(--border); border-radius:8px;">
+        <div style="display:flex; flex-wrap:wrap; gap:7px; margin-bottom:10px;">
+          <button class="primary" id="btnBleConnect">🔌 连接 PF550-Sync</button>
+          <button class="connected" id="btnBlePullNew" disabled title="仅拉取尚未拉取/导出的新场次">⚡ 拉取新场次</button>
+          <button class="hidden" id="btnBleFlushQuick" disabled style="background:rgba(251,191,36,0.16); border-color:rgba(251,191,36,0.5); color:#fde68a;">⚡ 立即落盘 (FLUSH)</button>
+          <button id="btnBleRefresh" disabled>🔄 刷新场次</button>
+          <button id="btnBlePullAll" disabled>⬇ 拉取全部</button>
+          <button class="danger" id="btnBleDisconnect" disabled>断开连接</button>
+        </div>
+
+        <!-- Real-Time Pull Progress -->
+        <div class="ble-progress-card hidden" id="blePullProgressCard">
+          <div style="display:flex; justify-content:space-between; font-size:11.5px; margin-bottom:4px; font-variant-numeric:tabular-nums;">
+            <b id="blePullProgTitle" style="color:#7dd3fc;">正在拉取...</b>
+            <span id="blePullProgMeta" class="muted">0%</span>
+          </div>
+          <div class="ble-bar-track" style="margin:0;"><div class="ble-bar-fill" id="blePullProgBar"></div></div>
+        </div>
+
+        <div class="table-wrap" style="max-height:230px; overflow-y:auto; margin-bottom:10px; border:1px solid var(--border); border-radius:8px;">
           <table>
             <thead>
-              <tr><th>ID</th><th>Boot</th><th>距离</th><th>时长</th><th>均功</th><th>心率</th><th>桨数</th><th>页数</th><th>操作</th></tr>
+              <tr><th>ID</th><th>时间 / Boot</th><th>状态</th><th>距离</th><th>时长</th><th>均功</th><th>心率</th><th>桨数</th><th>页/告警</th><th>操作</th></tr>
             </thead>
             <tbody id="bleSessBody">
-              <tr><td colspan="9" class="muted" style="text-align:center; padding:14px;">请点击「连接 PF550-Sync」读取板载 128KB COACH / DEBUG 场次列表</td></tr>
+              <tr><td colspan="10" class="muted" style="text-align:center; padding:14px;">请点击「连接 PF550-Sync」读取板载 128KB COACH / DEBUG 场次列表</td></tr>
             </tbody>
           </table>
         </div>
 
-        <div id="blePulledActions" class="hidden" style="margin-bottom:10px; padding:9px 11px; border-radius:8px; background:rgba(52,211,153,0.1); border:1px solid rgba(52,211,153,0.35); display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
-          <span id="blePulledSummary" style="color:#86efac; font-size:12px; font-weight:600;"></span>
+        <div id="blePulledActions" class="hidden" style="margin-bottom:10px; padding:10px 11px; border-radius:8px; background:rgba(52,211,153,0.09); border:1px solid rgba(52,211,153,0.35); display:flex; flex-direction:column; gap:8px;">
+          <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
+            <span id="blePulledSummary" style="color:#86efac; font-size:12px; font-weight:600;"></span>
+            <span class="pill ok" id="blePulledHealthPill">CRC32 OK</span>
+          </div>
+          <div id="blePulledFaultDetail" class="hidden" style="font-size:11.5px; color:#fde68a; background:rgba(251,191,36,0.1); border:1px solid rgba(251,191,36,0.3); border-radius:6px; padding:5px 8px;"></div>
+          <div class="ble-rpe-strip">
+            <div style="display:flex; justify-content:space-between; align-items:center; font-size:11.5px;">
+              <span style="font-weight:600; color:#cbd5e1;">📝 主观体感 RPE &amp; 备注（导出 JSON 时自动附带给 AI 教练）</span>
+              <span class="muted" id="bleRpeSummaryTag" style="font-size:11px;">未填写</span>
+            </div>
+            <div class="ble-chip-row" id="bleRpeBtns"></div>
+            <div class="ble-chip-row" id="bleTagBtns"></div>
+            <input type="text" id="inpBleUserNote" placeholder="一句话备注，例如：早起空腹 / 昨晚睡不好 / 刻意练抓水">
+          </div>
           <div style="display:flex; flex-wrap:wrap; gap:6px;">
             <button id="btnPulledOpenLab">🔬 去实验室精查逐桨</button>
             <button id="btnPulledOpenCoach">🏆 去 AI 复盘看板</button>
             <button class="primary" id="btnPulledExportRaw" title="导出标准原始 JSON，可放到 G:\我的云端硬盘\中转\划船机\ 供 AI 教练深度分析">💾 导出原始 JSON 存档</button>
+            <button id="btnPulledExportCsv">📊 导出逐桨 CSV</button>
+          </div>
+        </div>
+
+        <!-- A-Zone Events Control & Filtered Viewer -->
+        <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; margin-bottom:7px;">
+          <div style="display:flex; flex-wrap:wrap; align-items:center; gap:5px;">
+            <span style="font-size:12px; font-weight:700; color:#cbd5e1;">📜 A 区事件</span>
+            <select id="selBleEventLimit" style="padding:3px 7px; font-size:11.5px;">
+              <option value="50">最近 50 条</option>
+              <option value="150">最近 150 条</option>
+              <option value="300">最近 300 条</option>
+              <option value="0">全部事件</option>
+            </select>
+            <button id="btnBleEvents" disabled style="padding:3px 9px;">拉取事件</button>
+            <button id="btnBleExportEvents" disabled style="padding:3px 9px;">💾 导出 .log</button>
+          </div>
+          <div id="bleEvFilterBar" class="hidden" style="display:flex; align-items:center; gap:5px;">
+            <select id="selBleEventLvl" style="padding:3px 7px; font-size:11.5px;">
+              <option value="ALL">全部级别</option>
+              <option value="WARN">仅 WRN/ERR/FLT</option>
+              <option value="ERR">仅 ERR/FLT</option>
+            </select>
+            <input type="text" id="inpBleEventSearch" placeholder="过滤..." style="width:100px; padding:3px 7px; font-size:11.5px;">
+          </div>
+        </div>
+        <div class="ble-ev-viewer hidden" id="bleEventsViewer"></div>
+
+        <!-- Safe Onboard Storage Cleanup -->
+        <div class="ble-danger-strip">
+          <span style="font-size:11.5px;"><b style="color:#fca5a5;">🗑️ 板载清理</b> <span class="muted">（划船中固件自动拒绝擦除）</span></span>
+          <div style="display:flex; align-items:center; gap:5px;">
+            <select id="selBleClearTarget" disabled style="padding:3px 7px; font-size:11.5px;">
+              <option value="events">仅清空 A 区事件 (events)</option>
+              <option value="coach">仅清空 B 区黑匣子 (coach)</option>
+              <option value="all">清空全部 A+B 区 (all)</option>
+            </select>
+            <button class="danger" id="btnBleClearStorage" disabled style="padding:3px 9px;">执行清空...</button>
           </div>
         </div>
 
@@ -1070,6 +1328,7 @@
       <button class="sport-chip" data-sport="cycling">🚴 骑行 <span class="cnt" id="cntSportCycling">0</span></button>
       <button class="sport-chip" data-sport="running">🏃 跑步 <span class="cnt" id="cntSportRunning">0</span></button>
       <button class="sport-chip" data-sport="swimming">🏊 游泳 <span class="cnt" id="cntSportSwimming">0</span></button>
+      <button class="sport-chip" data-sport="other">🏅 其他 <span class="cnt" id="cntSportOther">0</span></button>
       <button class="sport-chip" data-sport="overall">🧭 综合复盘 <span class="cnt" id="cntSportOverall">0</span></button>
     </div>
 
@@ -1092,10 +1351,10 @@
           </div>
         </div>
         <div class="guide-step">
-          <h4><span class="pill info">🚴🏃🏊 骑行/跑步/游泳</span> API 直连或 .FIT</h4>
+          <h4><span class="pill info">🚴🏃🏊🏅 骑/跑/游/其他</span> API 直连或 .FIT</h4>
           <ul>
-            <li><b>零手工导出（推荐）</b>：已直连 Intervals.icu + Garmin Personal API！直接对 Antigravity 说「<b>分析我最新的骑行 / 跑步 / 游泳</b>」或命令行运行 <code>.\tools\dev.ps1 sport-extract -Sport cycling|running|swimming -Latest</code>。</li>
-            <li><b>本地 .FIT 文件</b>：也支持 <code>-FitFile xxx.fit</code> 零依赖离线解析（含游泳分趟 SWOLF 与跑步动力学）。</li>
+            <li><b>零手工导出（推荐）</b>：已直连 Intervals.icu + Garmin Personal API！直接对 Antigravity 说「<b>分析我最新的骑行 / 跑步 / 游泳 / 步行 / 椭圆机</b>」或命令行运行 <code>.\tools\dev.ps1 sport-extract -Sport cycling|running|swimming|other -Latest</code>。</li>
+            <li><b>本地 .FIT 文件</b>：也支持 <code>-FitFile xxx.fit</code> 零依赖离线解析（含游泳分趟 SWOLF、跑步动力学及步行/椭圆机/力量）。</li>
           </ul>
         </div>
         <div class="guide-step">
@@ -1336,11 +1595,23 @@
   </div>
 </div>
 
+<!-- Safe BLE Danger Confirm Modal (CLEAR / REBOOT / UF2) -->
+<div class="modal-backdrop" id="bleClearModal">
+  <div class="modal" style="max-width:440px; border-color:rgba(251,113,133,0.45);">
+    <h2 id="bleClearModalTitle" style="margin:0 0 8px; font-size:15px; color:#fda4af;">⚠️ 请确认操作</h2>
+    <p id="bleClearModalBody" style="margin:0 0 14px; font-size:12.5px; color:#cbd5e1; line-height:1.55;"></p>
+    <div style="display:flex; justify-content:flex-end; gap:8px;">
+      <button id="btnBleCancelClear">取消</button>
+      <button class="danger" id="btnBleConfirmClear">确认执行</button>
+    </div>
+  </div>
+</div>
+
 <!-- Offline bundle fallback so file:// also loads archived reports -->
-<script src="coach_reports/reports_bundle.js?v=20261227e" onerror="void 0"></script>
-<script src="studio/store.js?v=20261227e"></script>
-<script src="studio/curve_lab.js?v=20261227e"></script>
-<script src="studio/coach_view.js?v=20261227e"></script>
-<script src="studio/device_sync.js?v=20261227e"></script>
+<script src="coach_reports/reports_bundle.js?v=20261228b" onerror="void 0"></script>
+<script src="studio/store.js?v=20261228b"></script>
+<script src="studio/curve_lab.js?v=20261228b"></script>
+<script src="studio/coach_view.js?v=20261228b"></script>
+<script src="studio/device_sync.js?v=20261228b"></script>
 </body>
 </html>

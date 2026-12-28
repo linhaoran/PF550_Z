@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <stdlib.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -1002,11 +1003,121 @@ SHELL_STATIC_SUBCMD_SET_CREATE(sub_pf,
 SHELL_CMD_REGISTER(pf, &sub_pf, "PF550_Z bridge diagnostics & test commands", NULL);
 #endif /* CONFIG_SHELL */
 
+/* ---------- Wireless BLE Sync v2 System Snapshot & Control Hooks ---------- */
+static int sync_op_format_sys_json(char *buf, size_t len)
+{
+	uint32_t now = k_uptime_get_32();
+	uint32_t up_s = (uint32_t)(k_uptime_get() / 1000);
+	uint32_t ep = 0u;
+	int8_t tz = -128;
+	(void)flight_log_get_clock(&ep, &tz);
+
+	bool live = (last_rx_ms != 0u) && ((now - last_rx_ms) < 4000u);
+	enum status_led_mode lm = compute_led_mode(now, live);
+	uint32_t idle_sec = last_activity_ms ? ((now - last_activity_ms) / 1000u) : 0u;
+	struct bt_conn *sync_c = dual_adv_ref_conn(BLE_ID_SYNC);
+	uint16_t sync_mtu = sync_c ? bt_gatt_get_mtu(sync_c) : 0u;
+	if (sync_c) {
+		bt_conn_unref(sync_c);
+	}
+
+	int n = snprintk(buf, len,
+			 "{\"up_s\":%u,\"epoch\":%u,\"tz\":%d,"
+			 "\"rower\":{\"state\":\"%s\",\"live\":%s,\"bat\":%u,\"hr\":%u,"
+			 "\"rx\":%u,\"drop_r\":%u,\"drop_a\":%u,\"scan_r\":%u,"
+			 "\"grace\":%s,\"standby\":%s,\"idle_s\":%u,\"timeout_s\":%u},"
+			 "\"ble\":{\"pf550\":\"%s\",\"pf_tx\":%u,\"pm5\":\"%s\",\"csafe\":%u,"
+			 "\"curves\":%u,\"ftms\":\"%s\",\"ft_tx\":%u,\"sync\":\"%s\",\"mtu\":%u},"
+			 "\"ant\":{\"open\":%s,\"dev\":%u,\"ticks\":%u},"
+			 "\"led\":{\"mode\":\"%s\",\"override\":%d,\"dim\":%u},"
+			 "\"sim\":{\"en\":%s,\"paused\":%s}}\n",
+			 up_s, ep, (int)tz,
+			 rower_central_state_str(), live ? "true" : "false",
+			 (rower_battery_pct <= 100u) ? rower_battery_pct : 0u,
+			 get_live_hr_bpm(now),
+			 rx_frames_total, row_drops, aux_drops, rower_central_get_scan_reports(),
+			 grace_active ? "true" : "false", idle_standby ? "true" : "false",
+			 idle_sec, (unsigned)(idle_timeout_ms / 1000u),
+			 dual_adv_get_conn(BLE_ID_PF550) ? "CONN" : (relay_active ? "ADV" : "OFF"),
+			 tx_pf550_ok,
+			 dual_adv_get_conn(BLE_ID_PM5) ? "CONN" : (relay_active ? "ADV" : "OFF"),
+			 pm5_service_get_csafe_rx(), pm5_service_get_curves_sent(),
+			 dual_adv_get_conn(BLE_ID_FTMS) ? "CONN" : (relay_active ? "ADV" : "OFF"),
+			 ftms_service_get_tx_ok(),
+			 ble_sync_state_name(ble_sync_get_state()), sync_mtu,
+			 ant_fec_is_open() ? "true" : "false",
+			 CONFIG_PF550_ANT_DEVICE_NUM, ant_fec_get_tx_ticks(),
+			 status_led_mode_name(lm), status_led_get_override(), status_led_get_dim(),
+			 sim_enabled ? "true" : "false", sim_paused ? "true" : "false");
+	if (n < 0) {
+		return -EIO;
+	}
+	return ((size_t)n >= len) ? (int)(len - 1u) : n;
+}
+
+static void sync_op_wake_rower(void)
+{
+	idle_standby = false;
+	last_activity_ms = k_uptime_get_32();
+	rower_central_exit_idle_sleep();
+}
+
+static void sync_op_apply_cfg(const struct fl_persisted_cfg *cfg)
+{
+	if (!cfg) {
+		return;
+	}
+	idle_timeout_ms = (uint32_t)cfg->idle_timeout_s * 1000u;
+	status_led_set_dim(cfg->led_dim);
+	if (cfg->idle_timeout_s == 0u || idle_standby) {
+		idle_standby = false;
+		last_activity_ms = k_uptime_get_32();
+		rower_central_exit_idle_sleep();
+	}
+}
+
+static int sync_op_sim_ctrl(const char *action)
+{
+	if (!action) {
+		return -EINVAL;
+	}
+	if (strcasecmp(action, "on") == 0) {
+		sim_enabled = true;
+		sim_paused = false;
+		idle_standby = false;
+		last_activity_ms = k_uptime_get_32();
+		rower_central_exit_idle_sleep();
+		return 0;
+	}
+	if (strcasecmp(action, "off") == 0) {
+		sim_enabled = false;
+		sim_paused = false;
+		sim_strokes = 0;
+		sim_meters = 0;
+		dispatch_hr(0u, k_uptime_get_32());
+		return 0;
+	}
+	if (strcasecmp(action, "stop") == 0) {
+		sim_paused = true;
+		uint8_t stop_pkt[11] = { 0x25, 0x0B, 0x02, 0, 0, 0, 0, 0, 0, 0xF4, 0x01 };
+		trigger_global_stop(STOP_ORIGIN_SHELL, stop_pkt, sizeof(stop_pkt));
+		return 0;
+	}
+	return -EINVAL;
+}
+
 int main(void)
 {
 	boot_ms = k_uptime_get_32();
 	(void)status_led_init();
 	(void)flight_log_init();
+
+	/* Restore persisted runtime configuration (idle_timeout / led_dim / sync_idle_s) */
+	struct fl_persisted_cfg saved_cfg;
+	flight_log_get_cfg(&saved_cfg);
+	idle_timeout_ms = (uint32_t)saved_cfg.idle_timeout_s * 1000u;
+	status_led_set_dim(saved_cfg.led_dim);
+	ble_sync_set_idle_delay_s(saved_cfg.sync_idle_s);
 
 	char hw_id[17];
 	format_hw_id(hw_id);
@@ -1031,7 +1142,13 @@ int main(void)
 	}
 
 	pf550_service_init(on_pf550_app_write);
-	ble_sync_init();
+	static const struct ble_sync_ops sync_ops = {
+		.format_sys_json = sync_op_format_sys_json,
+		.wake_rower      = sync_op_wake_rower,
+		.apply_cfg       = sync_op_apply_cfg,
+		.sim_ctrl        = sync_op_sim_ctrl,
+	};
+	ble_sync_init(&sync_ops);
 
 	err = dual_adv_init(on_dual_adv_conn);
 	if (err) {

@@ -10,6 +10,24 @@
   const PF_SYNC_TX  = '7bc45902-23e8-4a1c-9f20-50463535305a';
   const EXIT_RSN_MAP = { 1: '检测到划船机表头上线', 2: '检测到新课程开始', 3: '检测到拉桨动作' };
 
+  const FAULT_BITS = [
+    [0, 'ROWER_DISC',   '划船中表头意外断连'],
+    [1, 'ROWER_SILENT', '12s 2AD1 静默看门狗触发'],
+    [2, 'LINK_STALL',   '连续低接收率 (drx<65)'],
+    [3, 'STROKE_LAG',   '桨间延迟 >4.2s'],
+    [4, 'Q_OVERFLOW',   '队列丢包/跳帧溢出'],
+    [5, 'MAIN_JITTER',  '主循环 5s 周期抖动'],
+    [6, 'PERIPH_0X08',  '外设 0x08 超时/GATT 错误'],
+    [7, 'HR_FROZEN',    '心率疑似冻结'],
+    [8, 'MCU_RESET',    'MCU 异常复位/WDT'],
+  ];
+  const DEFAULT_BOARD_ALIASES = {
+    '0B7464E802311687': { role: 'DEV', label: 'DEV 开发板' },
+  };
+  const QUICK_TAGS = ['轻松有氧', '间歇高强度', '空腹训练', '背靠背疲劳', '技术磨合', '传感器测试'];
+  const LS_SYNC_HISTORY = 'pf550_studio_ble_history_v1';
+  const LS_BOARD_ALIAS  = 'pf550_sync_board_aliases_v1';
+
   const UUID_FTMS_SVC = 0x1826;
   const UUID_2AD1     = 0x2AD1;
   const UUID_PF_SVC   = '7bc4fec0-034b-469e-9150-241de1ec037d';
@@ -18,14 +36,100 @@
   const UUID_C2_3D    = 'ce06003d-43e5-11e4-916c-0800200c9a66';
   const UUID_C2_80    = 'ce060080-43e5-11e4-916c-0800200c9a66';
 
+  const EPOCH_MIN = 1700000000;
   // --- Shared Device State ---
   const bleSync = {
-    dev: null, rx: null, tx: null, fwVer: '', sessions: [], isDebugBoard: false,
-    textChunks: [], binHdr: null, binRecs: new Map(),
+    dev: null, rx: null, tx: null,
+    verInfo: null, statInfo: null, sysInfo: null,
+    fwVer: '', profile: '', hwId: '', caps: new Set(),
+    sessions: [], isDebugBoard: false,
+    textChunks: [], binHdr: null, binRecs: new Map(), binRecsReceived: 0, binBytesReceived: 0,
+    pullT0: 0, activePullSid: null,
     pendingResolve: null, pendingReject: null, busy: false,
     lastEventsText: '',
-    lastPulled: null, // { datasetId, reportId, rawObj, rawFilename, label }
+    lastPulled: null, // { key, datasetId, reportId, rawObj, rawFilename, strokes, feedback }
+    confirmAction: null,
   };
+
+  function formatEpochShort(ts) {
+    if (!ts || ts < EPOCH_MIN) return '';
+    const d = new Date(ts * 1000);
+    const p = n => String(n).padStart(2, '0');
+    return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+  function epochToIsoWithTz(ts, tzQhr) {
+    if (!ts || ts < EPOCH_MIN) return null;
+    const offMin = (tzQhr != null && tzQhr !== -128) ? (tzQhr * 15) : -new Date().getTimezoneOffset();
+    const d = new Date(ts * 1000 + offMin * 60000);
+    const p = n => String(n).padStart(2, '0');
+    const sign = offMin >= 0 ? '+' : '-';
+    const absM = Math.abs(offMin);
+    return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}T${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}${sign}${p(Math.floor(absM / 60))}:${p(absM % 60)}`;
+  }
+  function tsStampFromDate(d) {
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  }
+  function faultNamesShort(mask) {
+    if (!mask) return 'OK';
+    return FAULT_BITS.filter(([b]) => mask & (1 << b)).map(([, c]) => c).join('|') || `0x${mask.toString(16)}`;
+  }
+  function findMissingRanges(bitmap) {
+    const raw = [];
+    let i = 0;
+    while (i < bitmap.length) {
+      if (bitmap[i]) { i++; continue; }
+      const s = i;
+      while (i < bitmap.length && !bitmap[i]) i++;
+      raw.push([s, i]);
+    }
+    const merged = [];
+    for (const [s, e] of raw) {
+      if (merged.length && s - merged[merged.length - 1][1] <= 3) merged[merged.length - 1][1] = e;
+      else merged.push([s, e]);
+    }
+    return merged.map(([s, e]) => ({ start: s, count: e - s }));
+  }
+
+  function loadJsonLs(key, fb) {
+    try { return JSON.parse(localStorage.getItem(key) || 'null') || fb; } catch { return fb; }
+  }
+  function saveJsonLs(key, v) {
+    try { localStorage.setItem(key, JSON.stringify(v)); } catch {}
+  }
+  function sessionKey(hwId, s) { return `${hwId || 'UNK'}:B${s.boot}:S${s.id}:${s.m}:${s.strokes}`; }
+  function getSyncHistory() { return loadJsonLs(LS_SYNC_HISTORY, {}); }
+  function markSyncHistory(key, patch) {
+    const h = getSyncHistory();
+    h[key] = { ...(h[key] || {}), ...patch };
+    saveJsonLs(LS_SYNC_HISTORY, h);
+  }
+  function getBoardAlias(hwId) {
+    if (!hwId || hwId === 'UNKNOWN') return null;
+    const saved = loadJsonLs(LS_BOARD_ALIAS, {});
+    return saved[hwId] || DEFAULT_BOARD_ALIASES[hwId] || null;
+  }
+  function setBoardAlias(hwId, role, label) {
+    const saved = loadJsonLs(LS_BOARD_ALIAS, {});
+    saved[hwId] = { role, label };
+    saveJsonLs(LS_BOARD_ALIAS, saved);
+  }
+  function decodeFaultMask(mask) {
+    const out = [];
+    for (const [bit, code, desc] of FAULT_BITS) if (mask & (1 << bit)) out.push(`${code}(${desc})`);
+    return out;
+  }
+  function decodeResetCause(hexStr) {
+    const v = parseInt(hexStr, 16) || 0;
+    if (v === 0) return 'POR/正常上电';
+    const tags = [];
+    if (v & 0x01) tags.push('PIN复位');
+    if (v & 0x02) tags.push('WDT看门狗');
+    if (v & 0x04) tags.push('软件复位');
+    if (v & 0x08) tags.push('CPU锁死');
+    if (v & 0x10000) tags.push('休眠唤醒');
+    return tags.length ? tags.join('+') : `0x${v.toString(16)}`;
+  }
 
   const live = {
     serRaw: null, serPm5: null, serPos: [], serPosT0: 0,
@@ -65,6 +169,23 @@
     el.scrollTop = el.scrollHeight;
   }
 
+  function getNewSessions() {
+    const hist = getSyncHistory();
+    return bleSync.sessions.filter(s => {
+      const rec = hist[sessionKey(bleSync.hwId, s)];
+      return !(rec && (rec.exportedAt || rec.pulledAt));
+    });
+  }
+
+  function updatePullNewBtn() {
+    const conn = !!(bleSync.dev && bleSync.dev.gatt && bleSync.dev.gatt.connected);
+    const cnt = conn ? getNewSessions().length : 0;
+    const btn = $('btnBlePullNew');
+    if (!btn) return;
+    btn.disabled = !conn || cnt === 0;
+    btn.textContent = !conn ? '⚡ 拉取新场次' : (cnt === 0 ? '✅ 无新场次' : `⚡ 拉取 ${cnt} 场新记录`);
+  }
+
   function updateAllBadges() {
     // Sync BLE
     const syncConn = !!(bleSync.dev && bleSync.dev.gatt && bleSync.dev.gatt.connected);
@@ -74,10 +195,14 @@
     $('hdrSyncPill').className = 'pill clickable ' + (syncConn ? 'ok' : '');
     $('btnBleConnect').disabled = syncConn;
     $('btnBleRefresh').disabled = !syncConn;
-    $('btnBlePullAll').disabled = !syncConn;
+    $('btnBlePullAll').disabled = !syncConn || !bleSync.sessions.length;
     $('btnBleEvents').disabled = !syncConn;
     $('btnBleDisconnect').disabled = !syncConn;
     $('btnBleExportEvents').disabled = !bleSync.lastEventsText;
+    if ($('selBleClearTarget')) $('selBleClearTarget').disabled = !syncConn;
+    if ($('btnBleClearStorage')) $('btnBleClearStorage').disabled = !syncConn;
+    if ($('btnBleFlushQuick')) $('btnBleFlushQuick').disabled = !syncConn;
+    updatePullNewBtn();
 
     // USB Serial
     const serConn = !!live.serialPort;
@@ -116,44 +241,147 @@
   const COACH_DPCM2_LUT = [-18, -9, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 9, 18];
   const COACH_DPCM2_MAX_PTS = 78;
 
-  function decodeCoachCurve(dv, curveOff, peak, rawPtsCnt, version) {
-    if (version >= 2) {
-      const n = rawPtsCnt >= 2 ? Math.min(rawPtsCnt, COACH_DPCM2_MAX_PTS) : COACH_DPCM2_MAX_PTS;
-      let p2 = dv.getUint8(curveOff);
-      let p1 = dv.getUint8(curveOff + 1);
-      const qs = [p2, p1];
-      for (let k = 0; k < n - 2; k++) {
-        const b = dv.getUint8(curveOff + 2 + (k >> 1));
-        const nib = (k & 1) ? ((b >> 4) & 0x0F) : (b & 0x0F);
-        let pred = 2 * p1 - p2;
-        if (pred < 0) pred = 0;
-        else if (pred > 255) pred = 255;
-        let cur = pred + COACH_DPCM2_LUT[nib];
-        if (cur < 0) cur = 0;
-        else if (cur > 255) cur = 255;
-        qs.push(cur);
-        p2 = p1;
-        p1 = cur;
-      }
-      return qs.map(q => Math.round(peak * q / 255));
+  function decodeCoachCurveDPCM2(dv, curveOff, peak, rawPtsCnt) {
+    const n = rawPtsCnt >= 2 ? Math.min(rawPtsCnt, COACH_DPCM2_MAX_PTS) : COACH_DPCM2_MAX_PTS;
+    let p2 = dv.getUint8(curveOff);
+    let p1 = dv.getUint8(curveOff + 1);
+    const qs = [p2, p1];
+    for (let k = 0; k < n - 2; k++) {
+      const b = dv.getUint8(curveOff + 2 + (k >> 1));
+      const nib = (k & 1) ? ((b >> 4) & 0x0F) : (b & 0x0F);
+      let pred = 2 * p1 - p2;
+      if (pred < 0) pred = 0; else if (pred > 255) pred = 255;
+      let cur = pred + COACH_DPCM2_LUT[nib];
+      if (cur < 0) cur = 0; else if (cur > 255) cur = 255;
+      qs.push(cur);
+      p2 = p1; p1 = cur;
     }
-    const pts = [];
-    for (let k = 0; k < 40; k++) pts.push(Math.round(peak * dv.getUint8(curveOff + k) / 255));
-    return pts;
+    return qs.map(q => Math.round(peak * q / 255));
   }
 
-  function decodeSessHdr64(dv) {
-    const u32 = o => dv.getUint32(o, true), u16 = o => dv.getUint16(o, true), u8 = o => dv.getUint8(o);
+  function decodeSessHdr64v3(dv) {
+    const u32 = o => dv.getUint32(o, true), u16 = o => dv.getUint16(o, true), u8 = o => dv.getUint8(o), i8 = o => dv.getInt8(o);
     return {
-      magic: u32(0), session_id: u32(4), boot_seq: u32(8), version: u16(12),
-      fault_mask: u16(14), duration_s: u16(16), meters: u16(18), strokes_total: u16(20),
-      avg_watts: u16(22), calories: u16(24), avg_hr: u8(26), max_hr: u8(27),
-      min_drx: u8(28), max_stroke_dt_ds: u8(29), rower_disc: u8(30), periph_disc: u8(31),
-      rx_total: u32(32), tx_total: u32(36), row_drops: u16(40), aux_drops: u16(42),
-      pf550_skips: u16(44), records: u16(46), samples_wrapped: u8(48), end_reason: u8(49),
-      gap_strokes: u16(50), interp_points: u32(52) & 0xFFFF, drag: (u32(52) >>> 16) & 0xFF,
+      magic: u32(0), session_id: u16(4), boot_seq: u16(6), start_time: u32(8),
+      version: u16(12), fault_mask: u16(14), duration_s: u16(16), meters: u16(18),
+      strokes_total: u16(20), avg_watts: u16(22), calories: u16(24),
+      avg_hr: u8(26), max_hr: u8(27), min_drx: u8(28), max_stroke_dt_ds: u8(29),
+      rower_disc: u8(30), periph_disc: u8(31),
+      rx_total: u32(32), tx_total: u32(36),
+      row_drops: u16(40), aux_drops: u16(42), pf550_skips: u16(44), records: u16(46),
+      samples_wrapped: u8(48), end_reason: u8(49),
+      gap_strokes: u16(50), interp_points: u16(52), drag: u8(54), tz_qhr: i8(55),
       data_crc32: u32(56), hdr_crc32: u32(60),
     };
+  }
+
+  function setBlePullProgress(visible, title = '', pct = 0, meta = '') {
+    const card = $('blePullProgressCard');
+    if (!card) return;
+    card.classList.toggle('hidden', !visible);
+    if (visible) {
+      $('blePullProgTitle').textContent = title;
+      $('blePullProgMeta').textContent = meta;
+      $('blePullProgBar').style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    }
+  }
+
+  function renderBoardBadge() {
+    const el = $('bleBoardRoleBadge');
+    if (!el) return;
+    if (!bleSync.hwId) { el.classList.add('hidden'); return; }
+    const alias = getBoardAlias(bleSync.hwId);
+    el.classList.remove('hidden');
+    if (alias) {
+      el.textContent = alias.label;
+      el.className = 'pill ' + (alias.role === 'DEV' ? 'warn' : (alias.role === 'PROD' ? 'ok' : 'info'));
+    } else {
+      el.textContent = `板子 ${bleSync.hwId.slice(-6)}`;
+      el.className = 'pill info';
+    }
+  }
+
+  function renderDevicePanel() {
+    const panel = $('bleDevPanel');
+    const v = bleSync.verInfo, st = bleSync.statInfo;
+    if (!panel || !v || !st) { if (panel) panel.classList.add('hidden'); return; }
+    panel.classList.remove('hidden');
+
+    $('bleDevProfilePill').textContent = `${v.profile} v${v.fw} · ${v.git}`;
+    $('bleDevProfilePill').className = 'pill ' + (v.profile === 'DEBUG' ? 'warn' : 'info');
+    $('bleDevHwIdPill').textContent = `HW-ID: ${v.hw_id}`;
+    $('bleDevMtuPill').textContent = `MTU ${v.mtu}B`;
+    $('bleDevMtuPill').className = 'pill ' + (v.mtu >= 180 ? 'ok' : (v.mtu >= 75 ? 'info' : 'warn'));
+    if ($('bleDevClockPill')) {
+      $('bleDevClockPill').textContent = st.clock_synced ? '🕒 已校时' : '🕒 未校时';
+      $('bleDevClockPill').className = 'pill ' + (st.clock_synced ? 'ok' : 'warn');
+    }
+    const rTxt = decodeResetCause(Number(st.reset_cause || 0).toString(16));
+    $('bleDevResetPill').textContent = `复位: ${rTxt}`;
+    $('bleDevResetPill').className = 'pill ' + (/WDT|锁死/.test(rTxt) ? 'err' : '');
+
+    const bar = $('bleStorageBar'), bz = st.b_zone || {};
+    if (bz.mode === 'COACH') {
+      const pct = bz.total_pg ? Math.round((bz.pg / bz.total_pg) * 100) : 0;
+      const remPg = Math.max(0, bz.total_pg - bz.pg);
+      $('bleStorageLabel').textContent = `B 区 COACH-128K（${bz.sessions} 场）`;
+      $('bleStoragePct').textContent = `${bz.pg}/${bz.total_pg}p (${pct}%)`;
+      bar.style.width = `${Math.min(100, pct)}%`;
+      bar.className = 'ble-bar-fill ' + (pct >= 90 ? 'err' : (pct >= 70 ? 'warn' : ''));
+      $('bleStorageSub').textContent = remPg > 0
+        ? `剩余 ${remPg} 页 · 约可再录 ${remPg * 63} 桨 (~${Math.round(remPg * 63 / 22)} 分钟)`
+        : '已满，新场次将自动环形覆盖最旧记录';
+    } else {
+      const used = (bz.b1_pg || 0) + (bz.b2_pg || 0), tot = (bz.b1_total || 20) + (bz.b2_total || 12);
+      const pct = tot ? Math.round((used / tot) * 100) : 0;
+      $('bleStorageLabel').textContent = 'B1/B2 DEBUG-128K';
+      $('bleStoragePct').textContent = `${used}/${tot}p (${pct}%)`;
+      bar.style.width = `${Math.min(100, pct)}%`;
+      bar.className = 'ble-bar-fill ' + (pct >= 90 ? 'err' : (pct >= 70 ? 'warn' : ''));
+      $('bleStorageSub').textContent = `B1 ${bz.b1_sess || 0} 场 (${bz.b1_pg || 0}/${bz.b1_total || 20}p) · B2 ${bz.b2_sess || 0} 场 (${bz.b2_pg || 0}/${bz.b2_total || 12}p)`;
+    }
+
+    const r = st.ram || {}, az = st.a_zone || {};
+    const rPct = r.max ? Math.round((r.cnt / r.max) * 100) : 0;
+    $('bleRamStatus').textContent = r.active ? `暂存 ${r.cnt}/${r.max}` : `空闲 (${r.cnt}/${r.max})`;
+    $('bleRamBar').style.width = `${Math.min(100, rPct)}%`;
+    $('bleRamBar').className = 'ble-bar-fill ' + (r.fmask ? 'warn' : '');
+    const fStr = faultNamesShort(r.fmask || 0);
+    $('bleRamSub').textContent = `A区页 ${az.pg}/${az.total_pg} · 丢弃 ${az.drops || 0} · ${fStr === 'OK' ? '健康 OK' : `告警 [${fStr}]`}`;
+    if ($('btnBleFlushQuick')) $('btnBleFlushQuick').classList.toggle('hidden', !(r.cnt > 0));
+  }
+
+  function renderBleSysGrid() {
+    const el = $('bleSysGrid');
+    const s = bleSync.sysInfo;
+    if (!el || !s) { if (el) el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    const rw = s.rower || {}, bl = s.ble || {}, ant = s.ant || {}, ld = s.led || {};
+    const batColor = rw.bat > 0 && rw.bat < 20 ? '#fda4af' : '#86efac';
+    const dimLbl = ['正常', '夜间20%', '夜间熄灭'][ld.dim] || '正常';
+    el.innerHTML = [
+      ['表头 / 电量', `${rw.state || '—'} · <span style="color:${batColor}">🔋${rw.bat || 0}%</span>`, `RX ${rw.rx || 0} · 丢包 ${rw.drop_r || 0}/${rw.drop_a || 0}`],
+      ['三路业务 BLE', `船道:${bl.pf550} · PM5:${bl.pm5}`, `FTMS:${bl.ftms} · 曲线 ${bl.curves || 0}`],
+      ['ANT+ FE-C', `${ant.open ? 'OPEN' : 'OFF'} (#${ant.dev || 55000})`, `发包 ${ant.ticks || 0} ticks`],
+      ['休眠 &amp; 灯效', `空闲 ${rw.idle_s || 0}/${rw.timeout_s || 0}s`, `LED ${ld.mode} · ${dimLbl}`],
+    ].map(([k, v, sub]) => `<div style="background:rgba(16,23,35,0.85); border:1px solid var(--border); border-radius:7px; padding:6px 8px; font-size:11px;"><div class="muted">${k}</div><div style="font-weight:700; margin:2px 0;">${v}</div><div class="muted">${sub}</div></div>`).join('');
+  }
+
+  function updateClearTargetOptions() {
+    const sel = $('selBleClearTarget');
+    if (!sel) return;
+    if (bleSync.isDebugBoard || bleSync.profile === 'DEBUG') {
+      sel.innerHTML = `
+        <option value="events">仅清空 A 区事件 (events)</option>
+        <option value="normal">仅清空 B1 正常场次 (normal)</option>
+        <option value="fault">仅清空 B2 异常保护区 (fault)</option>
+        <option value="all">清空全部 A+B1+B2 (all)</option>`;
+    } else {
+      sel.innerHTML = `
+        <option value="events">仅清空 A 区事件 (events)</option>
+        <option value="coach">仅清空 B 区黑匣子 (coach)</option>
+        <option value="all">清空全部 A+B 区 (all)</option>`;
+    }
   }
 
   async function bleSendFast(cmd) {
@@ -169,6 +397,8 @@
       bleSync.textChunks = [];
       bleSync.binHdr = null;
       bleSync.binRecs = new Map();
+      bleSync.binRecsReceived = 0;
+      bleSync.binBytesReceived = 0;
       const finish = (fn, arg) => {
         clearTimeout(timer);
         bleSync.pendingResolve = null;
@@ -183,20 +413,44 @@
     });
   }
 
+  async function bleExecJson(cmd, timeoutMs = 10000) {
+    const res = await bleExecCmd(cmd, timeoutMs);
+    let json = null;
+    try { json = JSON.parse(res.text.trim()); } catch {}
+    return { ...res, json };
+  }
+
   function onBleNotify(ev) {
     const dv = ev.target.value;
     if (!dv || dv.byteLength < 1) return;
     const ptype = dv.getUint8(0);
     if (ptype === 0x01) {
       bleSync.textChunks.push(new Uint8Array(dv.buffer, dv.byteOffset + 1, dv.byteLength - 1));
-    } else if (ptype === 0x02 && dv.byteLength >= 69) {
+    } else if (ptype === 0x02 && dv.byteLength >= 72) {
       bleSync.binHdr = {
-        isCoach: dv.getUint8(1), recSize: dv.getUint8(2), recCount: dv.getUint16(3, true),
-        hdrDv: new DataView(dv.buffer.slice(dv.byteOffset + 5, dv.byteOffset + 69)),
+        isCoach: dv.getUint8(1), recSize: dv.getUint8(2),
+        sliceCnt: dv.getUint16(3, true), startIdx: dv.getUint16(5, true), flags: dv.getUint8(7),
+        hdrDv: new DataView(dv.buffer.slice(dv.byteOffset + 8, dv.byteOffset + 72)),
       };
+      if (bleSync.activePullSid != null) {
+        const tag = (bleSync.binHdr.flags & 1) ? `补包 [${bleSync.binHdr.startIdx}+${bleSync.binHdr.sliceCnt}]` : `0 / ${bleSync.binHdr.sliceCnt} 条`;
+        setBlePullProgress(true, `正在拉取 Session #${bleSync.activePullSid} ...`, 2, tag);
+      }
     } else if (ptype === 0x03 && dv.byteLength >= 3) {
       const idx = dv.getUint16(1, true);
-      bleSync.binRecs.set(idx, new Uint8Array(dv.buffer.slice(dv.byteOffset + 3, dv.byteOffset + dv.byteLength)));
+      const chunk = new Uint8Array(dv.buffer.slice(dv.byteOffset + 3, dv.byteOffset + dv.byteLength));
+      if (!bleSync.binRecs.has(idx) && bleSync.binHdr && bleSync.binHdr.recSize > 0) {
+        bleSync.binRecsReceived += Math.floor(chunk.length / bleSync.binHdr.recSize);
+        bleSync.binBytesReceived += chunk.length;
+      }
+      bleSync.binRecs.set(idx, chunk);
+      if (bleSync.binHdr && bleSync.binHdr.sliceCnt > 0 && bleSync.activePullSid != null) {
+        const pct = Math.min(99, Math.round((bleSync.binRecsReceived / bleSync.binHdr.sliceCnt) * 100));
+        const dtS = Math.max(0.05, (performance.now() - bleSync.pullT0) / 1000);
+        const kbps = (bleSync.binBytesReceived / 1024 / dtS).toFixed(1);
+        setBlePullProgress(true, `正在拉取 Session #${bleSync.activePullSid} ...`, pct,
+          `${bleSync.binRecsReceived}/${bleSync.binHdr.sliceCnt} (${pct}%) · ${kbps} KB/s`);
+      }
     } else if (ptype === 0x04 && dv.byteLength >= 7) {
       const status = dv.getUint8(2), crc32 = dv.getUint32(3, true);
       const totalLen = bleSync.textChunks.reduce((a, b) => a + b.length, 0);
@@ -220,107 +474,260 @@
     }
   }
 
-  function parseListSessions(txt) {
-    const out = [];
-    const coachRe = /^\s*#(\d+)\s+B(\d+)\s+(\d+)s\s+(\d+)m\s+(\d+)W\s+(\d+)\/(\d+)\s+(\d+)\s+(\d+)\/(\d+)\s+\d+\+\d+\/\d+\s+(\d+)\s+(\d+)/;
-    const debugRe = /^\s*#(\d+)\s+B(\d+)\s+(\d+)s\s+(\d+)m\s+(\d+)W\s+(\d+)\/(\d+)\s+(\d+)\s+[\d.]+s\s+\d+\+\d+\/\d+\s+(\d+)\s+\[/;
-    let isDebug = false;
-    for (const ln of txt.split(/\r?\n/)) {
-      const m = ln.match(coachRe);
-      if (m) {
-        out.push({ id: +m[1], boot: +m[2], dur: +m[3], m: +m[4], w: +m[5], hr: `${m[6]}/${m[7]}`, strokes: +m[11], pgs: +m[12] });
-        continue;
-      }
-      const dm = ln.match(debugRe);
-      if (dm && !out.some(x => x.id === +dm[1])) {
-        isDebug = true;
-        out.push({ id: +dm[1], boot: +dm[2], dur: +dm[3], m: +dm[4], w: +dm[5], hr: `${dm[6]}/${dm[7]}`, strokes: +dm[9], pgs: '-' });
-      }
-    }
-    return { sessions: out, isDebug };
-  }
-
-  async function bleRefreshList() {
-    const v = await bleExecCmd('VER', 6000);
-    bleSync.fwVer = v.text.split('\n')[0] || 'PF550_Z [COACH]';
-    logBle(v.text.trim());
-    const st = await bleExecCmd('STAT', 6000);
-    logBle(st.text.trim());
-    const ls = await bleExecCmd('LIST', 8000);
-    const parsed = parseListSessions(ls.text);
-    bleSync.sessions = parsed.sessions;
-    bleSync.isDebugBoard = parsed.isDebug;
+  function renderSessionTable() {
     const body = $('bleSessBody');
     if (!bleSync.sessions.length) {
-      body.innerHTML = `<tr><td colspan="9" class="muted" style="text-align:center; padding:12px;">板载存储暂无离线场次</td></tr>`;
-    } else {
-      body.innerHTML = bleSync.sessions.map(s => `
-        <tr>
-          <td><b>#${s.id}</b></td><td>B${s.boot}</td><td>${s.m}m</td><td>${Math.floor(s.dur / 60)}:${String(s.dur % 60).padStart(2, '0')}</td>
-          <td>${s.w}W</td><td>${s.hr}</td><td>${s.strokes}</td><td>${s.pgs}</td>
-          <td><button class="ble-pull-one" data-sid="${s.id}" style="padding:3px 9px;">拉取</button></td>
-        </tr>`).join('');
-      body.querySelectorAll('.ble-pull-one').forEach(btn => {
-        btn.onclick = () => blePullOneSession(Number(btn.dataset.sid)).catch(e => logBle(`[ERR] ${e.message}`));
-      });
+      body.innerHTML = `<tr><td colspan="10" class="muted" style="text-align:center; padding:12px;">板载存储暂无离线场次</td></tr>`;
+      updateAllBadges();
+      return;
     }
+    const hist = getSyncHistory();
+    body.innerHTML = bleSync.sessions.map(s => {
+      const rec = hist[sessionKey(bleSync.hwId, s)];
+      let stBadge = '<span class="pill info">新场次</span>';
+      let isNew = true;
+      if (rec && rec.exportedAt) { stBadge = '<span class="pill ok">✓ 已导出</span>'; isNew = false; }
+      else if (rec && rec.pulledAt) { stBadge = '<span class="pill ok">已拉取</span>'; isNew = false; }
+      const timeStr = formatEpochShort(s.ts);
+      const timeBootCell = timeStr ? `<b>${timeStr}</b> <span class="muted">B${s.boot}</span>` : `B${s.boot}`;
+      const fStr = faultNamesShort(s.fmask || 0);
+      const pgFaultCell = fStr !== 'OK'
+        ? `${s.pgs}p <span class="pill warn" title="${fStr}">⚠ ${fStr}</span>`
+        : `${s.pgs}p <span class="muted">OK</span>`;
+      return `
+        <tr class="${isNew ? 'row-new' : ''}">
+          <td><b>#${s.id}</b></td><td>${timeBootCell}</td><td>${stBadge}</td><td>${s.m}m</td><td>${Math.floor(s.dur / 60)}:${String(s.dur % 60).padStart(2, '0')}</td>
+          <td>${s.w}W</td><td>${s.hr_a}/${s.hr_m}</td><td>${s.strokes}</td><td>${pgFaultCell}</td>
+          <td><button class="ble-pull-one ${isNew ? 'primary' : ''}" data-sid="${s.id}" style="padding:3px 9px;">拉取</button></td>
+        </tr>`;
+    }).join('');
+    body.querySelectorAll('.ble-pull-one').forEach(btn => {
+      btn.onclick = () => blePullOneSession(Number(btn.dataset.sid)).catch(e => logBle(`[ERR] ${e.message}`));
+    });
+    updateAllBadges();
   }
 
-  async function blePullOneSession(sid) {
-    const t0 = performance.now();
-    logBle(`[pull] 正在无线拉取 Session #${sid} ...`);
-    const res = await bleExecCmd(`DUMP ${sid}`, 25000);
+  async function bleRefreshList(syncTimeFirst = false) {
+    const v = await bleExecJson('VER', 6000);
+    if (!v.json) throw new Error('固件不是 PF550-Sync v2 JSON 协议，请刷入最新固件');
+    bleSync.verInfo = v.json;
+    bleSync.fwVer = `v${v.json.fw} [${v.json.profile}]`;
+    bleSync.profile = (v.json.profile || '').toUpperCase();
+    bleSync.hwId = (v.json.hw_id || '').toUpperCase();
+    bleSync.caps = new Set(v.json.caps || []);
+    if ($('bleOpsSimRow')) $('bleOpsSimRow').classList.toggle('hidden', !bleSync.caps.has('sim'));
+    renderBoardBadge();
+    logBle(`[VER] PF550_Z v${v.json.fw} [${v.json.profile}] git=${v.json.git} hw=${bleSync.hwId} mtu=${v.json.mtu}B`);
+
+    if (syncTimeFirst && bleSync.caps.has('time')) {
+      const ep = Math.floor(Date.now() / 1000);
+      const tz = Math.round(-new Date().getTimezoneOffset() / 15);
+      const tm = await bleExecJson(`TIME ${ep} ${tz}`, 5000);
+      if (tm.status === 0) logBle(`[TIME] 自动校时成功 (${new Date(ep * 1000).toLocaleString()}, UTC${tz >= 0 ? '+' : ''}${tz / 4})`);
+    }
+
+    const st = await bleExecJson('STAT', 6000);
+    bleSync.statInfo = st.json;
+    renderDevicePanel();
+
+    const ls = await bleExecJson('LIST', 10000);
+    if (ls.json) {
+      bleSync.isDebugBoard = ls.json.mode === 'DEBUG';
+      bleSync.sessions = ls.json.sessions || [];
+    } else {
+      bleSync.sessions = [];
+    }
+    updateClearTargetOptions();
+    renderSessionTable();
+  }
+
+  function initBleRpeControls() {
+    const rpeWrap = $('bleRpeBtns'), tagWrap = $('bleTagBtns');
+    if (!rpeWrap || !tagWrap) return;
+    rpeWrap.innerHTML = Array.from({ length: 10 }, (_, i) =>
+      `<span class="ble-chip rpe-chip" data-rpe="${i + 1}">${i + 1}</span>`
+    ).join('');
+    rpeWrap.querySelectorAll('.rpe-chip').forEach(el => {
+      el.onclick = () => {
+        if (!bleSync.lastPulled) return;
+        const v = Number(el.dataset.rpe);
+        const fb = bleSync.lastPulled.feedback;
+        fb.rpe = fb.rpe === v ? null : v;
+        syncBleRpe();
+      };
+    });
+    tagWrap.innerHTML = QUICK_TAGS.map(t => `<span class="ble-chip tag-chip" data-tag="${t}">${t}</span>`).join('');
+    tagWrap.querySelectorAll('.tag-chip').forEach(el => {
+      el.onclick = () => {
+        if (!bleSync.lastPulled) return;
+        const tag = el.dataset.tag;
+        const tags = bleSync.lastPulled.feedback.tags;
+        const idx = tags.indexOf(tag);
+        if (idx >= 0) tags.splice(idx, 1); else tags.push(tag);
+        syncBleRpe();
+      };
+    });
+    $('inpBleUserNote').oninput = () => {
+      if (!bleSync.lastPulled) return;
+      bleSync.lastPulled.feedback.note = $('inpBleUserNote').value.trim();
+      syncBleRpe();
+    };
+  }
+
+  function syncBleRpe() {
+    const lp = bleSync.lastPulled;
+    if (!lp) return;
+    const fb = lp.feedback;
+    if (fb.rpe || fb.tags.length || fb.note) {
+      lp.rawObj.user_feedback = { rpe: fb.rpe, tags: fb.tags.slice(), note: fb.note, updated_at: new Date().toISOString() };
+    } else {
+      delete lp.rawObj.user_feedback;
+    }
+    $('bleRpeBtns').querySelectorAll('.rpe-chip').forEach(el => el.classList.toggle('active', Number(el.dataset.rpe) === fb.rpe));
+    $('bleTagBtns').querySelectorAll('.tag-chip').forEach(el => el.classList.toggle('active', fb.tags.includes(el.dataset.tag)));
+    if ($('inpBleUserNote').value !== fb.note) $('inpBleUserNote').value = fb.note;
+    const parts = [];
+    if (fb.rpe) parts.push(`RPE ${fb.rpe}/10`);
+    if (fb.tags.length) parts.push(fb.tags.join(' · '));
+    if (fb.note) parts.push('含备注');
+    $('bleRpeSummaryTag').textContent = parts.length ? parts.join(' | ') : '未填写';
+  }
+
+  function renderBleEventsViewer() {
+    const viewer = $('bleEventsViewer');
+    const bar = $('bleEvFilterBar');
+    if (!viewer) return;
+    if (!bleSync.lastEventsText) {
+      viewer.classList.add('hidden');
+      if (bar) bar.classList.add('hidden');
+      return;
+    }
+    viewer.classList.remove('hidden');
+    if (bar) bar.classList.remove('hidden');
+    const lvl = $('selBleEventLvl').value;
+    const q = $('inpBleEventSearch').value.trim().toLowerCase();
+    const lines = bleSync.lastEventsText.split(/\r?\n/).filter(Boolean);
+    const filtered = lines.filter(ln => {
+      const isFlt = /\[FLT\]|FAULT/i.test(ln);
+      const isErr = /\[ERR\]|<err>/i.test(ln);
+      const isWrn = /\[WRN\]|<wrn>/i.test(ln);
+      if (lvl === 'ERR' && !(isErr || isFlt)) return false;
+      if (lvl === 'WARN' && !(isWrn || isErr || isFlt)) return false;
+      if (q && !ln.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    if (!filtered.length) {
+      viewer.innerHTML = '<div class="muted" style="padding:6px;">当前筛选条件下无匹配事件</div>';
+      return;
+    }
+    viewer.innerHTML = filtered.map(ln => {
+      let cls = '';
+      if (/\[FLT\]|FAULT/i.test(ln)) cls = 'flt';
+      else if (/\[ERR\]|<err>/i.test(ln)) cls = 'err';
+      else if (/\[WRN\]|<wrn>/i.test(ln)) cls = 'wrn';
+      const safe = ln.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+      return `<div class="ble-ev-ln ${cls}">${safe}</div>`;
+    }).join('');
+    viewer.scrollTop = viewer.scrollHeight;
+  }
+
+  async function blePullOneSession(sid, attempt = 1) {
+    bleSync.activePullSid = sid;
+    bleSync.pullT0 = performance.now();
+    setBlePullProgress(true, `正在拉取 Session #${sid}${attempt > 1 ? ` (重试 #${attempt})` : ''} ...`, 1, '等待 72B 数据头...');
+    logBle(`[pull] 正在无线拉取 Session #${sid}${attempt > 1 ? ` (全量重试 #${attempt})` : ''} ...`);
+    let res;
+    try { res = await bleExecCmd(`DUMP ${sid}`, 25000); }
+    catch (e) { setBlePullProgress(false); bleSync.activePullSid = null; throw e; }
     if (res.status !== 0 || !res.binHdr) {
+      setBlePullProgress(false); bleSync.activePullSid = null;
       logBle(`[ERR] 拉取 #${sid} 失败 (status=${res.status}) ${res.text.trim()}`);
       return;
     }
-    const { isCoach, recSize, recCount, hdrDv } = res.binHdr;
-    const hdr = decodeSessHdr64(hdrDv);
+    const { isCoach, recSize, hdrDv } = res.binHdr;
+    const hdr = decodeSessHdr64v3(hdrDv);
+    const recCount = hdr.records;
     const ordered = new Uint8Array(recCount * recSize);
-    for (const [idx, chunk] of res.binRecs.entries()) ordered.set(chunk, idx * recSize);
-    if (recCount > 0 && res.crc32 !== 0) {
-      const calcCrc = S.crc32Ieee(ordered);
-      if (calcCrc !== (res.crc32 >>> 0)) {
-        logBle(`[ERR] Session #${sid} CRC32 校验失败 (收到=0x${calcCrc.toString(16).toUpperCase()}, 预期=0x${(res.crc32 >>> 0).toString(16).toUpperCase()})`);
-        return;
+    const gotBitmap = new Uint8Array(recCount);
+
+    const patchRecs = recsMap => {
+      for (const [absIdx, chunk] of recsMap.entries()) {
+        const off = absIdx * recSize;
+        if (absIdx >= recCount || off + chunk.length > ordered.length) continue;
+        ordered.set(chunk, off);
+        const cnt = Math.floor(chunk.length / recSize);
+        for (let k = 0; k < cnt && absIdx + k < recCount; k++) gotBitmap[absIdx + k] = 1;
+      }
+    };
+    patchRecs(res.binRecs);
+
+    for (let round = 1; round <= 2; round++) {
+      const missing = findMissingRanges(gotBitmap);
+      if (!missing.length) break;
+      const missTotal = missing.reduce((a, r) => a + r.count, 0);
+      logBle(`[patch] Session #${sid} 第 ${round} 轮精准补包：缺失 ${missTotal} 条（${missing.length} 区间）`);
+      for (const rg of missing) {
+        const pr = await bleExecCmd(`DUMP ${sid} ${rg.start} ${rg.count}`, 15000);
+        if (pr.status === 0 && pr.binHdr) patchRecs(pr.binRecs);
       }
     }
-    const dt = ((performance.now() - t0) / 1000).toFixed(2);
+
+    const stillMissing = findMissingRanges(gotBitmap).length;
+    const calcCrc = recCount > 0 ? S.crc32Ieee(ordered) : 0;
+    const crcOk = (recCount === 0) || (hdr.data_crc32 ? calcCrc === (hdr.data_crc32 >>> 0) : calcCrc === (res.crc32 >>> 0));
+    if (stillMissing > 0 || !crcOk) {
+      logBle(`[WARN] Session #${sid} 校验未过 (缺区间=${stillMissing}, calc=0x${calcCrc.toString(16)}, hdr=0x${(hdr.data_crc32 >>> 0).toString(16)})`);
+      if (attempt < 2) {
+        await new Promise(r => setTimeout(r, 350));
+        return blePullOneSession(sid, attempt + 1);
+      }
+      setBlePullProgress(false); bleSync.activePullSid = null;
+      S.showToast(`Session #${sid} 校验失败，请重试`);
+      return;
+    }
+    const dt = ((performance.now() - bleSync.pullT0) / 1000).toFixed(2);
+    setBlePullProgress(true, `Session #${sid} 拉取完成 (CRC32 OK)`, 100, `${recCount} 条 · ${dt}s`);
+    setTimeout(() => { if (bleSync.activePullSid === sid) { setBlePullProgress(false); bleSync.activePullSid = null; } }, 1200);
+
+    const startedIso = epochToIsoWithTz(hdr.start_time, hdr.tz_qhr);
+    const fileDateObj = (hdr.start_time >= EPOCH_MIN) ? new Date(hdr.start_time * 1000) : new Date();
+    const sKey = sessionKey(bleSync.hwId, { boot: hdr.boot_seq, id: sid, m: hdr.meters, strokes: recCount });
     if (isCoach !== 1) {
-      // Export DEBUG 5s telemetry CSV directly
       const dv = new DataView(ordered.buffer);
-      const rows = ['rel_s,meters,watts,pace,spm,hr,drx,dtx,drop,skip,flags'];
+      const rows = ['rel_s,drx,dtx,meters,watts,pace,spm,hr,max_dt_s,q_drops,flags'];
       for (let i = 0; i < recCount; i++) {
         const o = i * recSize;
-        if (o + 18 <= ordered.length) {
+        if (o + 16 <= ordered.length) {
+          const dtDs = dv.getUint8(o + 12);
           rows.push([
-            dv.getUint16(o, true), dv.getUint16(o + 2, true), dv.getUint16(o + 4, true),
-            dv.getUint16(o + 6, true), dv.getUint8(o + 8), dv.getUint8(o + 9),
-            dv.getUint16(o + 10, true), dv.getUint16(o + 12, true),
-            dv.getUint8(o + 14), dv.getUint8(o + 15), `0x${dv.getUint16(o + 16, true).toString(16)}`
+            dv.getUint16(o, true), dv.getUint8(o + 2), dv.getUint8(o + 3),
+            dv.getUint16(o + 4, true), dv.getUint16(o + 6, true), dv.getUint16(o + 8, true),
+            dv.getUint8(o + 10), dv.getUint8(o + 11),
+            `${Math.floor(dtDs / 10)}.${dtDs % 10}`, dv.getUint8(o + 13), `0x${dv.getUint16(o + 14, true).toString(16)}`
           ].join(','));
         }
       }
-      const csvName = `pf550_debug_B${String(hdr.boot_seq).padStart(3, '0')}_S${String(sid).padStart(3, '0')}.csv`;
+      const csvName = `pf550_debug_B${String(hdr.boot_seq).padStart(3, '0')}_S${String(sid).padStart(3, '0')}_${tsStampFromDate(fileDateObj)}.csv`;
       S.downloadBlob(new Blob([rows.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' }), csvName);
-      logBle(`[OK] 已拉取并下载 DEBUG 场次 #${sid} (${recCount} ticks, CRC32 OK, ${dt}s) -> ${csvName}`);
+      markSyncHistory(sKey, { pulledAt: new Date().toISOString(), exportedAt: new Date().toISOString() });
+      renderSessionTable();
+      logBle(`[OK] 已拉取 DEBUG 场次 #${sid} (${recCount} ticks, CRC32 OK, ${dt}s) -> ${csvName}`);
       return;
     }
 
     const dv = new DataView(ordered.buffer);
     const strokes = [];
     let anyFlags = 0;
-    const coachVer = hdr.version || 1;
     for (let i = 0; i < recCount; i++) {
       const o = i * 64;
       const peak = dv.getUint16(o + 8, true);
       const rawPtsCnt = dv.getUint8(o + 19);
       anyFlags |= dv.getUint16(o + 22, true);
-      const rawPts = decodeCoachCurve(dv, o + 24, peak, rawPtsCnt, coachVer);
+      const rawPts = decodeCoachCurveDPCM2(dv, o + 24, peak, rawPtsCnt);
       const relSec = dv.getUint16(o, true);
       const ts = `${String(Math.floor(relSec / 3600)).padStart(2, '0')}:${String(Math.floor((relSec % 3600) / 60)).padStart(2, '0')}:${String(relSec % 60).padStart(2, '0')}`;
       strokes.push({
-        id: i + 1, source: `PF550-Sync BLE (B${hdr.boot_seq} #${sid}${coachVer >= 2 ? ` v2 ${rawPts.length}pt` : ''})`, tag: '正常拉桨',
+        id: i + 1, source: `PF550-Sync v2 BLE (B${hdr.boot_seq} #${sid} v3 ${rawPts.length}pt)`, tag: '正常拉桨',
         capturedAt: ts, rawPts, pm5Pts: null,
         pm5DriveMs: dv.getUint16(o + 12, true), pm5MaxPos: dv.getUint16(o + 14, true),
         pm5Gap: dv.getUint8(o + 20), pm5Interp: dv.getUint8(o + 21),
@@ -340,13 +747,17 @@
     if (anyFlags & 0x10) activeLinks.push('ANT+ FE-C');
     if (hdr.max_hr > 0) activeLinks.push('心率 HR');
 
-    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const rawFilename = `pf550_ble_B${String(hdr.boot_seq).padStart(3, '0')}_S${String(sid).padStart(3, '0')}_${S.tsStamp()}.json`;
+    const datePart = `${fileDateObj.getFullYear()}${String(fileDateObj.getMonth() + 1).padStart(2, '0')}${String(fileDateObj.getDate()).padStart(2, '0')}`;
+    const rawFilename = `pf550_ble_B${String(hdr.boot_seq).padStart(3, '0')}_S${String(sid).padStart(3, '0')}_${tsStampFromDate(fileDateObj)}.json`;
     const rawObj = {
       exportedAt: new Date().toISOString(),
-      tool: 'PF550_Z Studio (BLE PF550-Sync)',
+      tool: 'PF550_Z Studio (BLE PF550-Sync v2)',
       board_session: {
-        session_id: hdr.session_id, boot_seq: hdr.boot_seq, version: coachVer, end_reason: hdr.end_reason,
+        session_id: hdr.session_id, boot_seq: hdr.boot_seq, version: hdr.version, end_reason: hdr.end_reason,
+        hw_id: bleSync.hwId || undefined,
+        started_at: startedIso || undefined,
+        start_epoch_s: hdr.start_time >= EPOCH_MIN ? hdr.start_time : 0,
+        tz_qhr: hdr.tz_qhr,
         meters: hdr.meters, duration_s: hdr.duration_s, strokes_total: hdr.strokes_total,
         avg_watts: hdr.avg_watts, calories: hdr.calories, avg_hr: hdr.avg_hr, max_hr: hdr.max_hr,
         drag: hdr.drag, rx_total: hdr.rx_total, tx_total: hdr.tx_total,
@@ -358,7 +769,8 @@
     };
 
     const rep = S.extractLocalReportFromRaw(rawObj, rawFilename);
-    rep.session_id = `${stamp}_B${String(hdr.boot_seq).padStart(3, '0')}_S${String(hdr.session_id).padStart(3, '0')}`;
+    rep.session_id = `${datePart}_B${String(hdr.boot_seq).padStart(3, '0')}_S${String(hdr.session_id).padStart(3, '0')}`;
+    if (startedIso) rep.date = startedIso.slice(0, 10);
     rep.summary.distance_m = hdr.meters || rep.summary.distance_m;
     rep.summary.duration_sec = hdr.duration_s;
     rep.summary.duration_str = `${Math.floor(hdr.duration_s / 60)}:${String(hdr.duration_s % 60).padStart(2, '0')}`;
@@ -387,8 +799,29 @@
     }, true);
     S.upsertReport(rep, true);
 
-    bleSync.lastPulled = { datasetId: dsId, reportId: rep.session_id, rawObj, rawFilename };
-    $('blePulledSummary').textContent = `✅ Session #${sid} (${hdr.meters}m, ${recCount} 桨, CRC32 OK, ${dt}s) 已同步至实验室与复盘看板`;
+    bleSync.lastPulled = {
+      key: sKey, datasetId: dsId, reportId: rep.session_id, rawObj, rawFilename, strokes,
+      feedback: { rpe: null, tags: [], note: '' },
+    };
+    markSyncHistory(sKey, { pulledAt: new Date().toISOString() });
+    renderSessionTable();
+
+    const startBadge = formatEpochShort(hdr.start_time);
+    $('blePulledSummary').textContent = `✅ Session #${sid} (${startBadge ? startBadge + ' · ' : ''}${hdr.meters}m, ${recCount} 桨, CRC32 OK, ${dt}s) 已同步至实验室与复盘看板`;
+    const faults = decodeFaultMask(hdr.fault_mask);
+    if ($('blePulledHealthPill')) {
+      $('blePulledHealthPill').textContent = faults.length === 0 ? 'CRC32 OK · 固件优' : `CRC32 OK · ${faults.length} 项告警`;
+      $('blePulledHealthPill').className = 'pill ' + (faults.length === 0 ? 'ok' : 'warn');
+    }
+    if ($('blePulledFaultDetail')) {
+      if (faults.length > 0) {
+        $('blePulledFaultDetail').textContent = `⚠️ 本场触发固件告警 (0x${hdr.fault_mask.toString(16)})：${faults.join('；')}`;
+        $('blePulledFaultDetail').classList.remove('hidden');
+      } else {
+        $('blePulledFaultDetail').classList.add('hidden');
+      }
+    }
+    syncBleRpe();
     $('blePulledActions').classList.remove('hidden');
     logBle(`[OK] Session #${sid} (${hdr.meters}m, ${recCount} 桨, CRC32 OK) 无线拉取完成 (${dt}s)`);
     S.showToast(`无线拉取成功：#${sid} (${hdr.meters}m, ${dt}s)`);
@@ -724,6 +1157,8 @@
         bleSync.rx = null; bleSync.tx = null;
         if (rej) rej(new Error('PF550-Sync 蓝牙连接已断开'));
         else bleSync.busy = false;
+        bleSync.activePullSid = null;
+        setBlePullProgress(false);
         $('bleExitWarnBanner').classList.add('hidden');
         updateAllBadges();
         logBle('[BLE] 已断开 PF550-Sync');
@@ -736,12 +1171,21 @@
       bleSync.tx.addEventListener('characteristicvaluechanged', onBleNotify);
       updateAllBadges();
       logBle(`[OK] 已连接 ${dev.name || 'PF550-Sync'}`);
-      await bleRefreshList();
+      await bleRefreshList(true);
     } catch (e) {
       if (e.name !== 'NotFoundError') logBle(`[ERR] ${e.message}`);
     }
   };
-  $('btnBleRefresh').onclick = () => bleRefreshList().catch(e => logBle(`[ERR] ${e.message}`));
+  $('btnBleRefresh').onclick = () => bleRefreshList(false).catch(e => logBle(`[ERR] ${e.message}`));
+  $('btnBlePullNew').onclick = async () => {
+    const list = getNewSessions();
+    if (!list.length) return S.showToast('没有待拉取的新场次');
+    try {
+      for (const s of list) await blePullOneSession(s.id);
+      logBle(`[OK] 已拉取全部 ${list.length} 场新记录。`);
+      S.showToast(`已拉取 ${list.length} 场新记录`);
+    } catch (e) { logBle(`[ERR] ${e.message}`); }
+  };
   $('btnBlePullAll').onclick = async () => {
     try {
       for (const s of bleSync.sessions) await blePullOneSession(s.id);
@@ -750,15 +1194,136 @@
   };
   $('btnBleEvents').onclick = async () => {
     try {
-      const ev = await bleExecCmd('EVENTS 50', 15000);
+      const lim = Number($('selBleEventLimit')?.value ?? 50);
+      const cmd = lim > 0 ? `EVENTS ${lim}` : 'EVENTS 0';
+      logBle(`[events] 执行 ${cmd} ...`);
+      const ev = await bleExecCmd(cmd, 18000);
       bleSync.lastEventsText = ev.text.trim();
       updateAllBadges();
-      logBle(bleSync.lastEventsText);
+      renderBleEventsViewer();
+      logBle(`[OK] 已拉取 A 区事件 (${bleSync.lastEventsText ? bleSync.lastEventsText.split(/\r?\n/).length : 0} 行)`);
     } catch (e) { logBle(`[ERR] ${e.message}`); }
   };
+  if ($('selBleEventLvl')) $('selBleEventLvl').onchange = renderBleEventsViewer;
+  if ($('inpBleEventSearch')) $('inpBleEventSearch').oninput = renderBleEventsViewer;
   $('btnBleExportEvents').onclick = () => {
     if (!bleSync.lastEventsText) return;
     S.downloadBlob(new Blob([bleSync.lastEventsText + '\n'], { type: 'text/plain;charset=utf-8' }), `pf550_events_ble_${S.tsStamp()}.log`);
+  };
+
+  function openBleConfirm(title, bodyHtml, okText, fn) {
+    if ($('bleClearModalTitle')) $('bleClearModalTitle').textContent = title;
+    $('bleClearModalBody').innerHTML = bodyHtml;
+    $('btnBleConfirmClear').textContent = okText;
+    bleSync.confirmAction = fn;
+    $('bleClearModal').style.display = 'flex';
+  }
+  async function doBleFlush() {
+    try {
+      logBle('[flush] 正在立即落盘 RAM 场次...');
+      const r = await bleExecJson('FLUSH', 12000);
+      if (r.status === 0 && r.json?.ok) {
+        const msg = r.json.flushed ? `已立即落盘 Session #${r.json.sid} (${r.json.records} 条)` : `无需落盘 (${r.json.msg || 'RAM为空'})`;
+        logBle(`[OK] ${msg}`); S.showToast(msg);
+        await bleRefreshList(false);
+      } else { logBle(`[ERR] FLUSH 拒绝：${r.text.trim()}`); S.showToast(`落盘被拒绝：${r.json?.err || r.text.trim()}`); }
+    } catch (e) { logBle(`[ERR] FLUSH: ${e.message}`); }
+  }
+
+  if ($('btnBleSys')) $('btnBleSys').onclick = async () => {
+    try {
+      const r = await bleExecJson('SYS', 6000);
+      if (r.json) { bleSync.sysInfo = r.json; renderBleSysGrid(); logBle(`[SYS] rower=${r.json.rower?.state} bat=${r.json.rower?.bat}% ant=${r.json.ant?.open ? 'OPEN' : 'OFF'}`); }
+    } catch (e) { logBle(`[ERR] SYS: ${e.message}`); }
+  };
+  if ($('btnBleToggleOps')) $('btnBleToggleOps').onclick = async () => {
+    const p = $('bleOpsPanel');
+    p.classList.toggle('hidden');
+    if (!p.classList.contains('hidden')) {
+      try {
+        const r = await bleExecJson('CFG', 6000);
+        if (r.json?.ok) {
+          $('selBleCfgIdle').value = String(r.json.idle_timeout);
+          $('selBleCfgDim').value = String(r.json.led_dim);
+          $('selBleCfgSync').value = String(r.json.sync_idle_s);
+        }
+      } catch (e) { logBle(`[ERR] CFG: ${e.message}`); }
+    }
+  };
+  if ($('btnBleFlushQuick')) $('btnBleFlushQuick').onclick = doBleFlush;
+  if ($('btnBleOpsFlush')) $('btnBleOpsFlush').onclick = doBleFlush;
+  if ($('btnBleOpsWake')) $('btnBleOpsWake').onclick = () => bleExecJson('WAKE', 5000).then(() => { logBle('[WAKE] OK'); S.showToast('已唤醒恢复表头扫描'); }).catch(e => logBle(`[ERR] ${e.message}`));
+  if ($('btnBleSaveCfg')) $('btnBleSaveCfg').onclick = async () => {
+    try {
+      for (const [k, v] of [['idle_timeout', $('selBleCfgIdle').value], ['led_dim', $('selBleCfgDim').value], ['sync_idle_s', $('selBleCfgSync').value]]) {
+        const r = await bleExecJson(`CFG ${k} ${v}`, 6000);
+        if (r.status !== 0 || !r.json?.ok) throw new Error(`CFG ${k} 失败`);
+      }
+      logBle('[CFG] 参数已写入开发板并持久保存'); S.showToast('参数已持久化写入开发板');
+    } catch (e) { logBle(`[ERR] ${e.message}`); }
+  };
+  if ($('btnBleOpsLed')) $('btnBleOpsLed').onclick = () => bleExecJson(`LED ${$('selBleLedTest').value}`, 5000).then(() => S.showToast('灯效已应用')).catch(e => logBle(`[ERR] ${e.message}`));
+  if ($('btnBleSimOn')) $('btnBleSimOn').onclick = () => bleExecJson('SIM on', 5000).then(() => { logBle('[SIM] ON'); S.showToast('模拟器已启动'); }).catch(e => logBle(`[ERR] ${e.message}`));
+  if ($('btnBleSimStop')) $('btnBleSimStop').onclick = () => bleExecJson('SIM stop', 5000).then(() => { logBle('[SIM] STOP'); S.showToast('已发送全局停课'); }).catch(e => logBle(`[ERR] ${e.message}`));
+  if ($('btnBleSimOff')) $('btnBleSimOff').onclick = () => bleExecJson('SIM off', 5000).then(() => { logBle('[SIM] OFF'); S.showToast('模拟器已关闭'); }).catch(e => logBle(`[ERR] ${e.message}`));
+  if ($('btnBleOpsReboot')) $('btnBleOpsReboot').onclick = () => openBleConfirm(
+    '🔄 确认软重启开发板？', '发送 <code>REBOOT CONFIRM</code>，300ms 后软重启 MCU（划船中自动拒绝）。', '确认软重启',
+    () => bleExecJson('REBOOT CONFIRM', 5000).then(r => { if (r.status === 0) { logBle('[REBOOT] OK'); S.showToast('开发板已软重启'); } else S.showToast(`拒绝：${r.json?.err || r.text}`); })
+  );
+  if ($('btnBleOpsUf2')) $('btnBleOpsUf2').onclick = () => openBleConfirm(
+    '🚀 确认进入 UF2 刷机模式？', '发送 <code>BOOT UF2 CONFIRM</code> 重启并挂载 <code>NICENANO</code> U 盘。<br><br><b style="color:#fbbf24;">⚠️ 请确认板子已插 USB 连在电脑上准备刷固件！</b>', '确认进入 UF2',
+    () => bleExecJson('BOOT UF2 CONFIRM', 5000).then(r => { if (r.status === 0) { logBle('[UF2] 正在进入 UF2 模式...'); S.showToast('正在进入 UF2 刷机模式'); } else S.showToast(`拒绝：${r.json?.err || r.text}`); })
+  );
+
+  if ($('btnBleTagBoard')) $('btnBleTagBoard').onclick = () => {
+    if (!bleSync.hwId) return;
+    const cur = getBoardAlias(bleSync.hwId);
+    const val = prompt(`为芯片 ${bleSync.hwId} 设置别名（如 PROD 日常用板 / DEV 开发板）：`, cur ? cur.label : 'PROD 日常用板');
+    if (!val || !val.trim()) return;
+    const t = val.trim();
+    setBoardAlias(bleSync.hwId, /^DEV/i.test(t) ? 'DEV' : (/^PROD/i.test(t) ? 'PROD' : 'CUSTOM'), t);
+    renderBoardBadge();
+    S.showToast(`已标记当前板子：${t}`);
+  };
+  if ($('btnBleResetHist')) $('btnBleResetHist').onclick = () => {
+    try { localStorage.removeItem(LS_SYNC_HISTORY); } catch {}
+    renderSessionTable();
+    S.showToast('已重置本机蓝牙同步状态记忆');
+  };
+  if ($('btnBleClearStorage')) $('btnBleClearStorage').onclick = () => {
+    const target = $('selBleClearTarget').value;
+    const newCnt = getNewSessions().length;
+    const warnNew = (target !== 'events' && newCnt > 0)
+      ? `<br><br><b style="color:#fbbf24;">⚠️ 仍有 ${newCnt} 场未拉取的新记录，建议先拉取存档后再清空。</b>` : '';
+    const descMap = {
+      events: '仅擦除 A 区事件日志（并将持久化配置重置为出厂默认；不影响 B 区训练场次）。',
+      coach: '擦除 B 区 128KB COACH 黑匣子全部训练场次（不可恢复）。',
+      normal: '擦除 B1 区 80KB DEBUG 正常场次（保留 B2 异常保护区）。',
+      fault: '擦除 B2 区 48KB 异常保护区场次。',
+      all: '擦除板载全部 A 区事件 + B 区训练场次（不可恢复）。',
+    };
+    openBleConfirm(
+      '⚠️ 确认清空板载 Flash 日志？',
+      `即将向开发板发送 <code>CLEAR ${target}</code>：<br>${descMap[target] || ''}${warnNew}`,
+      '确认永久擦除',
+      async () => {
+        try {
+          const r = await bleExecJson(`CLEAR ${target}`, 20000);
+          if (r.status === 0 && r.json?.ok) { logBle(`[OK] CLEAR ${target} 完成`); S.showToast(`已清空板载存储 (${target})`); await bleRefreshList(false); }
+          else { logBle(`[ERR] CLEAR 拒绝：${r.text.trim()}`); S.showToast(`清空被拒绝：${r.json?.err || r.text}`); }
+        } catch (e) { logBle(`[ERR] CLEAR 失败：${e.message}`); }
+      }
+    );
+  };
+  if ($('btnBleCancelClear')) $('btnBleCancelClear').onclick = () => {
+    bleSync.confirmAction = null;
+    $('bleClearModal').style.display = 'none';
+  };
+  if ($('btnBleConfirmClear')) $('btnBleConfirmClear').onclick = async () => {
+    const fn = bleSync.confirmAction;
+    bleSync.confirmAction = null;
+    $('bleClearModal').style.display = 'none';
+    if (fn) await fn();
   };
   $('btnBleDisconnect').onclick = async () => {
     await bleSendFast('BYE');
@@ -778,9 +1343,26 @@
   };
   $('btnPulledExportRaw').onclick = () => {
     if (!bleSync.lastPulled) return;
-    const { rawObj, rawFilename } = bleSync.lastPulled;
+    const { key, rawObj, rawFilename } = bleSync.lastPulled;
     S.downloadBlob(new Blob([JSON.stringify(rawObj, null, 2)], { type: 'application/json' }), rawFilename);
+    markSyncHistory(key, { exportedAt: new Date().toISOString() });
+    renderSessionTable();
     S.showToast(`已导出 ${rawFilename}，可放入 Google Drive 中转目录供 AI 教练深度点评`);
+  };
+  if ($('btnPulledExportCsv')) $('btnPulledExportCsv').onclick = () => {
+    if (!bleSync.lastPulled) return;
+    const rows = ['stroke_id,captured_at,meters,watts,pace_sec,spm,hr,drag,peak_force,drive_ms,max_pos,pts_cnt,pm5_gap,pm5_interp'];
+    for (const s of bleSync.lastPulled.strokes) {
+      const m = s.meta || {}, pts = s.rawPts || [];
+      rows.push([
+        s.id, s.capturedAt || '', m.meters || 0, m.watts || 0, m.pace || 0, m.spm || 0,
+        m.hr || 0, m.drag || 0, pts.length ? Math.max(...pts) : 0, s.pm5DriveMs || 0,
+        s.pm5MaxPos || 0, pts.length, s.pm5Gap || 0, s.pm5Interp || 0
+      ].join(','));
+    }
+    const csvName = bleSync.lastPulled.rawFilename.replace(/\.json$/i, '.csv');
+    S.downloadBlob(new Blob([rows.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' }), csvName);
+    S.showToast(`已导出逐桨 CSV：${csvName}`);
   };
 
   // USB Serial & BLE Live wiring
@@ -831,5 +1413,6 @@
     }
   });
 
+  initBleRpeControls();
   updateAllBadges();
 })();

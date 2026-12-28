@@ -967,7 +967,7 @@ sec,m,W,pace,spm,hr,drag,peak,avg,driveMs,maxPos,rawPts,gap,interp,flags,curve40
 
 
 def test_ble_sync_binary_unpack_crc32_and_8s_countdown():
-    """Verify BLE Sync binary COACH unpacker, CRC32 check, and 8s exit countdown spec."""
+    """Verify PF550-Sync v2 binary COACH v3 unpacker, native timestamp, slice recovery, CRC32 & 8s exit countdown."""
     import importlib.util
     import struct
     import zlib
@@ -982,10 +982,11 @@ def test_ble_sync_binary_unpack_crc32_and_8s_countdown():
     )
     assert "SYNC_EXIT_WARN_MS         8000u" in sync_c
     assert "SYNC_MODE2_STOP_DELAY_MS  30000u" in sync_c
-    assert "SYNC_MODE3_IDLE_DELAY_MS  60000u" in sync_c
+    assert "SYNC_BIN_HDR_LEN    72u" in sync_c
     assert "SYNC_REARM_COOLDOWN_MS    1500u" in sync_c
-    assert "ATT MTU too small" in sync_c
-    assert "stop rowing before CLEAR" in fl_c
+    assert "mtu_too_small" in sync_c
+    assert "ADAFRUIT_DFU_MAGIC_UF2    0x57u" in sync_c
+    assert "rowing_active" in fl_c
     assert "PF550-Sync" in studio_all and "btnBleHoldConn" in studio_all and "btnBleExitNow" in studio_all
     assert "crc32Ieee" in studio_all and "let hr = +(m.hr || 0);" in studio_all
 
@@ -993,28 +994,28 @@ def test_ble_sync_binary_unpack_crc32_and_8s_countdown():
     pb = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(pb)
 
-    dbg_list = pb.parse_debug_list(
-        "--- B2_FAULT (1 sessions) ---\n"
-        "  #4   B9    300s 1100m  140W  130/148   64   3.2s  0+0/0      60  [ROWER_DISC]\n"
-        "--- B1_NORMAL (1 sessions) ---\n"
-        "  #5   B9    600s 2400m  160W  142/160   68   2.9s  0+0/0     120  [OK]\n"
-    )
-    assert [s["session_id"] for s in dbg_list["sessions"]] == [4, 5]
-    assert dbg_list["sessions"][1]["strokes"] == 120
+    # Verify missing-range coalescer (coalesces gaps <= 3)
+    mask = [True] * 20
+    mask[3] = False
+    mask[4] = False
+    mask[7] = False   # gap of 2 (5,6) -> merged into (3, 5)
+    mask[15] = False  # gap of 7 -> separate (15, 1)
+    assert pb.find_missing_ranges(mask) == [(3, 5), (15, 1)]
 
-    # Pack 2 synthetic 64B fl_coach_stroke records
-    curve_u8 = bytes([max(0, min(255, int(round(255 * (1 - abs(i - 15) / 22.0))))) for i in range(40)])
-    rec1 = struct.pack("<HHHHHHHHBBBBBBH", 3, 12, 180, 125, 700, 480, 600, 1100, 21, 145, 130, 64, 0, 0, 0x0017) + curve_u8
-    rec2 = struct.pack("<HHHHHHHHBBBBBBH", 6, 24, 190, 122, 740, 500, 590, 1120, 21, 148, 130, 64, 1, 5, 0x0417) + curve_u8
+    # Pack 2 synthetic 64B fl_coach_stroke records (DPCM2 v3)
+    curve_dpcm2 = bytes([40, 60] + [0x88] * 38)
+    rec1 = struct.pack("<HHHHHHHHBBBBBBH", 3, 12, 180, 125, 700, 480, 600, 1100, 21, 145, 130, 64, 0, 0, 0x0017) + curve_dpcm2
+    rec2 = struct.pack("<HHHHHHHHBBBBBBH", 6, 24, 190, 122, 740, 500, 590, 1120, 21, 148, 130, 64, 1, 5, 0x0417) + curve_dpcm2
     assert len(rec1) == 64 and len(rec2) == 64
     payload = rec1 + rec2
     dcrc = zlib.crc32(payload) & 0xFFFFFFFF
 
-    # Pack matching 64B fl_sess_hdr
+    # Pack matching 64B fl_sess_hdr v3 with native UTC timestamp + UTC+8 (tz_qhr=32)
+    start_epoch = 1766910000
     hdr_wo_crc = struct.pack(
-        "<IIIHHHHHHHBBBBBBIIHHHHBBHII",
-        0x50464331, 7, 15, 1, 0, 600, 2500, 220, 185, 180, 146, 168, 70, 32, 0, 0,
-        12000, 11900, 0, 0, 0, 2, 0, 0, 1, (5 | (130 << 16)), dcrc,
+        "<IHHIHHHHHHHBBBBBBIIHHHHBBHHBbI",
+        0x50464331, 7, 15, start_epoch, 3, 0, 600, 2500, 220, 185, 180, 146, 168, 70, 32, 0, 0,
+        12000, 11900, 0, 0, 0, 2, 0, 0, 1, 5, 130, 32, dcrc,
     )
     hcrc = zlib.crc32(hdr_wo_crc) & 0xFFFFFFFF
     hdr64 = hdr_wo_crc + struct.pack("<I", hcrc)
@@ -1022,16 +1023,19 @@ def test_ble_sync_binary_unpack_crc32_and_8s_countdown():
 
     obj = pb.unpack_coach_binary(hdr64, payload, 2, dcrc)
     assert obj["board_session"]["session_id"] == 7
+    assert obj["board_session"]["boot_seq"] == 15
+    assert obj["board_session"]["start_epoch_s"] == start_epoch
+    assert obj["board_session"]["tz_qhr"] == 32
+    assert obj["board_session"]["started_at"].endswith("+08:00")
     assert obj["board_session"]["gap_strokes"] == 1
     assert obj["board_session"]["interp_points"] == 5
     assert obj["board_session"]["drag"] == 130
     assert len(obj["strokes"]) == 2
     assert obj["strokes"][1]["meta"]["hr"] == 148
-    assert max(obj["strokes"][1]["rawPts"]) == 740
 
 
 def test_coach_v2_dpcm2_78pt_codec_and_v1_compat(tmp_path):
-    """Verify COACH v2 64B 2nd-order 4-bit DPCM2 (up to 78 pts) round-trip + v1 compat + board_session extract."""
+    """Verify COACH v3 64B 2nd-order 4-bit DPCM2 (up to 78 pts) round-trip + native started_at extract."""
     import importlib.util
     import json
     import math
@@ -1041,7 +1045,7 @@ def test_coach_v2_dpcm2_78pt_codec_and_v1_compat(tmp_path):
     repo = Path(__file__).resolve().parent.parent
     fl_c = (repo / "src" / "flight_log.c").read_text(encoding="utf-8")
     sync_js = (repo / "tools" / "studio" / "device_sync.js").read_text(encoding="utf-8")
-    assert "#define FL_COACH_VERSION       2u" in fl_c
+    assert "#define FL_COACH_VERSION       3u" in fl_c
     assert "#define FL_COACH_DPCM2_MAX_PTS 78u" in fl_c
     assert "-18, -9, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 9, 18" in fl_c
     assert "-18, -9, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 9, 18" in sync_js
@@ -1112,15 +1116,16 @@ def test_coach_v2_dpcm2_78pt_codec_and_v1_compat(tmp_path):
     payload = rec1 + rec2
     dcrc = zlib.crc32(payload) & 0xFFFFFFFF
 
+    # 2026-12-26 18:00:00+08:00 = 1798279200 (proves started_at drives session_id even if filename differs)
     hdr_wo_crc = struct.pack(
-        "<IIIHHHHHHHBBBBBBIIHHHHBBHII",
-        0x50464331, 9, 16, 2, 0, 600, 2500, 220, 188, 195, 147, 168, 70, 32, 0, 0,
-        12000, 11900, 0, 0, 0, 2, 0, 0, 0, (0 | (129 << 16)), dcrc,
+        "<IHHIHHHHHHHBBBBBBIIHHHHBBHHBbI",
+        0x50464331, 9, 16, 1798279200, 3, 0, 600, 2500, 220, 188, 195, 147, 168, 70, 32, 0, 0,
+        12000, 11900, 0, 0, 0, 2, 0, 0, 0, 0, 129, 32, dcrc,
     )
     hdr64 = hdr_wo_crc + struct.pack("<I", zlib.crc32(hdr_wo_crc) & 0xFFFFFFFF)
 
     obj = pb.unpack_coach_binary(hdr64, payload, 2, dcrc)
-    assert obj["board_session"]["version"] == 2
+    assert obj["board_session"]["version"] == 3
     s1_pts = obj["strokes"][0]["rawPts"]
     s2_pts = obj["strokes"][1]["rawPts"]
     assert len(s1_pts) == 73
@@ -1338,6 +1343,37 @@ def test_multisport_analyzer_cycling_running_swimming_and_overall(tmp_path):
     assert swim_rep["sport_metrics"]["swim_rest_density_pct"] == 83.3
     assert swim_rep["sport_metrics"]["stroke_types"]["FREESTYLE"] == 8
 
+    # 3b. Other sport deterministic extraction (Elliptical + Walking)
+    ellip_bundle = {
+        "source": "garmin_personal_api",
+        "activity_id": "88002",
+        "sport": "other",
+        "raw_type": "elliptical",
+        "name": "椭圆机有氧",
+        "date": "2026-12-27",
+        "start_local": "2026-12-27T17:00:00",
+        "duration_sec": 1800.0,
+        "distance_m": 0.0,
+        "calories": 270.0,
+        "tss": 26.0,
+        "streams": {
+            "time": [float(i * 10) for i in range(180)],
+            "heartrate": [126.0 if i < 90 else 132.0 for i in range(180)],
+            "cadence": [68.0 for _ in range(180)],
+        },
+        "laps": [],
+        "lengths": [],
+    }
+    oth_rep = ms.extract_other_report(ellip_bundle)
+    assert oth_rep["sport"] == "other"
+    assert oth_rep["summary"]["activity_subtype"] == "椭圆机 Elliptical"
+    assert oth_rep["sport_metrics"]["kcal_per_min"] == 9.0
+    assert oth_rep["sport_metrics"]["hr_drift_pct"] > 4.0
+    assert len(oth_rep["splits"]) >= 2
+    assert ms.classify_sport("walking") == "other"
+    assert ms.classify_sport("elliptical") == "other"
+    assert ms.classify_other_subtype("walking") == "步行 Walk"
+
     # 4. Overall cross-sport extraction
     ctx_file = tmp_path / "wellness_context.json"
     base_file = tmp_path / "wellness_baseline.json"
@@ -1369,12 +1405,12 @@ def test_multisport_analyzer_cycling_running_swimming_and_overall(tmp_path):
     rep_dir.mkdir()
     legacy_row = {"schema_version": "1.0", "session_id": "20261225_ROW", "date": "2026-12-25", "summary": {"distance_m": 5000, "avg_watts": 150}, "biomechanics": {"smooth_rate_pct": 88.0}, "scores_baseline": {"overall": 85}}
     (rep_dir / "report_20261225_ROW.json").write_text(json.dumps(legacy_row), encoding="utf-8")
-    for rep in (cyc_rep, run_rep, swim_rep, ov_rep):
+    for rep in (cyc_rep, run_rep, swim_rep, oth_rep, ov_rep):
         (rep_dir / f"report_{rep['session_id']}.json").write_text(json.dumps(rep), encoding="utf-8")
     idx = ra.rebuild_index(rep_dir)
-    assert idx["count"] == 5
+    assert idx["count"] == 6
     sports_in_idx = {e["sport"] for e in idx["reports"]}
-    assert sports_in_idx == {"rowing", "cycling", "running", "swimming", "overall"}
+    assert sports_in_idx == {"rowing", "cycling", "running", "swimming", "other", "overall"}
     assert (rep_dir / "reports_bundle.js").exists()
 
 
@@ -1417,13 +1453,14 @@ def test_multisport_fit_binary_parser(tmp_path):
 
 
 def test_multisport_skills_and_studio_ui_markers():
-    """Verify all 5 coach skills and PF550_Z Studio multi-sport coach UI markers exist."""
+    """Verify all 6 coach skills and PF550_Z Studio + GAS multi-sport coach UI markers exist."""
     repo = Path(__file__).resolve().parent.parent
     skills = [
         "rowing-coach-analysis",
         "cycling-coach-analysis",
         "running-coach-analysis",
         "swimming-coach-analysis",
+        "other-sport-coach-analysis",
         "endurance-overall-coach",
     ]
     for sk in skills:
@@ -1433,12 +1470,16 @@ def test_multisport_skills_and_studio_ui_markers():
         assert '"standard"' in txt and '"strict"' in txt
 
     html = (repo / "tools" / "pf550_studio.html").read_text(encoding="utf-8")
-    for marker in ("sportFilterBar", "cntSportCycling", "cntSportRunning", "cntSportSwimming", "cntSportOverall", "multisportExtraPanels"):
+    for marker in ("sportFilterBar", "cntSportCycling", "cntSportRunning", "cntSportSwimming", "cntSportOther", "cntSportOverall", "multisportExtraPanels"):
         assert marker in html
 
     js = (repo / "tools" / "studio" / "coach_view.js").read_text(encoding="utf-8")
-    for marker in ("SPORT_META", "cycling", "running", "swimming", "overall", "renderMultisportDiagnostics"):
+    for marker in ("SPORT_META", "cycling", "running", "swimming", "other", "overall", "renderMultisportDiagnostics"):
         assert marker in js
+
+    gas_ui = (repo / "tools" / "gas_coach_ui.html").read_text(encoding="utf-8")
+    for marker in ('data-sport="other"', "cntOther", "activity_subtype"):
+        assert marker in gas_ui
 
 
 def test_gdrive_private_coach_and_pages_sync_architecture(tmp_path):
@@ -1461,18 +1502,24 @@ def test_gdrive_private_coach_and_pages_sync_architecture(tmp_path):
 
     # 2. Private Google Drive / Apps Script Coach backend + UI + write-only upload bridge
     gas_src = (repo / "tools" / "gas_wellness_sync.gs").read_text(encoding="utf-8")
-    for marker in ("function doGet", "getCoachBootstrap", "syncWellnessNow", "uploadRowingLog", "runCloudGeminiReview", "DEFAULT_COACH_REPORTS_FOLDER"):
+    for marker in (
+        "function doGet", "getCoachBootstrap", "syncWellnessNow", "uploadRowingLog",
+        "runCloudGeminiReview", "DEFAULT_COACH_REPORTS_FOLDER", "findFolderCached_", "reports_bundle.json",
+    ):
         assert marker in gas_src
 
     gas_ui = (repo / "tools" / "gas_coach_ui.html").read_text(encoding="utf-8")
-    for marker in ("google.script.run", "getCoachBootstrap", "readinessBar", "cycling", "running", "swimming", "overall", "btnEdStrict"):
+    for marker in (
+        "google.script.run", "getCoachBootstrap", "readinessBar", "cycling", "running",
+        "swimming", "overall", "btnEdStrict", "hydrateFromCache", "pf550_gas_coach_cache_v1",
+    ):
         assert marker in gas_ui
 
     gas_up = (repo / "tools" / "gas_log_upload.gs").read_text(encoding="utf-8")
     for marker in ("function doPost", "UPLOAD_TOKEN", "MAX_UPLOAD_BYTES", "safeEqual_", "write-only"):
         assert marker in gas_up
 
-    # 3. Local-to-Drive report mirror helper
+    # 3. Local-to-Drive report mirror helper (including compact reports_bundle.json)
     spec_ra = importlib.util.spec_from_file_location("rowing_analyzer", repo / "tools" / "rowing_analyzer.py")
     ra = importlib.util.module_from_spec(spec_ra)
     spec_ra.loader.exec_module(ra)
@@ -1483,10 +1530,12 @@ def test_gdrive_private_coach_and_pages_sync_architecture(tmp_path):
     sample = {"schema_version": "1.0", "session_id": "20261227_TEST", "date": "2026-12-27", "summary": {"distance_m": 2000}}
     (src_dir / "report_20261227_TEST.json").write_text(json.dumps(sample), encoding="utf-8")
     ra.rebuild_index(src_dir)
+    assert (src_dir / "reports_bundle.json").exists()
     copied = ra.mirror_reports_to_dir(src_dir, dst_dir)
     assert copied == 1
     assert (dst_dir / "report_20261227_TEST.json").exists()
     assert (dst_dir / "reports_index.json").exists()
+    assert (dst_dir / "reports_bundle.json").exists()
 
 
 

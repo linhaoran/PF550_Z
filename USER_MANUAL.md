@@ -256,7 +256,7 @@ git commit -m "chore: bump version to vX.Y.Z"
 
 1. **GitHub Pages 极简蓝牙拉取器（公开 HTTPS，零个人隐私数据）**：
    - 源文件为单页零依赖 [tools/pf550_sync.html](tools/pf550_sync.html)，由 [.github/workflows/pages.yml](.github/workflows/pages.yml) 在合并至 `main` 后约 30 秒自动发布至 `https://linhaoran.github.io/PF550_Z/`（仅部署 `index.html` / `pf550_sync.html`，**不含任何 `coach_reports/` 或空壳教练页**）。
-   - 专注解决「PC 距划船机 >10m 扫不到蓝牙」的痛点：手机打开即连 `PF550-Sync`、CRC32 校验拉取 128KB 黑匣子、内嵌**单次力曲线即时抽查**、支持下载原始 JSON 或配合只写上传桥 [tools/gas_log_upload.gs](tools/gas_log_upload.gs) **一键直传 Google Drive**。
+   - 专注解决「PC 距划船机 >10m 扫不到蓝牙」的痛点，全面支持 **`PF550-Sync` v2 原生 JSON 协议**：连上自动静默校时（`TIME`，在列表和导出 JSON 中写入真实训练日期时间）、**Flash 水位进度条 / DEV-PROD 板识别 / 实时系统与表头电量快照（`SYS`）**、增量同步记忆与「⚡ 一键同步新场次」、**⚡ 立即落盘（`FLUSH`）**、72 B 二进制头 + 缺包区间精准补传（`DUMP <id> start cnt`）、**RPE 主观体感备注写入 JSON**、单次力曲线抽查、A 区事件过滤、折叠「⚙️ 运维与设置」抽屉（`CFG` 休眠/夜间 LED 亮度持久化、`WAKE`、`LED` 找板、`REBOOT`、`BOOT UF2` 免按键进刷机盘）、带二次确认的安全 `CLEAR` 清空、导出逐桨 CSV / 分享，以及配合只写上传桥 [tools/gas_log_upload.gs](tools/gas_log_upload.gs) **一键直传 Google Drive**。
    - **手机端浏览器要求**：**Android** 直接使用 Chrome / Edge（推荐「添加到主屏幕」）；**iPhone (iOS)** 请使用支持 Web Bluetooth 的 **Bluefy – Web BLE Browser**。
 2. **Google Drive + Apps Script 私人在线 AI 教练（仅自己登录可见，跨设备随时看）**：
    - 由 [tools/gas_wellness_sync.gs](tools/gas_wellness_sync.gs) + [tools/gas_coach_ui.html](tools/gas_coach_ui.html) 组成，部署为 `Who has access: Only myself`，直接读取你的 Google Drive `中转/划船机/coach_reports/` 与 `wellness/`，详见第 7.3 节。
@@ -268,7 +268,7 @@ git commit -m "chore: bump version to vX.Y.Z"
 
 PC 本地 `PF550_Z Studio` 三大功能 Tab 一览：
 - **默认 Tab 1 — `🔬 力曲线实验室`**：实时查看每一桨力曲线与视觉放大镜（`ErgData 1.5:1` / `1:1` / 纵轴放大 / 红蓝差值带 / 峰谷标注 / 分片体检表），支持**横轴同步显示采样点序 + 10% 细粒度进度百分比**（鼠标悬停同步显示精确进度 %），并内置**理想基准曲线（Benchmark）对比**（支持「经典圆拱单峰 / 前驱饱满型 / 有氧稳态型」3 种模板、「按峰值 / 按均力等功」双对齐方式、±5% 理想通道带、理想贴合度定量卡片与「相对理想偏差」辅助图）；顶部快捷栏可直接连串口实时抓包、切换数据集或一键跳转蓝牙拉取。
-- **Tab 2 — `📡 设备与日志采集`**：所有硬件入口收口于此——包含 `PF550-Sync` 无线蓝牙拉取板载黑匣子（带全局 8 秒倒计时横幅）、USB 串口交互终端（`pf curve on/off`、`pf sim`、`pf stat`、`pf log events`）、BLE PF-R550 / PM5 旁路直连与统一本地文件导入。
+- **Tab 2 — `📡 设备与日志采集`**：所有硬件入口收口于此——包含 `PF550-Sync` v2 无线蓝牙工作台（自动 `TIME` 校时、Flash 水位与 DEV/PROD 识别、`SYS` 实时电台/电量快照、`FLUSH` 立即落盘、`CFG` 休眠与夜间灯效持久化、`WAKE`/`LED`/`SIM`(仅DEV)/`REBOOT`/`BOOT UF2`、增量新场次记忆、缺包区间精准补传、RPE 体感备注、逐桨 CSV、A 区事件过滤、二次确认 `CLEAR` 及全局 8 秒倒计时横幅）、USB 串口交互终端（`pf curve on/off`、`pf sim`、`pf stat`、`pf log events`）、BLE PF-R550 / PM5 旁路直连与统一本地文件导入。
 - **Tab 3 — `🏆 AI 复盘教练`**：共享同一会话库，包含**常规 / 严肃双版本 Tab 切换**、单场深度复盘、多场历史趋势、内置「📖 AI 复盘操作说明」（Google Drive 归档路径与反传指引）与网页直调 Gemini API（支持一次生成双版本）。
 
 ---
@@ -289,8 +289,12 @@ PC 本地 `PF550_Z Studio` 三大功能 Tab 一览：
 
 **无线拉取命令（无需拔插板子）**：
 ```powershell
-# 自动扫描 PF550-Sync，二进制极速拉取全部场次（5000m 约 1.5~2.5 秒）并刷新看板
+# 自动扫描 PF550-Sync v2，自动校时 + 二进制极速拉取全部场次（支持缺包区间补传）并刷新看板
 .\tools\dev.ps1 pull -Ble
+
+# 查看无线系统快照 / 立即刷盘 / 免按键进 UF2 刷机模式（直接调用 pull_board.py）
+.\tools\.venv\Scripts\python.exe tools/pull_board.py --ble --sys --flush
+.\tools\.venv\Scripts\python.exe tools/pull_board.py --ble --boot-uf2
 
 # 同时拉取最近 50 条 A 区事件日志用于排错
 .\tools\dev.ps1 pull -Ble -Events 50
@@ -305,10 +309,11 @@ PC 本地 `PF550_Z Studio` 三大功能 Tab 一览：
 **手机端近距离无线拉取（GitHub Pages 极简拉取器，解决 PC >10m 扫不到信号的问题）**：
 - `nice!nano v2` 室内隔墙/水箱遮挡有效距离约 8–12m；当 PC 距划船机超过 10m 搜不到 `PF550-Sync` 时，直接用手机打开线上 HTTPS 页面 `https://linhaoran.github.io/PF550_Z/`（即 [tools/pf550_sync.html](tools/pf550_sync.html)，由 [.github/workflows/pages.yml](.github/workflows/pages.yml) 发布）：
   1. **Android 手机**用 **Chrome / Edge**（建议「添加到主屏幕」；iPhone 用 **Bluefy**）走到划船机旁 1–3 米内；
-  2. 点击 **「🔌 连接 PF550-Sync」** → **「⬇ 拉取全部」**（拉完可在页面内即时翻看单桨力曲线确认无异常）；
+  2. 点击 **「🔌 连接 PF550-Sync」** 后可查看板载 Flash 水位与 DEV/PROD 板识别，直接点 **「⚡ 一键同步新场次」**（自动跳过已上传/已下载的旧记录；未配 Drive 时可点「⬇ 拉取全部」或单场拉取，拉完可填写 **RPE 体感与备注**、即时翻看单桨力曲线、导出逐桨 CSV 或分享文件）；
   3. **上传到 Google Drive（二选一）**：
-     - **一键直传（最省事）**：提前在页面右上角「☁️ 云端配置」填入独立只写上传桥（[tools/gas_log_upload.gs](tools/gas_log_upload.gs)）的 URL 与 `UPLOAD_TOKEN`，点 **「☁️ 一键直传 Google Drive」** 即可直接写入 `中转/划船机/`；
-     - **手动保存**：点 **「💾 下载原始 JSON」**，将 `pf550_ble_*.json` 分享保存到 Google Drive `中转/划船机/`（或直接打开私人教练页点「📤 上传日志/报告」）。
+     - **一键直传（最省事）**：提前在页面右上角「☁️ 云端配置」填入独立只写上传桥（[tools/gas_log_upload.gs](tools/gas_log_upload.gs)）的 URL 与 `UPLOAD_TOKEN`，点击「⚡ 拉取并直传 N 场新记录」或 **「☁️ 一键直传 Google Drive」** 即可直接写入 `中转/划船机/`；
+     - **手动保存**：点 **「💾 下载 JSON」** 或 **「📤 分享 JSON」**，将 `pf550_ble_*.json` 保存到 Google Drive `中转/划船机/`（或直接打开私人教练页点「📤 上传日志/报告」）。
+  4. 如需清理板载旧数据，可在页面底部的 **「🗑️ 板载存储清理」** 中选择目标（`events` / `coach` / `all`）经二次确认安全擦除（划船中固件会自动拒绝擦除）。
 
 ### 6.2 方式二：USB 串口一键拉取（`COACH` 版）
 
@@ -350,16 +355,16 @@ PC 本地 `PF550_Z Studio` 三大功能 Tab 一览：
 *(支持离线运行：即使不启本地服务，直接双击 [tools/pf550_studio.html](file:///c:/Users/linha/Codex/PF550_Z/tools/pf550_studio.html) 也会自动加载内置离线包 `reports_bundle.js`。)*
 
 看板核心模块（已升级为**全项耐力 AI 复盘中心**）：
-- **项目筛选栏**：顶部支持 **`🌐 全部`** / **`🚣 划船`** / **`🚴 骑行`** / **`🏃 跑步`** / **`🏊 游泳`** / **`🧭 综合复盘`** 一键筛选与实时场次计数，各项目共享报告库与双版本切换；
+- **项目筛选栏**：顶部支持 **`🌐 全部`** / **`🚣 划船`** / **`🚴 骑行`** / **`🏃 跑步`** / **`🏊 游泳`** / **`🏅 其他`**（步行/徒步/椭圆机/爬楼/力量/HIIT/瑜伽等）/ **`🧭 综合复盘`** 一键筛选与实时场次计数，各项目共享报告库与双版本切换（本地 `PF550_Z Studio` 与私有 Google Drive 云端看板 `gas_coach_ui.html` 均同步支持）；
 - **📖 内置操作流程说明卡**：可随时展开/收起，列出划船拉取、骑行/跑步/游泳 API 或 `.fit` 自动提取以及跨项综合复盘操作流程；
 - **AI 教练总评卡（双版本 Tab 切换）**：内置 **`💬 常规教练版`** 与 **`🔥 严肃教练版`** 切换标签，一键对比建设性常规点评与高标准竞技考核点评；四维分项条随项目自动切换（划船：抓水/连贯/配速/效率；骑行：配功稳态 VI/有氧效率 EF/踏频控制/分段节奏；跑步：配速策略/Pa:Hr 脱钩/步频跑姿/心率纪律；游泳：SWOLF 效率/配速衰减/划水稳定/游休密度；综合复盘：负荷平衡/恢复质量/强度分布/多项目节律）；
 - **全程时序趋势图 & 分段节奏表**：划船展示逐桨功率/心率/桨频/凹陷与 500m 分段；骑行展示功率/心率/踏频/海拔与分段 NP/VI/EF；跑步展示配速/心率/步频/海拔与每公里配速/GCT；游泳展示分趟配速/SWOLF/划数/心率；综合复盘展示周期 `CTL/ATL/HRV/日负荷` 与跨项目训练量结构；
 - **专项深度诊断卡**：划船专属保留「典范桨 vs 问题桨叠图 + `🔬 在实验室精查` + 凹陷直方图 + PF550_Z 硬件健康审计」；骑行/跑步/游泳/综合复盘自动展示「心率/功率区间分布、泳姿与游休密度、跨项极化与生理疲劳预警」；
 - **多场历史趋势视图**：点击顶部 `📈 历史趋势对比`，按当前项目筛选追踪长期进步曲线。
 
-### 7.2 五位 AI 教练 Skill 与调用方式（单项 + 跨项总教练）
+### 7.2 六位 AI 教练 Skill 与调用方式（五项专项 + 跨项总教练）
 
-项目内置 **5 个独立 AGY Skill**（全员支持 `standard` 常规版 + `strict` 严肃版双视角，并自动融合 Intervals.icu + Garmin 恢复上下文）：
+项目内置 **6 个独立 AGY Skill**（全员支持 `standard` 常规版 + `strict` 严肃版双视角，并自动融合 Intervals.icu + Garmin 恢复上下文）：
 
 | 教练 | Skill 路径 | 数据来源与核心量化指标 | 对话触发示例 |
 | :--- | :--- | :--- | :--- |
@@ -367,12 +372,13 @@ PC 本地 `PF550_Z Studio` 三大功能 Tab 一览：
 | 🚴 **骑行教练** | [cycling-coach-analysis](file:///c:/Users/linha/Codex/PF550_Z/.agents/skills/cycling-coach-analysis/SKILL.md) | Intervals.icu + Garmin API 或 `.fit`（`multisport_analyzer.py`）：均功/NP、VI、IF/TSS、EF、`Pw:Hr` 脱钩、踏频/空踩与区间分布 | 「分析我最新的骑行」 |
 | 🏃 **跑步教练** | [running-coach-analysis](file:///c:/Users/linha/Codex/PF550_Z/.agents/skills/running-coach-analysis/SKILL.md) | Intervals.icu + Garmin API 或 `.fit`：配速/GAP、`Pa:Hr` 脱钩、步频/步幅、GCT/VO 跑姿动力学、正负配速策略 | 「分析我最新的跑步」 |
 | 🏊 **游泳教练** | [swimming-coach-analysis](file:///c:/Users/linha/Codex/PF550_Z/.agents/skills/swimming-coach-analysis/SKILL.md) | Intervals.icu + Garmin API（分趟 `lengthDTOs`）或 `.fit`：`/100m` 配速、SWOLF 与漂移、每划走距 DPS、泳姿与游休密度 | 「分析我最新的游泳」 |
+| 🏅 **其他运动教练** | [other-sport-coach-analysis](file:///c:/Users/linha/Codex/PF550_Z/.agents/skills/other-sport-coach-analysis/SKILL.md) | Intervals.icu + Garmin API 或 `.fit`：自动归类步行/徒步/椭圆机/爬楼/力量/HIIT/瑜伽，分析心率区间、Z1–Z2 占比、心率漂移、燃脂速率与主项防冲突 | 「分析我最新的步行/椭圆机」 |
 | 🧭 **综合总教练** | [endurance-overall-coach](file:///c:/Users/linha/Codex/PF550_Z/.agents/skills/endurance-overall-coach/SKILL.md) | 融合 `wellness_context` / `wellness_history` / `wellness_baseline` 与全部单项报告：`CTL/ATL/TSB`、80/20 极化、HRV/深睡/Body Battery、跨项肌群防伤与下周排课 | 「做一次近 14 天整体耐力复盘」 |
 
 也可通过命令行手动查询与提取确定性量化报告（支持 API 直连或离线 `.fit` 文件，纯标准库零额外依赖）：
 ```powershell
-.\tools\dev.ps1 sport-list [-Sport all|cycling|running|swimming|rowing] [-Days 30]
-.\tools\dev.ps1 sport-extract -Sport cycling|running|swimming [-Latest | -ActivityId i12345 | -FitFile path\to\file.fit]
+.\tools\dev.ps1 sport-list [-Sport all|cycling|running|swimming|rowing|other] [-Days 30]
+.\tools\dev.ps1 sport-extract -Sport cycling|running|swimming|other [-Latest | -ActivityId i12345 | -FitFile path\to\file.fit]
 .\tools\dev.ps1 sport-overall [-Days 14]
 ```
 
@@ -456,10 +462,10 @@ PC 本地 `PF550_Z Studio` 三大功能 Tab 一览：
 .\tools\dev.ps1 pull                               # USB 串口从 COACH 板拉取离线场次并更新看板
 .\tools\dev.ps1 wellness-init [-Years 5]           # 首次多年历史初始化回溯 (生成长期基线 + 全量档案)
 .\tools\dev.ps1 wellness [-Days 14]                # 日常同步最近 14 天 Intervals.icu & Garmin 恢复/负荷
-.\tools\dev.ps1 sport-list [-Sport all|cycling|running|swimming] [-Days 30]
-                                                   # 查看近期骑行/跑步/游泳/划船活动列表
-.\tools\dev.ps1 sport-extract -Sport cycling|running|swimming [-Latest | -FitFile x.fit]
-                                                   # 提取骑行/跑步/游泳确定性量化报告到看板
+.\tools\dev.ps1 sport-list [-Sport all|cycling|running|swimming|other] [-Days 30]
+                                                   # 查看近期骑行/跑步/游泳/划船/其他运动活动列表
+.\tools\dev.ps1 sport-extract -Sport cycling|running|swimming|other [-Latest | -FitFile x.fit]
+                                                   # 提取骑行/跑步/游泳/其他运动确定性量化报告到看板
 .\tools\dev.ps1 sport-overall [-Days 14]           # 生成跨项综合耐力与恢复周期复盘报告
 .\tools\dev.ps1 coach                              # 直接打开 PC 本地 PF550_Z Studio 复盘看板 (:8765/#coach)
 .\tools\dev.ps1 sync-coach                         # 重建索引并将本地 coach_reports/ 同步到 Google Drive 私人教练目录

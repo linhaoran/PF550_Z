@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="theme-color" content="#080c12">
-<title>PF550_Z Sync — nRF52840 蓝牙日志拉取器</title>
+<title>PF550_Z Sync v2 — nRF52840 蓝牙日志与运维工作台</title>
 <style>
   :root {
     --bg: #080c12;
@@ -53,23 +53,9 @@
     background: linear-gradient(180deg, #121b2b, #0c121d);
     border-bottom: 1px solid var(--border);
   }
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .brand h1 {
-    margin: 0;
-    font-size: 15.5px;
-    font-weight: 800;
-    letter-spacing: 0.3px;
-  }
-  .header-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-  }
+  .brand { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .brand h1 { margin: 0; font-size: 15.5px; font-weight: 800; letter-spacing: 0.3px; }
+  .header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
   .pill {
     font-size: 11px;
@@ -87,8 +73,9 @@
   .pill.info { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.12); }
   .pill.warn { color: #fde68a; border-color: rgba(251, 191, 36, 0.45); background: rgba(251, 191, 36, 0.12); }
   .pill.err { color: #fda4af; border-color: rgba(251, 113, 133, 0.45); background: rgba(251, 113, 133, 0.14); }
+  .pill.violet { color: #ddd6fe; border-color: rgba(167, 139, 250, 0.45); background: rgba(167, 139, 250, 0.14); }
 
-  button, a.btn-link, input[type="text"], input[type="password"], input[type="url"] {
+  button, a.btn-link, select, input[type="text"], input[type="password"], input[type="url"], input[type="number"] {
     font-family: inherit;
     font-size: 12.5px;
     color: var(--text);
@@ -122,12 +109,17 @@
     color: #041b13;
     font-weight: 700;
   }
+  button.warn-btn {
+    background: rgba(251, 191, 36, 0.16);
+    border-color: rgba(251, 191, 36, 0.5);
+    color: #fde68a;
+  }
   button.danger {
     background: rgba(239, 68, 68, 0.16);
     border-color: rgba(239, 68, 68, 0.45);
     color: #fca5a5;
   }
-  button.sm { padding: 4px 10px; font-size: 12px; border-radius: 6px; }
+  button.sm, select.sm, input.sm { padding: 4px 9px; font-size: 12px; border-radius: 6px; }
 
   .banner-warn {
     padding: 10px 14px;
@@ -151,7 +143,7 @@
   }
 
   main {
-    max-width: 860px;
+    max-width: 920px;
     margin: 0 auto;
     padding: 14px 12px 36px;
     display: flex;
@@ -177,40 +169,68 @@
     color: #cbd5e1;
   }
 
-  .btn-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
+  .btn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   @media (max-width: 560px) {
     .btn-row > button.grow-mobile { flex: 1 1 46%; }
   }
 
-  .table-wrap {
-    overflow-x: auto;
+  .dev-panel {
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: #0b111c;
     border: 1px solid var(--border);
-    border-radius: 9px;
-    background: #0b1019;
+    margin-bottom: 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
   }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 12.5px;
+  .dev-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+  .meter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+  .meter-box {
+    background: rgba(22, 32, 48, 0.55);
+    border: 1px solid rgba(35, 49, 72, 0.9);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+  .meter-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11.5px; margin-bottom: 5px; }
+  .bar-track { width: 100%; height: 7px; border-radius: 999px; background: #172235; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #0ea5e9, #34d399); transition: width 0.25s ease; width: 0%; }
+  .bar-fill.warn { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+  .bar-fill.err { background: linear-gradient(90deg, #ef4444, #fb7185); }
+  .meter-sub { margin-top: 4px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  /* Live System Snapshot Strip */
+  .sys-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 8px;
+  }
+  .sys-tile {
+    background: rgba(16, 23, 35, 0.85);
+    border: 1px solid rgba(35, 49, 72, 0.9);
+    border-radius: 8px;
+    padding: 7px 9px;
+    font-size: 11.5px;
     font-variant-numeric: tabular-nums;
   }
-  th, td {
-    padding: 8px 9px;
-    border-bottom: 1px solid rgba(35, 49, 72, 0.7);
-    text-align: left;
-    white-space: nowrap;
+  .sys-tile .k { color: var(--muted); font-size: 11px; }
+  .sys-tile .v { font-weight: 700; margin-top: 2px; font-size: 12.5px; }
+
+  .progress-card {
+    padding: 9px 11px;
+    border-radius: 9px;
+    background: rgba(56, 189, 248, 0.08);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    margin-bottom: 11px;
   }
-  th {
-    background: #111927;
-    color: var(--muted);
-    font-weight: 600;
-    font-size: 11.5px;
-  }
+  .progress-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 6px; font-variant-numeric: tabular-nums; }
+
+  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 9px; background: #0b1019; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 8px 9px; border-bottom: 1px solid rgba(35, 49, 72, 0.7); text-align: left; white-space: nowrap; }
+  th { background: #111927; color: var(--muted); font-weight: 600; font-size: 11.5px; }
   tr:last-child td { border-bottom: none; }
+  tr.row-new td:first-child { box-shadow: inset 3px 0 0 #38bdf8; }
 
   .pulled-box {
     padding: 12px;
@@ -221,38 +241,54 @@
     flex-direction: column;
     gap: 10px;
   }
-  .kpi-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-    gap: 8px;
-  }
-  .kpi {
-    background: rgba(16, 23, 35, 0.85);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 8px 10px;
-  }
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
+  .kpi { background: rgba(16, 23, 35, 0.85); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
   .kpi .k { font-size: 11px; color: var(--muted); }
   .kpi .v { font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; margin-top: 2px; }
 
-  .canvas-wrap {
-    width: 100%;
-    height: 190px;
+  .rpe-box {
+    padding: 10px 11px;
+    border-radius: 9px;
+    background: rgba(16, 23, 35, 0.8);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .chip-row { display: flex; flex-wrap: wrap; gap: 5px; }
+  .chip {
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--panel2);
+    color: var(--muted);
+    font-size: 11.5px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .chip.active { background: rgba(56, 189, 248, 0.22); border-color: #38bdf8; color: #e0f2fe; font-weight: 700; }
+  .chip.rpe-btn { min-width: 28px; text-align: center; font-variant-numeric: tabular-nums; }
+  .chip.rpe-btn.active { background: rgba(251, 191, 36, 0.24); border-color: #fbbf24; color: #fef3c7; }
+
+  .canvas-wrap { width: 100%; height: 190px; background: #070b11; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .canvas-wrap canvas { width: 100%; height: 100%; display: block; }
+  .curve-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+
+  .events-viewer {
     background: #070b11;
     border: 1px solid var(--border);
     border-radius: 8px;
-    overflow: hidden;
+    padding: 8px 10px;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 11.5px;
+    line-height: 1.45;
+    max-height: 220px;
+    overflow-y: auto;
   }
-  .canvas-wrap canvas { width: 100%; height: 100%; display: block; }
-
-  .curve-controls {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    font-size: 12px;
-  }
+  .ev-ln { white-space: pre-wrap; word-break: break-word; padding: 1px 0; color: #cbd5e1; }
+  .ev-ln.wrn { color: #fde68a; }
+  .ev-ln.err { color: #fda4af; font-weight: 600; }
+  .ev-ln.flt { color: #fb7185; background: rgba(251, 113, 133, 0.12); padding: 1px 4px; border-radius: 4px; font-weight: 700; }
 
   .status-log {
     background: #070b11;
@@ -269,14 +305,56 @@
     word-break: break-word;
   }
 
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    margin-bottom: 10px;
-  }
+  .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
   .field label { font-size: 12px; color: #cbd5e1; font-weight: 600; }
   .field input { width: 100%; }
+
+  .ops-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+  .ops-box {
+    background: #0b111c;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 10px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ops-box h4 { margin: 0; font-size: 12px; color: #cbd5e1; }
+  .cfg-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+
+  .danger-strip {
+    margin-top: 10px;
+    padding: 9px 11px;
+    border-radius: 9px;
+    background: rgba(239, 68, 68, 0.06);
+    border: 1px solid rgba(239, 68, 68, 0.25);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(4, 8, 15, 0.78);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 90;
+    padding: 14px;
+  }
+  .modal-box {
+    width: 100%;
+    max-width: 440px;
+    background: var(--panel);
+    border: 1px solid rgba(251, 113, 133, 0.45);
+    border-radius: 12px;
+    padding: 15px 16px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  }
+  .modal-box h3 { margin: 0 0 8px; font-size: 14.5px; color: #fda4af; }
 
   .toast {
     position: fixed;
@@ -299,12 +377,7 @@
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
-  footer {
-    text-align: center;
-    color: var(--muted);
-    font-size: 11.5px;
-    padding: 4px 12px 18px;
-  }
+  footer { text-align: center; color: var(--muted); font-size: 11.5px; padding: 4px 12px 18px; }
 </style>
 </head>
 <body>
@@ -314,9 +387,11 @@
     <span>📡</span>
     <h1>PF550_Z Sync</h1>
     <span class="pill" id="bleStateBadge">未连接</span>
+    <span class="pill hidden" id="boardRoleBadge"></span>
   </div>
   <div class="header-actions">
     <a class="btn-link sm hidden" id="btnOpenCoachTop" href="#" target="_blank" rel="noopener">🏆 私人教练</a>
+    <button class="sm" id="btnToggleOps" disabled>⚙️ 运维与设置</button>
     <button class="sm" id="btnToggleCloudCfg">☁️ 云端配置</button>
   </div>
 </header>
@@ -336,15 +411,14 @@
 </div>
 
 <main>
-  <!-- Cloud Settings Drawer (Collapsed by default) -->
+  <!-- Cloud Settings Drawer -->
   <section class="card hidden" id="cloudCfgCard">
     <div class="card-title">
       <span>☁️ Google Drive 一键直传 &amp; 私人教练配置（仅保存在本机浏览器）</span>
       <button class="sm" id="btnCloseCloudCfg">收起</button>
     </div>
     <p class="muted" style="margin:0 0 10px; font-size:12px;">
-      本页托管于 GitHub Pages，仅用于 Web Bluetooth 拉取 nRF52840 日志，<b>不含任何个人训练隐私数据</b>。<br>
-      如需拉取后一键写入你的 Google Drive（<code>中转/划船机/</code>），可部署仓库中的只写上传桥 <code>tools/gas_log_upload.gs</code> 并填入下方地址；你的私人在线教练看板部署在独立「仅自己可见」GAS Web App 中。
+      本页托管于 GitHub Pages，仅用于 Web Bluetooth 无线管理与拉取 nRF52840 日志，<b>不含任何个人训练隐私数据</b>。
     </p>
     <div class="field">
       <label>只写上传桥 Web App URL（可选，来自 <code>tools/gas_log_upload.gs</code>）</label>
@@ -355,62 +429,202 @@
       <input type="password" id="inpUploadToken" placeholder="填写自定义强口令">
     </div>
     <div class="field">
-      <label>私人在线教练 Web App URL（可选，来自 <code>tools/gas_wellness_sync.gs</code>，仅用于快捷跳转）</label>
+      <label>私人在线教练 Web App URL（可选，来自 <code>tools/gas_wellness_sync.gs</code>）</label>
       <input type="url" id="inpCoachUrl" placeholder="https://script.google.com/macros/s/.../exec">
     </div>
     <div class="btn-row">
       <button class="primary sm" id="btnSaveCloudCfg">💾 保存配置</button>
       <button class="sm" id="btnClearCloudCfg">清空配置</button>
+      <button class="sm" id="btnResetSyncHistory">🧹 重置同步状态记忆</button>
       <span class="pill" id="cloudCfgStatus">未配置直传</span>
+    </div>
+  </section>
+
+  <!-- Wireless Ops & Runtime Config Drawer (PF550-Sync v2) -->
+  <section class="card hidden" id="opsCard">
+    <div class="card-title">
+      <span>⚙️ 无线运维控制与持久化配置（PF550-Sync v2）</span>
+      <button class="sm" id="btnCloseOps">收起</button>
+    </div>
+    <div class="ops-grid">
+      <div class="ops-box">
+        <h4>🎛 运行参数（掉电持久化于 A 区）</h4>
+        <div class="cfg-row">
+          <span>无动作休眠超时</span>
+          <select class="sm" id="selCfgIdle">
+            <option value="0">0s (永不休眠)</option>
+            <option value="300">5 分钟 (300s)</option>
+            <option value="600">10 分钟 (600s)</option>
+            <option value="900">15 分钟 (900s 默认)</option>
+            <option value="1800">30 分钟 (1800s)</option>
+            <option value="3600">60 分钟 (3600s)</option>
+          </select>
+        </div>
+        <div class="cfg-row">
+          <span>夜间 LED 亮度模式</span>
+          <select class="sm" id="selCfgLedDim">
+            <option value="0">正常柔光 (0)</option>
+            <option value="1">夜间 20% 低亮 (1)</option>
+            <option value="2">夜间熄灭·仅告警闪 (2)</option>
+          </select>
+        </div>
+        <div class="cfg-row">
+          <span>停桨自动开同步延迟</span>
+          <select class="sm" id="selCfgSyncIdle">
+            <option value="30">30 秒</option>
+            <option value="60">60 秒 (默认)</option>
+            <option value="120">120 秒</option>
+            <option value="180">180 秒</option>
+          </select>
+        </div>
+        <button class="primary sm" id="btnSaveBoardCfg">💾 写入开发板并持久保存</button>
+      </div>
+
+      <div class="ops-box">
+        <h4>🔧 快捷运维与灯效定位</h4>
+        <div class="btn-row">
+          <button class="sm" id="btnOpsWake">👁 唤醒表头扫描 (WAKE)</button>
+          <button class="sm" id="btnOpsFlush2">⚡ 立即落盘 (FLUSH)</button>
+        </div>
+        <div class="cfg-row">
+          <span>指示灯测试 / 找板子</span>
+          <div class="btn-row" style="gap:4px;">
+            <select class="sm" id="selLedTest">
+              <option value="auto">自动 (auto)</option>
+              <option value="10">10: 快闪找板 (ERROR)</option>
+              <option value="8">8: 警告慢闪 (GRACE)</option>
+              <option value="1">1: 呼吸波 (SEARCH)</option>
+              <option value="4">4: 常亮柔光 (LIVE)</option>
+              <option value="7">7: 三连脉冲 (CONN3)</option>
+            </select>
+            <button class="sm" id="btnOpsLed">应用</button>
+          </div>
+        </div>
+        <div class="hidden" id="opsSimRow" style="border-top:1px solid var(--border); padding-top:7px;">
+          <div class="cfg-row">
+            <span>DEV 桌面模拟划桨</span>
+            <div class="btn-row" style="gap:4px;">
+              <button class="sm primary" id="btnSimOn">开始</button>
+              <button class="sm warn-btn" id="btnSimStop">停课</button>
+              <button class="sm" id="btnSimOff">关闭</button>
+            </div>
+          </div>
+        </div>
+        <div style="border-top:1px solid var(--border); padding-top:7px;" class="btn-row">
+          <button class="warn-btn sm" id="btnOpsReboot">🔄 软重启板子</button>
+          <button class="danger sm" id="btnOpsUf2">🚀 免按键进 UF2 刷机</button>
+        </div>
+      </div>
     </div>
   </section>
 
   <!-- Main BLE Sync Card -->
   <section class="card">
     <div class="card-title">
-      <span>nRF52840 板载黑匣子无线拉取（PF550-Sync）</span>
+      <span>nRF52840 板载黑匣子无线拉取（PF550-Sync v2）</span>
       <span class="pill info" id="fwVerBadge">待连接</span>
     </div>
     <p class="muted" style="margin:0 0 11px; font-size:12px;">
-      当开发板处于 <b>无表头待机</b>、<b>课程结束 30s 后</b> 或 <b>停桨 60s</b> 时自动开启 <code>PF550-Sync</code> 广播（支持 Android Chrome / iOS Bluefy / PC Chrome &amp; Edge）。拉取全程 IEEE CRC32 校验，自动解码 COACH v2（78 点 DPCM2）/ v1（40 点）与 DEBUG 5s 遥测。
+      连接即静默自动校时（<code>TIME</code>），精准记录每场训练真实日期时间；全程 IEEE CRC32 校验 + 缺包区间精准补传（<code>DUMP &lt;id&gt; start cnt</code>），支持 COACH v3（78 点 DPCM2）与 DEBUG 5s 遥测。
     </p>
+
+    <!-- Device Telemetry & Storage Watermark Card -->
+    <div class="dev-panel hidden" id="devPanel">
+      <div class="dev-top">
+        <div class="btn-row" style="gap:6px;">
+          <span class="pill info" id="devProfilePill">—</span>
+          <span class="pill" id="devHwIdPill">HW-ID: —</span>
+          <span class="pill" id="devMtuPill">MTU —</span>
+          <span class="pill" id="devClockPill">时钟 —</span>
+          <span class="pill" id="devResetPill">复位 —</span>
+        </div>
+        <div class="btn-row" style="gap:5px;">
+          <button class="sm" id="btnRefreshSys" title="拉取无线系统与四路电台状态快照 (SYS)">📡 实时状态</button>
+          <button class="sm" id="btnTagBoard">🏷 标记此板</button>
+        </div>
+      </div>
+      <div class="meter-grid">
+        <div class="meter-box">
+          <div class="meter-head">
+            <span style="font-weight:700;" id="storageLabel">B 区黑匣子存储</span>
+            <span id="storagePctText" style="font-weight:700;">—</span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" id="storageBar"></div></div>
+          <div class="meter-sub" id="storageSubText">—</div>
+        </div>
+        <div class="meter-box">
+          <div class="meter-head">
+            <span style="font-weight:700;">A 区事件日志 &amp; RAM 缓冲</span>
+            <span id="ramStatusText" style="font-weight:700;">—</span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" id="ramBar"></div></div>
+          <div class="meter-sub" id="ramSubText">—</div>
+        </div>
+      </div>
+
+      <!-- Live System Snapshot Panel (populated by SYS) -->
+      <div class="sys-grid hidden" id="sysGrid"></div>
+    </div>
+
     <div class="btn-row" style="margin-bottom:11px;">
       <button class="primary grow-mobile" id="btnConnect">🔌 连接 PF550-Sync</button>
+      <button class="success grow-mobile" id="btnSyncNew" disabled>⚡ 一键同步新场次</button>
+      <button class="warn-btn hidden" id="btnFlushNow" disabled title="将 RAM 中已停桨但尚未自动落盘的场次立刻写入 Flash">⚡ 立即落盘 (FLUSH)</button>
       <button class="grow-mobile" id="btnRefresh" disabled>🔄 刷新场次</button>
-      <button class="grow-mobile" id="btnPullAll" disabled>⬇ 拉取全部</button>
-      <button id="btnEvents" disabled>📜 A区事件(50条)</button>
-      <button id="btnExportEvents" disabled>💾 导出事件</button>
-      <button class="danger" id="btnDisconnect" disabled>断开连接</button>
+      <button id="btnPullAll" disabled>⬇ 拉取全部</button>
+      <button class="danger" id="btnDisconnect" disabled>断开</button>
+    </div>
+
+    <!-- Real-Time Pull Progress Bar -->
+    <div class="progress-card hidden" id="pullProgressCard">
+      <div class="progress-head">
+        <span id="pullProgressTitle" style="color:#7dd3fc; font-weight:700;">正在拉取...</span>
+        <span id="pullProgressMeta" class="muted">0%</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill" id="pullProgressBar"></div></div>
     </div>
 
     <div class="table-wrap" style="margin-bottom:11px;">
       <table>
         <thead>
-          <tr><th>ID</th><th>Boot</th><th>距离</th><th>时长</th><th>均功</th><th>心率</th><th>桨数</th><th>页数</th><th>操作</th></tr>
+          <tr><th>ID</th><th>时间 / Boot</th><th>状态</th><th>距离</th><th>时长</th><th>均功</th><th>心率</th><th>桨数</th><th>页/告警</th><th>操作</th></tr>
         </thead>
         <tbody id="sessBody">
-          <tr><td colspan="9" class="muted" style="text-align:center; padding:16px;">点击「连接 PF550-Sync」读取板载 128KB 黑匣子场次列表</td></tr>
+          <tr><td colspan="10" class="muted" style="text-align:center; padding:16px;">点击「连接 PF550-Sync」读取板载 128KB 黑匣子场次列表</td></tr>
         </tbody>
       </table>
     </div>
 
-    <!-- Pulled Result + Actions + Instant Curve Preview -->
+    <!-- Pulled Result + RPE Note + Actions + Instant Curve Preview -->
     <div class="pulled-box hidden" id="pulledBox">
       <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
         <span id="pulledTitle" style="color:#86efac; font-weight:700;"></span>
         <span class="pill ok" id="pulledHealthBadge">CRC32 OK</span>
       </div>
 
+      <div id="pulledFaultDetail" class="hidden" style="font-size:11.5px; color:#fde68a; background:rgba(251,191,36,0.1); border:1px solid rgba(251,191,36,0.3); border-radius:7px; padding:6px 9px;"></div>
+
       <div class="kpi-grid" id="pulledKpis"></div>
 
-      <div class="btn-row">
-        <button class="primary grow-mobile" id="btnDownloadJson">💾 下载当前 JSON</button>
-        <button class="success grow-mobile" id="btnUploadDrive">☁️ 一键直传 Google Drive</button>
-        <button class="hidden" id="btnUploadAllDrive">☁️ 上传全部已拉取 (<span id="pulledCnt">0</span>)</button>
-        <a class="btn-link hidden" id="btnOpenCoachAfter" href="#" target="_blank" rel="noopener">🏆 打开私人教练查看</a>
+      <div class="rpe-box">
+        <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px;">
+          <span style="font-size:12px; font-weight:700; color:#cbd5e1;">📝 主观体感 RPE &amp; 训练备注（可选，自动写入 JSON 供 AI 教练参考）</span>
+          <span class="muted" id="rpeSummaryTag" style="font-size:11px;">未填写</span>
+        </div>
+        <div class="chip-row" id="rpeBtns"></div>
+        <div class="chip-row" id="tagBtns"></div>
+        <input type="text" class="sm" id="inpUserNote" placeholder="一句话备注，例如：早起空腹 / 昨晚睡不好 / 刻意练抓水衔接">
       </div>
 
-      <!-- Lightweight Single-Session Curve Preview -->
+      <div class="btn-row">
+        <button class="success grow-mobile" id="btnUploadDrive">☁️ 一键直传 Google Drive</button>
+        <button class="primary grow-mobile" id="btnDownloadJson">💾 下载 JSON</button>
+        <button id="btnDownloadCsv">📊 导出逐桨 CSV</button>
+        <button class="hidden" id="btnShareJson">📤 分享 JSON</button>
+        <button class="hidden" id="btnUploadAllDrive">☁️ 上传全部待传 (<span id="pulledCnt">0</span>)</button>
+        <a class="btn-link hidden" id="btnOpenCoachAfter" href="#" target="_blank" rel="noopener">🏆 打开私人教练</a>
+      </div>
+
       <div style="border-top:1px solid rgba(52,211,153,0.22); padding-top:9px;">
         <div class="curve-controls" style="margin-bottom:6px;">
           <span style="font-weight:700; color:#cbd5e1;">📈 即时力曲线抽查（确认传感器波形无异常）</span>
@@ -425,6 +639,48 @@
       </div>
     </div>
 
+    <!-- A-Zone Events & Filtering Drawer -->
+    <div style="margin-top:11px; padding-top:10px; border-top:1px solid rgba(35,49,72,0.75);">
+      <div class="btn-row" style="justify-content:space-between; margin-bottom:8px;">
+        <div class="btn-row" style="gap:6px;">
+          <span style="font-size:12px; font-weight:700; color:#cbd5e1;">📜 A 区生命周期事件</span>
+          <select class="sm" id="selEventLimit">
+            <option value="50">最近 50 条</option>
+            <option value="150">最近 150 条</option>
+            <option value="300">最近 300 条</option>
+            <option value="0">全部事件</option>
+          </select>
+          <button class="sm" id="btnEvents" disabled>拉取事件</button>
+          <button class="sm" id="btnExportEvents" disabled>💾 导出 .log</button>
+        </div>
+        <div class="btn-row hidden" id="evFilterBar" style="gap:5px;">
+          <select class="sm" id="selEventLvl">
+            <option value="ALL">全部级别</option>
+            <option value="WARN">仅 WRN/ERR/FLT</option>
+            <option value="ERR">仅 ERR/FLT</option>
+          </select>
+          <input type="text" class="sm" id="inpEventSearch" placeholder="过滤关键字..." style="width:125px;">
+        </div>
+      </div>
+      <div class="events-viewer hidden" id="eventsViewer"></div>
+    </div>
+
+    <!-- Safe Onboard Storage Cleanup -->
+    <div class="danger-strip">
+      <div style="font-size:12px;">
+        <b style="color:#fca5a5;">🗑️ 板载存储清理</b>
+        <span class="muted" style="margin-left:5px;">固件已锁定：划船运动中自动拒绝擦除</span>
+      </div>
+      <div class="btn-row" style="gap:6px;">
+        <select class="sm" id="selClearTarget" disabled>
+          <option value="events">仅清空 A 区事件 (events)</option>
+          <option value="coach">仅清空 B 区黑匣子 (coach)</option>
+          <option value="all">清空全部 A+B 区 (all)</option>
+        </select>
+        <button class="danger sm" id="btnClearStorage" disabled>执行清空...</button>
+      </div>
+    </div>
+
     <div style="margin-top:11px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
         <span class="muted" style="font-size:11.5px; font-weight:600;">传输日志</span>
@@ -435,8 +691,20 @@
   </section>
 </main>
 
+<!-- Unified Double-Confirm Danger Modal (CLEAR / REBOOT / BOOT UF2) -->
+<div class="modal-backdrop hidden" id="confirmModal">
+  <div class="modal-box">
+    <h3 id="confirmModalTitle">⚠️ 请确认操作</h3>
+    <p id="confirmModalBody" style="margin:0 0 12px; font-size:12.5px; color:#cbd5e1; line-height:1.55;"></p>
+    <div class="btn-row" style="justify-content:flex-end;">
+      <button class="sm" id="btnModalCancel">取消</button>
+      <button class="danger sm" id="btnModalOk">确认执行</button>
+    </div>
+  </div>
+</div>
+
 <footer>
-  PF550_Z nRF52840 Wireless Log Downloader · 纯静态前端（无云端隐私存储） · 在线 AI 教练运行于个人私有 Google Drive / Apps Script
+  PF550_Z Sync v2 · 纯静态前端（无云端隐私存储） · 在线 AI 教练运行于个人私有 Google Drive / Apps Script
 </footer>
 
 <div class="toast" id="toast"></div>
@@ -451,10 +719,30 @@
   const EXIT_RSN_MAP = { 1: '检测到划船机表头上线', 2: '检测到新课程开始', 3: '检测到拉桨动作' };
   const COACH_DPCM2_LUT = [-18, -9, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 9, 18];
   const COACH_DPCM2_MAX_PTS = 78;
+  const EPOCH_MIN = 1700000000;
+
+  const FAULT_BITS = [
+    [0, 'ROWER_DISC',   '划船中表头意外断连'],
+    [1, 'ROWER_SILENT', '12s 2AD1 静默看门狗触发'],
+    [2, 'LINK_STALL',   '连续低接收率 (drx<65)'],
+    [3, 'STROKE_LAG',   '桨间延迟 >4.2s'],
+    [4, 'Q_OVERFLOW',   '队列丢包/跳帧溢出'],
+    [5, 'MAIN_JITTER',  '主循环 5s 周期抖动'],
+    [6, 'PERIPH_0X08',  '外设 0x08 超时/GATT 错误'],
+    [7, 'HR_FROZEN',    '心率疑似冻结'],
+    [8, 'MCU_RESET',    'MCU 异常复位/WDT'],
+  ];
+
+  const DEFAULT_BOARD_ALIASES = {
+    '0B7464E802311687': { role: 'DEV', label: 'DEV 开发板' },
+  };
+  const QUICK_TAGS = ['轻松有氧', '间歇高强度', '空腹训练', '背靠背疲劳', '技术磨合', '传感器测试'];
 
   const LS_UPLOAD_URL   = 'pf550_sync_upload_url';
   const LS_UPLOAD_TOKEN = 'pf550_sync_upload_token';
   const LS_COACH_URL    = 'pf550_sync_coach_url';
+  const LS_SYNC_HISTORY = 'pf550_sync_history_v1';
+  const LS_BOARD_ALIAS  = 'pf550_sync_board_aliases_v1';
 
   const $ = id => document.getElementById(id);
 
@@ -474,10 +762,27 @@
     return (c ^ 0xFFFFFFFF) >>> 0;
   }
 
-  function tsStamp() {
-    const d = new Date();
+  function tsStamp(dateObj = new Date()) {
     const p = n => String(n).padStart(2, '0');
-    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+    return `${dateObj.getFullYear()}${p(dateObj.getMonth() + 1)}${p(dateObj.getDate())}_${p(dateObj.getHours())}${p(dateObj.getMinutes())}${p(dateObj.getSeconds())}`;
+  }
+
+  function formatEpochShort(ts) {
+    if (!ts || ts < EPOCH_MIN) return '';
+    const d = new Date(ts * 1000);
+    const p = n => String(n).padStart(2, '0');
+    return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  function epochToIsoWithTz(ts, tzQhr) {
+    if (!ts || ts < EPOCH_MIN) return null;
+    const offMin = (tzQhr != null && tzQhr !== -128) ? (tzQhr * 15) : -new Date().getTimezoneOffset();
+    const localMs = ts * 1000 + offMin * 60000;
+    const d = new Date(localMs);
+    const p = n => String(n).padStart(2, '0');
+    const sign = offMin >= 0 ? '+' : '-';
+    const absM = Math.abs(offMin);
+    return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}T${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}${sign}${p(Math.floor(absM / 60))}:${p(absM % 60)}`;
   }
 
   function downloadBlob(blob, name) {
@@ -488,6 +793,27 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1500);
   }
 
+  function decodeFaultMask(mask) {
+    const out = [];
+    for (const [bit, code, desc] of FAULT_BITS) if (mask & (1 << bit)) out.push(`${code}(${desc})`);
+    return out;
+  }
+  function faultNamesShort(mask) {
+    if (!mask) return 'OK';
+    return FAULT_BITS.filter(([b]) => mask & (1 << b)).map(([, c]) => c).join('|') || `0x${mask.toString(16)}`;
+  }
+  function decodeResetCause(v) {
+    const n = Number(v) || 0;
+    if (n === 0) return 'POR/正常上电';
+    const tags = [];
+    if (n & 0x01) tags.push('PIN复位');
+    if (n & 0x02) tags.push('WDT看门狗');
+    if (n & 0x04) tags.push('软件复位');
+    if (n & 0x08) tags.push('CPU锁死');
+    if (n & 0x10000) tags.push('休眠唤醒');
+    return tags.length ? tags.join('+') : `0x${n.toString(16)}`;
+  }
+
   let toastTimer = null;
   function showToast(msg, ms = 2800) {
     const el = $('toast');
@@ -496,14 +822,33 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.remove('show'), ms);
   }
-
   function logBle(msg) {
     const el = $('syncLog');
     el.textContent += (el.textContent ? '\n' : '') + msg;
     el.scrollTop = el.scrollHeight;
   }
 
-  // --- Cloud Config ---
+  function loadJsonLs(key, fb) { try { return JSON.parse(localStorage.getItem(key) || 'null') || fb; } catch { return fb; } }
+  function saveJsonLs(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch {} }
+
+  function sessionKey(hwId, s) { return `${hwId || 'UNK'}:B${s.boot}:S${s.id}:${s.m}:${s.strokes}`; }
+  function getSyncHistory() { return loadJsonLs(LS_SYNC_HISTORY, {}); }
+  function markSyncHistory(key, patch) {
+    const hist = getSyncHistory();
+    hist[key] = { ...(hist[key] || {}), ...patch };
+    saveJsonLs(LS_SYNC_HISTORY, hist);
+  }
+  function getBoardAlias(hwId) {
+    if (!hwId || hwId === 'UNKNOWN') return null;
+    const saved = loadJsonLs(LS_BOARD_ALIAS, {});
+    return saved[hwId] || DEFAULT_BOARD_ALIASES[hwId] || null;
+  }
+  function setBoardAlias(hwId, role, label) {
+    const saved = loadJsonLs(LS_BOARD_ALIAS, {});
+    saved[hwId] = { role, label };
+    saveJsonLs(LS_BOARD_ALIAS, saved);
+  }
+
   function loadCloudCfg() {
     try {
       return {
@@ -511,42 +856,62 @@
         uploadToken: (localStorage.getItem(LS_UPLOAD_TOKEN) || '').trim(),
         coachUrl: (localStorage.getItem(LS_COACH_URL) || '').trim(),
       };
-    } catch {
-      return { uploadUrl: '', uploadToken: '', coachUrl: '' };
-    }
+    } catch { return { uploadUrl: '', uploadToken: '', coachUrl: '' }; }
   }
+  function hasDriveCfg() { const c = loadCloudCfg(); return !!(c.uploadUrl && c.uploadToken); }
 
   function applyCloudCfgUi() {
     const cfg = loadCloudCfg();
     $('inpUploadUrl').value = cfg.uploadUrl;
     $('inpUploadToken').value = cfg.uploadToken;
     $('inpCoachUrl').value = cfg.coachUrl;
-
     const hasUpload = !!(cfg.uploadUrl && cfg.uploadToken);
     $('cloudCfgStatus').textContent = hasUpload ? '已配置 Drive 一键直传' : '未配置直传（可先下载本地 JSON）';
     $('cloudCfgStatus').className = 'pill ' + (hasUpload ? 'ok' : '');
-
     if (cfg.coachUrl) {
-      $('btnOpenCoachTop').href = cfg.coachUrl;
-      $('btnOpenCoachTop').classList.remove('hidden');
-      $('btnOpenCoachAfter').href = cfg.coachUrl;
-      $('btnOpenCoachAfter').classList.remove('hidden');
+      $('btnOpenCoachTop').href = cfg.coachUrl; $('btnOpenCoachTop').classList.remove('hidden');
+      $('btnOpenCoachAfter').href = cfg.coachUrl; $('btnOpenCoachAfter').classList.remove('hidden');
     } else {
-      $('btnOpenCoachTop').classList.add('hidden');
-      $('btnOpenCoachAfter').classList.add('hidden');
+      $('btnOpenCoachTop').classList.add('hidden'); $('btnOpenCoachAfter').classList.add('hidden');
     }
+    updateSyncNewBtnText();
   }
 
-  // --- BLE Sync State ---
+  // --- BLE Sync v2 State ---
   const state = {
-    dev: null, rx: null, tx: null, fwVer: '', sessions: [], isDebugBoard: false,
-    textChunks: [], binHdr: null, binRecs: new Map(),
+    dev: null, rx: null, tx: null,
+    verInfo: null, statInfo: null, sysInfo: null, cfgInfo: null,
+    fwVer: '', profile: '', hwId: '', caps: new Set(),
+    sessions: [], isDebugBoard: false,
+    textChunks: [], binHdr: null, binRecs: new Map(), binRecsReceived: 0, binBytesReceived: 0,
+    pullT0: 0, activePullSid: null,
     pendingResolve: null, pendingReject: null, busy: false,
     lastEventsText: '',
-    lastPulled: null, // { sid, rawObj, rawFilename, strokes, worstIdx, smoothRate, uploaded }
-    pulledMap: new Map(), // sid -> pulled item (supports multi-session Pull All)
+    lastPulled: null,
+    pulledMap: new Map(),
     previewIdx: 0,
+    confirmAction: null,
   };
+
+  function getNewSessions() {
+    const hist = getSyncHistory();
+    const driveReady = hasDriveCfg();
+    return state.sessions.filter(s => {
+      const rec = hist[sessionKey(state.hwId, s)];
+      if (!rec) return true;
+      return driveReady ? !rec.uploadedAt : !(rec.downloadedAt || rec.uploadedAt);
+    });
+  }
+
+  function updateSyncNewBtnText() {
+    const conn = !!(state.dev && state.dev.gatt && state.dev.gatt.connected);
+    const newList = conn ? getNewSessions() : [];
+    const btn = $('btnSyncNew');
+    btn.disabled = !conn || newList.length === 0;
+    if (!conn) btn.textContent = '⚡ 一键同步新场次';
+    else if (newList.length === 0) btn.textContent = '✅ 暂无未同步新场次';
+    else btn.textContent = hasDriveCfg() ? `⚡ 拉取并直传 ${newList.length} 场新记录` : `⚡ 拉取 ${newList.length} 场新记录`;
+  }
 
   function updateButtons() {
     const conn = !!(state.dev && state.dev.gatt && state.dev.gatt.connected);
@@ -554,51 +919,156 @@
     $('bleStateBadge').className = 'pill ' + (conn ? 'ok' : '');
     $('fwVerBadge').textContent = conn ? (state.fwVer || '已连接') : '待连接';
     $('btnConnect').disabled = conn;
+    $('btnToggleOps').disabled = !conn;
     $('btnRefresh').disabled = !conn;
     $('btnPullAll').disabled = !conn || !state.sessions.length;
     $('btnEvents').disabled = !conn;
     $('btnDisconnect').disabled = !conn;
     $('btnExportEvents').disabled = !state.lastEventsText;
+    $('selClearTarget').disabled = !conn;
+    $('btnClearStorage').disabled = !conn;
+    $('btnFlushNow').disabled = !conn;
+    updateSyncNewBtnText();
   }
 
-  function decodeCoachCurve(dv, curveOff, peak, rawPtsCnt, version) {
-    if (version >= 2) {
-      const n = rawPtsCnt >= 2 ? Math.min(rawPtsCnt, COACH_DPCM2_MAX_PTS) : COACH_DPCM2_MAX_PTS;
-      let p2 = dv.getUint8(curveOff);
-      let p1 = dv.getUint8(curveOff + 1);
-      const qs = [p2, p1];
-      for (let k = 0; k < n - 2; k++) {
-        const b = dv.getUint8(curveOff + 2 + (k >> 1));
-        const nib = (k & 1) ? ((b >> 4) & 0x0F) : (b & 0x0F);
-        let pred = 2 * p1 - p2;
-        if (pred < 0) pred = 0;
-        else if (pred > 255) pred = 255;
-        let cur = pred + COACH_DPCM2_LUT[nib];
-        if (cur < 0) cur = 0;
-        else if (cur > 255) cur = 255;
-        qs.push(cur);
-        p2 = p1;
-        p1 = cur;
-      }
-      return qs.map(q => Math.round(peak * q / 255));
+  function updateClearTargetOptions() {
+    const sel = $('selClearTarget');
+    if (state.isDebugBoard || state.profile === 'DEBUG') {
+      sel.innerHTML = `
+        <option value="events">仅清空 A 区事件 (events)</option>
+        <option value="normal">仅清空 B1 正常场次 (normal)</option>
+        <option value="fault">仅清空 B2 异常保护区 (fault)</option>
+        <option value="all">清空全部 A+B1+B2 (all)</option>`;
+    } else {
+      sel.innerHTML = `
+        <option value="events">仅清空 A 区事件 (events)</option>
+        <option value="coach">仅清空 B 区黑匣子 (coach)</option>
+        <option value="all">清空全部 A+B 区 (all)</option>`;
     }
-    const pts = [];
-    for (let k = 0; k < 40; k++) pts.push(Math.round(peak * dv.getUint8(curveOff + k) / 255));
-    return pts;
   }
 
-  function decodeSessHdr64(dv) {
-    const u32 = o => dv.getUint32(o, true), u16 = o => dv.getUint16(o, true), u8 = o => dv.getUint8(o);
+  function renderBoardBadge() {
+    const el = $('boardRoleBadge');
+    if (!state.hwId) { el.classList.add('hidden'); return; }
+    const alias = getBoardAlias(state.hwId);
+    el.classList.remove('hidden');
+    if (alias) {
+      el.textContent = alias.label;
+      el.className = 'pill ' + (alias.role === 'DEV' ? 'warn' : (alias.role === 'PROD' ? 'ok' : 'violet'));
+    } else {
+      el.textContent = `板子 ${state.hwId.slice(-6)}`;
+      el.className = 'pill violet';
+    }
+  }
+
+  function renderDevicePanel() {
+    const v = state.verInfo, st = state.statInfo;
+    if (!v || !st) { $('devPanel').classList.add('hidden'); return; }
+    $('devPanel').classList.remove('hidden');
+
+    $('devProfilePill').textContent = `${v.profile} v${v.fw} · ${v.git}`;
+    $('devProfilePill').className = 'pill ' + (v.profile === 'DEBUG' ? 'warn' : 'info');
+    $('devHwIdPill').textContent = `HW-ID: ${v.hw_id}`;
+    $('devMtuPill').textContent = `MTU ${v.mtu}B`;
+    $('devMtuPill').className = 'pill ' + (v.mtu >= 180 ? 'ok' : (v.mtu >= 75 ? 'info' : 'warn'));
+    $('devClockPill').textContent = st.clock_synced ? '🕒 时钟已同步' : '🕒 未校时';
+    $('devClockPill').className = 'pill ' + (st.clock_synced ? 'ok' : 'warn');
+    const rTxt = decodeResetCause(st.reset_cause);
+    $('devResetPill').textContent = `复位: ${rTxt}`;
+    $('devResetPill').className = 'pill ' + (/WDT|锁死/.test(rTxt) ? 'err' : '');
+
+    const bar = $('storageBar'), bz = st.b_zone || {};
+    if (bz.mode === 'COACH') {
+      const pct = bz.total_pg ? Math.round((bz.pg / bz.total_pg) * 100) : 0;
+      const remPg = Math.max(0, bz.total_pg - bz.pg);
+      $('storageLabel').textContent = `B 区 COACH-128K（${bz.sessions} 场）`;
+      $('storagePctText').textContent = `${bz.pg}/${bz.total_pg} 页 (${pct}%)`;
+      bar.style.width = `${Math.min(100, pct)}%`;
+      bar.className = 'bar-fill ' + (pct >= 90 ? 'err' : (pct >= 70 ? 'warn' : ''));
+      $('storageSubText').textContent = remPg > 0
+        ? `剩余 ${remPg} 页 · 约可再录 ${remPg * 63} 桨（~${Math.round(remPg * 63 / 22)} 分钟）`
+        : '已满，新场次将自动环形覆盖最旧记录';
+    } else {
+      const used = (bz.b1_pg || 0) + (bz.b2_pg || 0), tot = (bz.b1_total || 20) + (bz.b2_total || 12);
+      const pct = tot ? Math.round((used / tot) * 100) : 0;
+      $('storageLabel').textContent = 'B1/B2 DEBUG-128K';
+      $('storagePctText').textContent = `${used}/${tot} 页 (${pct}%)`;
+      bar.style.width = `${Math.min(100, pct)}%`;
+      bar.className = 'bar-fill ' + (pct >= 90 ? 'err' : (pct >= 70 ? 'warn' : ''));
+      $('storageSubText').textContent = `B1 ${bz.b1_sess || 0} 场 (${bz.b1_pg || 0}/${bz.b1_total || 20}p) · B2 ${bz.b2_sess || 0} 场 (${bz.b2_pg || 0}/${bz.b2_total || 12}p)`;
+    }
+
+    const r = st.ram || {}, az = st.a_zone || {};
+    const rPct = r.max ? Math.round((r.cnt / r.max) * 100) : 0;
+    $('ramStatusText').textContent = r.active ? `暂存 ${r.cnt}/${r.max}` : `空闲 (${r.cnt}/${r.max})`;
+    $('ramBar').style.width = `${Math.min(100, rPct)}%`;
+    $('ramBar').className = 'bar-fill ' + (r.fmask ? 'warn' : '');
+    const fStr = faultNamesShort(r.fmask || 0);
+    $('ramSubText').textContent = `A区页 ${az.pg}/${az.total_pg} · 丢弃 ${az.drops || 0} · ${fStr === 'OK' ? '健康 OK' : `告警 [${fStr}]`}`;
+
+    // Highlight FLUSH button if RAM has unflushed workout strokes
+    $('btnFlushNow').classList.toggle('hidden', !(r.cnt > 0));
+  }
+
+  function renderSysGrid() {
+    const el = $('sysGrid');
+    const s = state.sysInfo;
+    if (!s) { el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    const rw = s.rower || {}, bl = s.ble || {}, ant = s.ant || {}, ld = s.led || {};
+    const batColor = rw.bat > 0 && rw.bat < 20 ? '#fda4af' : '#86efac';
+    const dimLbl = ['正常', '夜间20%', '夜间熄灭'][ld.dim] || '正常';
+    el.innerHTML = [
+      ['表头状态 / 电量', `${rw.state || '—'} · <span style="color:${batColor}">🔋${rw.bat || 0}%</span>`, `RX ${rw.rx || 0} · 丢包 ${rw.drop_r || 0}/${rw.drop_a || 0}`],
+      ['三路业务 BLE', `船道:${bl.pf550} · PM5:${bl.pm5}`, `FTMS:${bl.ftms} · 曲线 ${bl.curves || 0}`],
+      ['ANT+ FE-C', `${ant.open ? 'OPEN' : 'OFF'} (#${ant.dev || 55000})`, `发包 ${ant.ticks || 0} ticks`],
+      ['休眠 &amp; 指示灯', `空闲 ${rw.idle_s || 0}/${rw.timeout_s || 0}s`, `LED ${ld.mode} · ${dimLbl}`],
+    ].map(([k, v, sub]) => `<div class="sys-tile"><div class="k">${k}</div><div class="v">${v}</div><div class="k">${sub}</div></div>`).join('');
+  }
+
+  function decodeCoachCurveDPCM2(dv, curveOff, peak, rawPtsCnt) {
+    const n = rawPtsCnt >= 2 ? Math.min(rawPtsCnt, COACH_DPCM2_MAX_PTS) : COACH_DPCM2_MAX_PTS;
+    let p2 = dv.getUint8(curveOff);
+    let p1 = dv.getUint8(curveOff + 1);
+    const qs = [p2, p1];
+    for (let k = 0; k < n - 2; k++) {
+      const b = dv.getUint8(curveOff + 2 + (k >> 1));
+      const nib = (k & 1) ? ((b >> 4) & 0x0F) : (b & 0x0F);
+      let pred = 2 * p1 - p2;
+      if (pred < 0) pred = 0; else if (pred > 255) pred = 255;
+      let cur = pred + COACH_DPCM2_LUT[nib];
+      if (cur < 0) cur = 0; else if (cur > 255) cur = 255;
+      qs.push(cur);
+      p2 = p1; p1 = cur;
+    }
+    return qs.map(q => Math.round(peak * q / 255));
+  }
+
+  // Exact v3 64-byte struct fl_sess_hdr decoder
+  function decodeSessHdr64v3(dv) {
+    const u32 = o => dv.getUint32(o, true), u16 = o => dv.getUint16(o, true), u8 = o => dv.getUint8(o), i8 = o => dv.getInt8(o);
     return {
-      magic: u32(0), session_id: u32(4), boot_seq: u32(8), version: u16(12),
-      fault_mask: u16(14), duration_s: u16(16), meters: u16(18), strokes_total: u16(20),
-      avg_watts: u16(22), calories: u16(24), avg_hr: u8(26), max_hr: u8(27),
-      min_drx: u8(28), max_stroke_dt_ds: u8(29), rower_disc: u8(30), periph_disc: u8(31),
-      rx_total: u32(32), tx_total: u32(36), row_drops: u16(40), aux_drops: u16(42),
-      pf550_skips: u16(44), records: u16(46), samples_wrapped: u8(48), end_reason: u8(49),
-      gap_strokes: u16(50), interp_points: u32(52) & 0xFFFF, drag: (u32(52) >>> 16) & 0xFF,
+      magic: u32(0), session_id: u16(4), boot_seq: u16(6), start_time: u32(8),
+      version: u16(12), fault_mask: u16(14), duration_s: u16(16), meters: u16(18),
+      strokes_total: u16(20), avg_watts: u16(22), calories: u16(24),
+      avg_hr: u8(26), max_hr: u8(27), min_drx: u8(28), max_stroke_dt_ds: u8(29),
+      rower_disc: u8(30), periph_disc: u8(31),
+      rx_total: u32(32), tx_total: u32(36),
+      row_drops: u16(40), aux_drops: u16(42), pf550_skips: u16(44), records: u16(46),
+      samples_wrapped: u8(48), end_reason: u8(49),
+      gap_strokes: u16(50), interp_points: u16(52), drag: u8(54), tz_qhr: i8(55),
       data_crc32: u32(56), hdr_crc32: u32(60),
     };
+  }
+
+  function setPullProgress(visible, title = '', pct = 0, meta = '') {
+    const card = $('pullProgressCard');
+    card.classList.toggle('hidden', !visible);
+    if (visible) {
+      $('pullProgressTitle').textContent = title;
+      $('pullProgressMeta').textContent = meta;
+      $('pullProgressBar').style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    }
   }
 
   async function bleSendFast(cmd) {
@@ -614,6 +1084,8 @@
       state.textChunks = [];
       state.binHdr = null;
       state.binRecs = new Map();
+      state.binRecsReceived = 0;
+      state.binBytesReceived = 0;
       const finish = (fn, arg) => {
         clearTimeout(timer);
         state.pendingResolve = null;
@@ -628,20 +1100,44 @@
     });
   }
 
+  async function bleExecJson(cmd, timeoutMs = 10000) {
+    const res = await bleExecCmd(cmd, timeoutMs);
+    let json = null;
+    try { json = JSON.parse(res.text.trim()); } catch {}
+    return { ...res, json };
+  }
+
   function onBleNotify(ev) {
     const dv = ev.target.value;
     if (!dv || dv.byteLength < 1) return;
     const ptype = dv.getUint8(0);
     if (ptype === 0x01) {
       state.textChunks.push(new Uint8Array(dv.buffer, dv.byteOffset + 1, dv.byteLength - 1));
-    } else if (ptype === 0x02 && dv.byteLength >= 69) {
+    } else if (ptype === 0x02 && dv.byteLength >= 72) {
       state.binHdr = {
-        isCoach: dv.getUint8(1), recSize: dv.getUint8(2), recCount: dv.getUint16(3, true),
-        hdrDv: new DataView(dv.buffer.slice(dv.byteOffset + 5, dv.byteOffset + 69)),
+        isCoach: dv.getUint8(1), recSize: dv.getUint8(2),
+        sliceCnt: dv.getUint16(3, true), startIdx: dv.getUint16(5, true), flags: dv.getUint8(7),
+        hdrDv: new DataView(dv.buffer.slice(dv.byteOffset + 8, dv.byteOffset + 72)),
       };
+      if (state.activePullSid != null) {
+        const tag = (state.binHdr.flags & 1) ? `补包 [${state.binHdr.startIdx}+${state.binHdr.sliceCnt}]` : `0 / ${state.binHdr.sliceCnt} 条`;
+        setPullProgress(true, `正在拉取 Session #${state.activePullSid} ...`, 2, tag);
+      }
     } else if (ptype === 0x03 && dv.byteLength >= 3) {
-      const idx = dv.getUint16(1, true);
-      state.binRecs.set(idx, new Uint8Array(dv.buffer.slice(dv.byteOffset + 3, dv.byteOffset + dv.byteLength)));
+      const absIdx = dv.getUint16(1, true);
+      const chunk = new Uint8Array(dv.buffer.slice(dv.byteOffset + 3, dv.byteOffset + dv.byteLength));
+      if (!state.binRecs.has(absIdx) && state.binHdr && state.binHdr.recSize > 0) {
+        state.binRecsReceived += Math.floor(chunk.length / state.binHdr.recSize);
+        state.binBytesReceived += chunk.length;
+      }
+      state.binRecs.set(absIdx, chunk);
+      if (state.binHdr && state.binHdr.sliceCnt > 0 && state.activePullSid != null) {
+        const pct = Math.min(99, Math.round((state.binRecsReceived / state.binHdr.sliceCnt) * 100));
+        const dtS = Math.max(0.05, (performance.now() - state.pullT0) / 1000);
+        const kbps = (state.binBytesReceived / 1024 / dtS).toFixed(1);
+        setPullProgress(true, `正在拉取 Session #${state.activePullSid} ...`, pct,
+          `${state.binRecsReceived}/${state.binHdr.sliceCnt} (${pct}%) · ${kbps} KB/s`);
+      }
     } else if (ptype === 0x04 && dv.byteLength >= 7) {
       const status = dv.getUint8(2), crc32 = dv.getUint32(3, true);
       const totalLen = state.textChunks.reduce((a, b) => a + b.length, 0);
@@ -665,56 +1161,116 @@
     }
   }
 
-  function parseListSessions(txt) {
-    const out = [];
-    const coachRe = /^\s*#(\d+)\s+B(\d+)\s+(\d+)s\s+(\d+)m\s+(\d+)W\s+(\d+)\/(\d+)\s+(\d+)\s+(\d+)\/(\d+)\s+\d+\+\d+\/\d+\s+(\d+)\s+(\d+)/;
-    const debugRe = /^\s*#(\d+)\s+B(\d+)\s+(\d+)s\s+(\d+)m\s+(\d+)W\s+(\d+)\/(\d+)\s+(\d+)\s+[\d.]+s\s+\d+\+\d+\/\d+\s+(\d+)\s+\[/;
-    let isDebug = false;
-    for (const ln of txt.split(/\r?\n/)) {
-      const m = ln.match(coachRe);
-      if (m) {
-        out.push({ id: +m[1], boot: +m[2], dur: +m[3], m: +m[4], w: +m[5], hr: `${m[6]}/${m[7]}`, strokes: +m[11], pgs: +m[12] });
-        continue;
-      }
-      const dm = ln.match(debugRe);
-      if (dm && !out.some(x => x.id === +dm[1])) {
-        isDebug = true;
-        out.push({ id: +dm[1], boot: +dm[2], dur: +dm[3], m: +dm[4], w: +dm[5], hr: `${dm[6]}/${dm[7]}`, strokes: +dm[9], pgs: '-' });
-      }
-    }
-    return { sessions: out, isDebug };
-  }
-
-  async function bleRefreshList() {
-    const v = await bleExecCmd('VER', 6000);
-    state.fwVer = v.text.split('\n')[0] || 'PF550_Z [COACH]';
-    logBle(v.text.trim());
-    const st = await bleExecCmd('STAT', 6000);
-    logBle(st.text.trim());
-    const ls = await bleExecCmd('LIST', 8000);
-    const parsed = parseListSessions(ls.text);
-    state.sessions = parsed.sessions;
-    state.isDebugBoard = parsed.isDebug;
-    updateButtons();
-
+  function renderSessionTable() {
     const body = $('sessBody');
     if (!state.sessions.length) {
-      body.innerHTML = '<tr><td colspan="9" class="muted" style="text-align:center; padding:14px;">板载存储暂无离线场次</td></tr>';
+      body.innerHTML = '<tr><td colspan="10" class="muted" style="text-align:center; padding:14px;">板载存储暂无离线场次</td></tr>';
+      updateSyncNewBtnText();
       return;
     }
-    body.innerHTML = state.sessions.map(s => `
-      <tr>
-        <td><b>#${s.id}</b></td><td>B${s.boot}</td><td>${s.m}m</td>
-        <td>${Math.floor(s.dur / 60)}:${String(s.dur % 60).padStart(2, '0')}</td>
-        <td>${s.w}W</td><td>${s.hr}</td><td>${s.strokes}</td><td>${s.pgs}</td>
-        <td><button class="sm primary pull-one" data-sid="${s.id}">拉取</button></td>
-      </tr>`).join('');
+    const hist = getSyncHistory();
+    body.innerHTML = state.sessions.map(s => {
+      const key = sessionKey(state.hwId, s);
+      const rec = hist[key];
+      let stBadge = '<span class="pill info">新场次</span>';
+      let isNew = true;
+      if (rec && rec.uploadedAt) { stBadge = '<span class="pill ok">✓ 已传Drive</span>'; isNew = false; }
+      else if (rec && rec.downloadedAt) { stBadge = '<span class="pill ok">已下载</span>'; isNew = hasDriveCfg(); }
+      else if (rec && rec.pulledAt) { stBadge = '<span class="pill warn">已拉待存</span>'; }
+
+      const timeStr = formatEpochShort(s.ts);
+      const timeBootCell = timeStr ? `<b>${timeStr}</b> <span class="muted">B${s.boot}</span>` : `B${s.boot}`;
+      const fStr = faultNamesShort(s.fmask || 0);
+      const pgFaultCell = fStr !== 'OK'
+        ? `${s.pgs}p <span class="pill warn" title="${fStr}">⚠ ${fStr}</span>`
+        : `${s.pgs}p <span class="muted">OK</span>`;
+      return `
+        <tr class="${isNew ? 'row-new' : ''}">
+          <td><b>#${s.id}</b></td><td>${timeBootCell}</td><td>${stBadge}</td><td>${s.m}m</td>
+          <td>${Math.floor(s.dur / 60)}:${String(s.dur % 60).padStart(2, '0')}</td>
+          <td>${s.w}W</td><td>${s.hr_a}/${s.hr_m}</td><td>${s.strokes}</td><td>${pgFaultCell}</td>
+          <td><button class="sm ${isNew ? 'primary' : ''} pull-one" data-sid="${s.id}">拉取</button></td>
+        </tr>`;
+    }).join('');
     body.querySelectorAll('.pull-one').forEach(btn => {
       btn.onclick = () => blePullOneSession(Number(btn.dataset.sid)).catch(e => logBle(`[ERR] ${e.message}`));
     });
+    updateSyncNewBtnText();
   }
 
-  // Lightweight mid-drive dip metric for instant curve sanity check
+  async function bleRefreshAll(syncTimeFirst = false) {
+    const v = await bleExecJson('VER', 6000);
+    if (!v.json) throw new Error('固件不是 PF550-Sync v2 JSON 协议，请刷入最新固件');
+    state.verInfo = v.json;
+    state.fwVer = `v${v.json.fw} [${v.json.profile}]`;
+    state.profile = (v.json.profile || '').toUpperCase();
+    state.hwId = (v.json.hw_id || '').toUpperCase();
+    state.caps = new Set(v.json.caps || []);
+    $('opsSimRow').classList.toggle('hidden', !state.caps.has('sim'));
+    renderBoardBadge();
+    logBle(`[VER] PF550_Z v${v.json.fw} [${v.json.profile}] git=${v.json.git} hw=${state.hwId} mtu=${v.json.mtu}B`);
+
+    if (syncTimeFirst && state.caps.has('time')) {
+      const nowEpoch = Math.floor(Date.now() / 1000);
+      const tzQhr = Math.round(-new Date().getTimezoneOffset() / 15);
+      const tm = await bleExecJson(`TIME ${nowEpoch} ${tzQhr}`, 5000);
+      if (tm.status === 0) logBle(`[TIME] 自动校时成功 (${new Date(nowEpoch * 1000).toLocaleString()}, UTC${tzQhr >= 0 ? '+' : ''}${tzQhr / 4})`);
+    }
+
+    const st = await bleExecJson('STAT', 6000);
+    state.statInfo = st.json;
+    renderDevicePanel();
+
+    const ls = await bleExecJson('LIST', 10000);
+    if (ls.json) {
+      state.isDebugBoard = ls.json.mode === 'DEBUG';
+      state.sessions = ls.json.sessions || [];
+    } else {
+      state.sessions = [];
+    }
+    updateClearTargetOptions();
+    updateButtons();
+    renderSessionTable();
+  }
+
+  async function bleRefreshSys() {
+    const r = await bleExecJson('SYS', 6000);
+    if (r.json) {
+      state.sysInfo = r.json;
+      renderSysGrid();
+      logBle(`[SYS] rower=${r.json.rower?.state} bat=${r.json.rower?.bat}% pf=${r.json.ble?.pf550} pm5=${r.json.ble?.pm5} ftms=${r.json.ble?.ftms} ant=${r.json.ant?.open ? 'OPEN' : 'OFF'}`);
+    }
+  }
+
+  async function bleLoadCfg() {
+    const r = await bleExecJson('CFG', 6000);
+    if (r.json && r.json.ok) {
+      state.cfgInfo = r.json;
+      $('selCfgIdle').value = String(r.json.idle_timeout);
+      $('selCfgLedDim').value = String(r.json.led_dim);
+      $('selCfgSyncIdle').value = String(r.json.sync_idle_s);
+    }
+  }
+
+  // Merge missing record indices into contiguous [start, count] ranges (coalescing gaps <= 3)
+  function findMissingRanges(bitmap) {
+    const raw = [];
+    let i = 0;
+    while (i < bitmap.length) {
+      if (bitmap[i]) { i++; continue; }
+      const s = i;
+      while (i < bitmap.length && !bitmap[i]) i++;
+      raw.push([s, i]);
+    }
+    const merged = [];
+    for (const [s, e] of raw) {
+      if (merged.length && s - merged[merged.length - 1][1] <= 3) merged[merged.length - 1][1] = e;
+      else merged.push([s, e]);
+    }
+    return merged.map(([s, e]) => ({ start: s, count: e - s }));
+  }
+
+  // Lightweight mid-drive dip metric
   function calcDipPct(pts) {
     if (!pts || pts.length < 6) return 0;
     const peak = Math.max(...pts);
@@ -732,12 +1288,9 @@
     }
     return +maxDrop.toFixed(1);
   }
-
   function smooth1Pass(pts) {
     const out = pts.slice();
-    for (let i = 1; i < pts.length - 1; i++) {
-      out[i] = Math.floor((pts[i - 1] + 2 * pts[i] + pts[i + 1] + 2) / 4);
-    }
+    for (let i = 1; i < pts.length - 1; i++) out[i] = Math.floor((pts[i - 1] + 2 * pts[i] + pts[i + 1] + 2) / 4);
     return out;
   }
 
@@ -746,56 +1299,29 @@
     if (!lp || !lp.strokes.length) return;
     const idx = Math.max(0, Math.min(lp.strokes.length - 1, state.previewIdx));
     state.previewIdx = idx;
-    const st = lp.strokes[idx];
-    const raw = st.rawPts || [];
-    const sm = smooth1Pass(raw);
-    const dip = calcDipPct(raw);
-
-    const canvas = $('previewCanvas');
-    const dpr = window.devicePixelRatio || 1;
-    const rect = canvas.getBoundingClientRect();
+    const st = lp.strokes[idx], raw = st.rawPts || [], sm = smooth1Pass(raw), dip = calcDipPct(raw);
+    const canvas = $('previewCanvas'), dpr = window.devicePixelRatio || 1, rect = canvas.getBoundingClientRect();
     const w = Math.max(260, Math.floor(rect.width)), h = Math.max(150, Math.floor(rect.height));
-    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
-      canvas.width = w * dpr;
-      canvas.height = h * dpr;
-    }
+    if (canvas.width !== w * dpr || canvas.height !== h * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
     const ctx = canvas.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-
     if (raw.length < 2) return;
-    const pad = { l: 38, r: 14, t: 16, b: 24 };
-    const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
-    const peak = Math.max(1, ...raw);
-    const yMax = peak * 1.12;
-    const sx = i => pad.l + (i / (raw.length - 1)) * pw;
-    const sy = v => pad.t + ph - (v / yMax) * ph;
+    const pad = { l: 38, r: 14, t: 16, b: 24 }, pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+    const peak = Math.max(1, ...raw), yMax = peak * 1.12;
+    const sx = i => pad.l + (i / (raw.length - 1)) * pw, sy = v => pad.t + ph - (v / yMax) * ph;
 
-    // Grid
     ctx.strokeStyle = '#1b2638'; ctx.lineWidth = 1; ctx.fillStyle = '#64748b'; ctx.font = '10px ui-monospace, monospace';
     for (let g = 0; g <= 4; g++) {
       const y = pad.t + (ph * g) / 4;
       ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
-      ctx.textAlign = 'right';
-      ctx.fillText(Math.round(yMax * (1 - g / 4)), pad.l - 5, y + 3);
+      ctx.textAlign = 'right'; ctx.fillText(Math.round(yMax * (1 - g / 4)), pad.l - 5, y + 3);
     }
-    for (let g = 0; g <= 4; g++) {
-      const x = pad.l + (pw * g) / 4;
-      ctx.textAlign = 'center';
-      ctx.fillText(`${g * 25}%`, x, h - 7);
-    }
-
-    // Raw curve
+    for (let g = 0; g <= 4; g++) { ctx.textAlign = 'center'; ctx.fillText(`${g * 25}%`, pad.l + (pw * g) / 4, h - 7); }
     ctx.strokeStyle = 'rgba(255, 92, 114, 0.85)'; ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    raw.forEach((v, i) => i ? ctx.lineTo(sx(i), sy(v)) : ctx.moveTo(sx(i), sy(v)));
-    ctx.stroke();
-
-    // 1-pass smoothed curve (PM5 match)
+    ctx.beginPath(); raw.forEach((v, i) => i ? ctx.lineTo(sx(i), sy(v)) : ctx.moveTo(sx(i), sy(v))); ctx.stroke();
     ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    sm.forEach((v, i) => i ? ctx.lineTo(sx(i), sy(v)) : ctx.moveTo(sx(i), sy(v)));
-    ctx.stroke();
+    ctx.beginPath(); sm.forEach((v, i) => i ? ctx.lineTo(sx(i), sy(v)) : ctx.moveTo(sx(i), sy(v))); ctx.stroke();
 
     const m = st.meta || {};
     $('curveMeta').textContent =
@@ -803,76 +1329,170 @@
       (st.pm5Gap ? ` · 插值${st.pm5Interp}pt` : '') + '  [红=原始 / 蓝=PM5平滑]';
   }
 
-  async function blePullOneSession(sid) {
-    const t0 = performance.now();
-    logBle(`[pull] 正在无线拉取 Session #${sid} ...`);
-    const res = await bleExecCmd(`DUMP ${sid}`, 25000);
+  function initRpeControls() {
+    $('rpeBtns').innerHTML = Array.from({ length: 10 }, (_, i) => `<span class="chip rpe-btn" data-rpe="${i + 1}">${i + 1}</span>`).join('');
+    $('rpeBtns').querySelectorAll('.rpe-btn').forEach(el => {
+      el.onclick = () => {
+        if (!state.lastPulled) return;
+        const v = Number(el.dataset.rpe);
+        state.lastPulled.feedback.rpe = state.lastPulled.feedback.rpe === v ? null : v;
+        syncRpeToRawObj();
+      };
+    });
+    $('tagBtns').innerHTML = QUICK_TAGS.map(t => `<span class="chip tag-btn" data-tag="${t}">${t}</span>`).join('');
+    $('tagBtns').querySelectorAll('.tag-btn').forEach(el => {
+      el.onclick = () => {
+        if (!state.lastPulled) return;
+        const t = el.dataset.tag, arr = state.lastPulled.feedback.tags, p = arr.indexOf(t);
+        if (p >= 0) arr.splice(p, 1); else arr.push(t);
+        syncRpeToRawObj();
+      };
+    });
+    $('inpUserNote').oninput = () => {
+      if (!state.lastPulled) return;
+      state.lastPulled.feedback.note = $('inpUserNote').value.trim();
+      syncRpeToRawObj();
+    };
+  }
+
+  function syncRpeToRawObj() {
+    const lp = state.lastPulled;
+    if (!lp) return;
+    const fb = lp.feedback;
+    if (fb.rpe || fb.tags.length || fb.note) {
+      lp.rawObj.user_feedback = { rpe: fb.rpe, tags: fb.tags.slice(), note: fb.note, updated_at: new Date().toISOString() };
+    } else delete lp.rawObj.user_feedback;
+    $('rpeBtns').querySelectorAll('.rpe-btn').forEach(el => el.classList.toggle('active', Number(el.dataset.rpe) === fb.rpe));
+    $('tagBtns').querySelectorAll('.tag-btn').forEach(el => el.classList.toggle('active', fb.tags.includes(el.dataset.tag)));
+    if ($('inpUserNote').value !== fb.note) $('inpUserNote').value = fb.note;
+    const parts = [];
+    if (fb.rpe) parts.push(`RPE ${fb.rpe}/10`);
+    if (fb.tags.length) parts.push(fb.tags.join(' · '));
+    if (fb.note) parts.push('含备注');
+    $('rpeSummaryTag').textContent = parts.length ? parts.join(' | ') : '未填写';
+  }
+
+  function buildStrokesCsv(item) {
+    const rows = ['stroke_id,captured_at,meters,watts,pace_sec,spm,hr,drag,peak_force,drive_ms,max_pos,pts_cnt,dip_pct,pm5_gap,pm5_interp'];
+    for (const s of item.strokes) {
+      const m = s.meta || {}, pts = s.rawPts || [];
+      rows.push([
+        s.id, s.capturedAt || '', m.meters || 0, m.watts || 0, m.pace || 0, m.spm || 0,
+        m.hr || 0, m.drag || 0, pts.length ? Math.max(...pts) : 0, s.pm5DriveMs || 0, s.pm5MaxPos || 0,
+        pts.length, calcDipPct(pts), s.pm5Gap || 0, s.pm5Interp || 0,
+      ].join(','));
+    }
+    return rows.join('\n') + '\n';
+  }
+
+  async function blePullOneSession(sid, fullAttempt = 1) {
+    state.activePullSid = sid;
+    state.pullT0 = performance.now();
+    setPullProgress(true, `正在拉取 Session #${sid}${fullAttempt > 1 ? ` (重试 #${fullAttempt})` : ''} ...`, 1, '等待 72B 数据头...');
+    logBle(`[pull] 正在无线拉取 Session #${sid}${fullAttempt > 1 ? ` (全量重试 #${fullAttempt})` : ''} ...`);
+
+    let res;
+    try { res = await bleExecCmd(`DUMP ${sid}`, 25000); }
+    catch (e) { setPullProgress(false); state.activePullSid = null; throw e; }
+
     if (res.status !== 0 || !res.binHdr) {
+      setPullProgress(false); state.activePullSid = null;
       logBle(`[ERR] 拉取 #${sid} 失败 (status=${res.status}) ${res.text.trim()}`);
-      return;
+      return null;
     }
-    const { isCoach, recSize, recCount, hdrDv } = res.binHdr;
-    const hdr = decodeSessHdr64(hdrDv);
-    const ordered = new Uint8Array(recCount * recSize);
-    for (const [idx, chunk] of res.binRecs.entries()) {
-      const off = idx * recSize;
-      if (idx >= recCount || off + chunk.length > ordered.length) {
-        logBle(`[ERR] Session #${sid} 收到越界分包 idx=${idx} len=${chunk.length}`);
-        return;
+
+    const { isCoach, recSize, hdrDv } = res.binHdr;
+    const hdr = decodeSessHdr64v3(hdrDv);
+    const totalRecs = hdr.records;
+    const ordered = new Uint8Array(totalRecs * recSize);
+    const gotBitmap = new Uint8Array(totalRecs);
+
+    const patchRecs = (recsMap) => {
+      for (const [absIdx, chunk] of recsMap.entries()) {
+        const off = absIdx * recSize;
+        if (absIdx >= totalRecs || off + chunk.length > ordered.length) continue;
+        ordered.set(chunk, off);
+        const cnt = Math.floor(chunk.length / recSize);
+        for (let k = 0; k < cnt && absIdx + k < totalRecs; k++) gotBitmap[absIdx + k] = 1;
       }
-      ordered.set(chunk, off);
-    }
-    if (res.binRecs.size < recCount) {
-      logBle(`[WARN] Session #${sid} 分包缺失 (${res.binRecs.size}/${recCount})，继续做 CRC32 校验...`);
-    }
-    if (recCount > 0 && res.crc32 !== 0) {
-      const calcCrc = crc32Ieee(ordered);
-      if (calcCrc !== (res.crc32 >>> 0)) {
-        logBle(`[ERR] Session #${sid} CRC32 校验失败 (收到=0x${calcCrc.toString(16).toUpperCase()}, 预期=0x${(res.crc32 >>> 0).toString(16).toUpperCase()})`);
-        return;
+    };
+    patchRecs(res.binRecs);
+
+    // Targeted missing-range slice recovery (up to 2 rounds)
+    for (let round = 1; round <= 2; round++) {
+      const missing = findMissingRanges(gotBitmap);
+      if (!missing.length) break;
+      const missTotal = missing.reduce((a, r) => a + r.count, 0);
+      logBle(`[patch] Session #${sid} 第 ${round} 轮精准补包：缺失 ${missTotal} 条（${missing.length} 个区间）`);
+      for (const rg of missing) {
+        const pr = await bleExecCmd(`DUMP ${sid} ${rg.start} ${rg.count}`, 15000);
+        if (pr.status === 0 && pr.binHdr) patchRecs(pr.binRecs);
       }
     }
-    const dt = ((performance.now() - t0) / 1000).toFixed(2);
+
+    const stillMissing = findMissingRanges(gotBitmap).length;
+    const calcCrc = totalRecs > 0 ? crc32Ieee(ordered) : 0;
+    const crcOk = (totalRecs === 0) || (hdr.data_crc32 ? calcCrc === (hdr.data_crc32 >>> 0) : calcCrc === (res.crc32 >>> 0));
+
+    if (stillMissing > 0 || !crcOk) {
+      logBle(`[WARN] Session #${sid} 校验未过 (缺区间=${stillMissing}, calc=0x${calcCrc.toString(16)}, hdr=0x${(hdr.data_crc32 >>> 0).toString(16)})`);
+      if (fullAttempt < 2) {
+        await new Promise(r => setTimeout(r, 350));
+        return blePullOneSession(sid, fullAttempt + 1);
+      }
+      setPullProgress(false); state.activePullSid = null;
+      showToast(`Session #${sid} 校验失败，请靠近开发板重试`, 3600);
+      return null;
+    }
+
+    const dt = ((performance.now() - state.pullT0) / 1000).toFixed(2);
+    setPullProgress(true, `Session #${sid} 拉取完成 (CRC32 OK)`, 100, `${totalRecs} 条 · ${dt}s`);
+    setTimeout(() => { if (state.activePullSid === sid) { setPullProgress(false); state.activePullSid = null; } }, 1200);
+
+    const startedIso = epochToIsoWithTz(hdr.start_time, hdr.tz_qhr);
+    const fileDateObj = (hdr.start_time >= EPOCH_MIN) ? new Date(hdr.start_time * 1000) : new Date();
+    const sKey = sessionKey(state.hwId, { boot: hdr.boot_seq, id: sid, m: hdr.meters, strokes: totalRecs });
 
     if (isCoach !== 1) {
       const dv = new DataView(ordered.buffer);
-      const rows = ['rel_s,meters,watts,pace,spm,hr,drx,dtx,drop,skip,flags'];
-      for (let i = 0; i < recCount; i++) {
+      const rows = ['rel_s,drx,dtx,meters,watts,pace,spm,hr,max_dt_s,q_drops,flags'];
+      for (let i = 0; i < totalRecs; i++) {
         const o = i * recSize;
-        if (o + 18 <= ordered.length) {
+        if (o + 16 <= ordered.length) {
+          const dtDs = dv.getUint8(o + 12);
           rows.push([
-            dv.getUint16(o, true), dv.getUint16(o + 2, true), dv.getUint16(o + 4, true),
-            dv.getUint16(o + 6, true), dv.getUint8(o + 8), dv.getUint8(o + 9),
-            dv.getUint16(o + 10, true), dv.getUint16(o + 12, true),
-            dv.getUint8(o + 14), dv.getUint8(o + 15), `0x${dv.getUint16(o + 16, true).toString(16)}`
+            dv.getUint16(o, true), dv.getUint8(o + 2), dv.getUint8(o + 3),
+            dv.getUint16(o + 4, true), dv.getUint16(o + 6, true), dv.getUint16(o + 8, true),
+            dv.getUint8(o + 10), dv.getUint8(o + 11),
+            `${Math.floor(dtDs / 10)}.${dtDs % 10}`, dv.getUint8(o + 13), `0x${dv.getUint16(o + 14, true).toString(16)}`
           ].join(','));
         }
       }
-      const csvName = `pf550_debug_B${String(hdr.boot_seq).padStart(3, '0')}_S${String(sid).padStart(3, '0')}.csv`;
+      const csvName = `pf550_debug_B${String(hdr.boot_seq).padStart(3, '0')}_S${String(sid).padStart(3, '0')}_${tsStamp(fileDateObj)}.csv`;
       downloadBlob(new Blob([rows.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' }), csvName);
-      logBle(`[OK] 已拉取并下载 DEBUG 场次 #${sid} (${recCount} ticks, CRC32 OK, ${dt}s) -> ${csvName}`);
+      markSyncHistory(sKey, { pulledAt: new Date().toISOString(), downloadedAt: new Date().toISOString() });
+      renderSessionTable();
+      logBle(`[OK] 已拉取 DEBUG 场次 #${sid} (${totalRecs} ticks, CRC32 OK, ${dt}s) -> ${csvName}`);
       showToast(`已下载 DEBUG CSV：${csvName}`);
-      return;
+      return null;
     }
 
     const dv = new DataView(ordered.buffer);
     const strokes = [];
-    let anyFlags = 0;
-    const coachVer = hdr.version || 1;
-    let smoothCnt = 0, worstIdx = 0, worstDip = -1;
-    for (let i = 0; i < recCount; i++) {
+    let anyFlags = 0, smoothCnt = 0, worstIdx = 0, worstDip = -1;
+    for (let i = 0; i < totalRecs; i++) {
       const o = i * 64;
       const peak = dv.getUint16(o + 8, true);
       const rawPtsCnt = dv.getUint8(o + 19);
       anyFlags |= dv.getUint16(o + 22, true);
-      const rawPts = decodeCoachCurve(dv, o + 24, peak, rawPtsCnt, coachVer);
+      const rawPts = decodeCoachCurveDPCM2(dv, o + 24, peak, rawPtsCnt);
       const relSec = dv.getUint16(o, true);
       const ts = `${String(Math.floor(relSec / 3600)).padStart(2, '0')}:${String(Math.floor((relSec % 3600) / 60)).padStart(2, '0')}:${String(relSec % 60).padStart(2, '0')}`;
       const dip = calcDipPct(rawPts);
       if (dip < 1.0) smoothCnt++;
       if (dip > worstDip) { worstDip = dip; worstIdx = i; }
       strokes.push({
-        id: i + 1, source: `PF550-Sync BLE (B${hdr.boot_seq} #${sid}${coachVer >= 2 ? ` v2 ${rawPts.length}pt` : ''})`, tag: '正常拉桨',
+        id: i + 1, source: `PF550-Sync v2 BLE (B${hdr.boot_seq} #${sid} v3 ${rawPts.length}pt)`, tag: '正常拉桨',
         capturedAt: ts, rawPts, pm5Pts: null,
         pm5DriveMs: dv.getUint16(o + 12, true), pm5MaxPos: dv.getUint16(o + 14, true),
         pm5Gap: dv.getUint8(o + 20), pm5Interp: dv.getUint8(o + 21),
@@ -892,12 +1512,16 @@
     if (anyFlags & 0x10) activeLinks.push('ANT+ FE-C');
     if (hdr.max_hr > 0) activeLinks.push('心率 HR');
 
-    const rawFilename = `pf550_ble_B${String(hdr.boot_seq).padStart(3, '0')}_S${String(sid).padStart(3, '0')}_${tsStamp()}.json`;
+    const rawFilename = `pf550_ble_B${String(hdr.boot_seq).padStart(3, '0')}_S${String(sid).padStart(3, '0')}_${tsStamp(fileDateObj)}.json`;
     const rawObj = {
       exportedAt: new Date().toISOString(),
-      tool: 'PF550_Z Sync (BLE PF550-Sync)',
+      tool: 'PF550_Z Sync v2 (BLE PF550-Sync)',
       board_session: {
-        session_id: hdr.session_id, boot_seq: hdr.boot_seq, version: coachVer, end_reason: hdr.end_reason,
+        session_id: hdr.session_id, boot_seq: hdr.boot_seq, version: hdr.version, end_reason: hdr.end_reason,
+        hw_id: state.hwId || undefined,
+        started_at: startedIso || undefined,
+        start_epoch_s: hdr.start_time >= EPOCH_MIN ? hdr.start_time : 0,
+        tz_qhr: hdr.tz_qhr,
         meters: hdr.meters, duration_s: hdr.duration_s, strokes_total: hdr.strokes_total,
         avg_watts: hdr.avg_watts, calories: hdr.calories, avg_hr: hdr.avg_hr, max_hr: hdr.max_hr,
         drag: hdr.drag, rx_total: hdr.rx_total, tx_total: hdr.tx_total,
@@ -908,18 +1532,30 @@
       strokes,
     };
 
-    const smoothRate = recCount > 0 ? +(smoothCnt / recCount * 100).toFixed(1) : 0;
+    const smoothRate = totalRecs > 0 ? +(smoothCnt / totalRecs * 100).toFixed(1) : 0;
     const durStr = `${Math.floor(hdr.duration_s / 60)}:${String(hdr.duration_s % 60).padStart(2, '0')}`;
-    const pulledItem = { sid, rawObj, rawFilename, strokes, worstIdx, smoothRate, uploaded: false };
+    const pulledItem = {
+      key: sKey, sid, rawObj, rawFilename, strokes, worstIdx, smoothRate, uploaded: false,
+      feedback: { rpe: null, tags: [], note: '' },
+    };
     state.lastPulled = pulledItem;
     state.pulledMap.set(sid, pulledItem);
     state.previewIdx = Math.floor(strokes.length / 2);
 
-    $('pulledCnt').textContent = String(state.pulledMap.size);
-    $('btnUploadAllDrive').classList.toggle('hidden', state.pulledMap.size <= 1);
-    $('pulledTitle').textContent = `✅ Session #${sid}（B${hdr.boot_seq} · ${hdr.meters}m · ${recCount} 桨 · ${dt}s）`;
-    $('pulledHealthBadge').textContent = hdr.fault_mask === 0 ? 'CRC32 OK · 固件优' : `CRC32 OK · 告警 0x${hdr.fault_mask.toString(16)}`;
-    $('pulledHealthBadge').className = 'pill ' + (hdr.fault_mask === 0 ? 'ok' : 'warn');
+    markSyncHistory(sKey, { pulledAt: new Date().toISOString() });
+    renderSessionTable();
+    updatePendingUploadBadge();
+
+    const startBadge = formatEpochShort(hdr.start_time);
+    $('pulledTitle').textContent = `✅ Session #${sid}（${startBadge ? startBadge + ' · ' : ''}B${hdr.boot_seq} · ${hdr.meters}m · ${totalRecs} 桨 · ${dt}s）`;
+    const faults = decodeFaultMask(hdr.fault_mask);
+    $('pulledHealthBadge').textContent = faults.length === 0 ? 'CRC32 OK · 固件优' : `CRC32 OK · ${faults.length} 项告警`;
+    $('pulledHealthBadge').className = 'pill ' + (faults.length === 0 ? 'ok' : 'warn');
+    if (faults.length > 0) {
+      $('pulledFaultDetail').textContent = `⚠️ 本场触发固件告警 (0x${hdr.fault_mask.toString(16)})：${faults.join('；')}`;
+      $('pulledFaultDetail').classList.remove('hidden');
+    } else $('pulledFaultDetail').classList.add('hidden');
+
     $('pulledKpis').innerHTML = [
       ['距离 / 时长', `${hdr.meters} m`, durStr],
       ['均功 / 阻力', `${hdr.avg_watts} W`, `Drag ${hdr.drag || '—'}`],
@@ -928,32 +1564,36 @@
     ].map(([k, v, sub]) => `<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div><div class="k">${sub}</div></div>`).join('');
 
     $('pulledBox').classList.remove('hidden');
+    $('btnShareJson').classList.toggle('hidden', typeof navigator.share !== 'function');
+    syncRpeToRawObj();
     drawPreviewCurve();
-    logBle(`[OK] Session #${sid} (${hdr.meters}m, ${recCount} 桨, CRC32 OK) 拉取完成 (${dt}s)`);
+    logBle(`[OK] Session #${sid} (${hdr.meters}m, ${totalRecs} 桨, CRC32 OK) 拉取完成 (${dt}s)`);
     showToast(`拉取成功：#${sid} (${hdr.meters}m)`);
+    return pulledItem;
+  }
+
+  function updatePendingUploadBadge() {
+    const pending = [...state.pulledMap.values()].filter(x => !x.uploaded).length;
+    $('pulledCnt').textContent = String(pending);
+    $('btnUploadAllDrive').classList.toggle('hidden', pending <= 1);
   }
 
   async function uploadSingleItemToDrive(item, cfg) {
     const { rawObj, rawFilename } = item;
     logBle(`[upload] 正在直传 ${rawFilename} 至 Google Drive ...`);
-    // Use text/plain to avoid CORS preflight with Google Apps Script doPost()
-    const payload = JSON.stringify({
-      token: cfg.uploadToken,
-      filename: rawFilename,
-      content: JSON.stringify(rawObj, null, 2),
-    });
     const resp = await fetch(cfg.uploadUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: payload,
+      body: JSON.stringify({ token: cfg.uploadToken, filename: rawFilename, content: JSON.stringify(rawObj, null, 2) }),
     });
     const txt = await resp.text();
     let data = null;
     try { data = JSON.parse(txt); } catch {}
-    if (!resp.ok || !data || !data.ok) {
-      throw new Error((data && data.error) || `HTTP ${resp.status}: ${txt.slice(0, 120)}`);
-    }
+    if (!resp.ok || !data || !data.ok) throw new Error((data && data.error) || `HTTP ${resp.status}: ${txt.slice(0, 120)}`);
     item.uploaded = true;
+    markSyncHistory(item.key, { uploadedAt: new Date().toISOString() });
+    updatePendingUploadBadge();
+    renderSessionTable();
     logBle(`[OK] 已写入 Google Drive：${data.folder}/${data.filename} (${Math.round((data.bytes || 0) / 1024)} KB)`);
     return data;
   }
@@ -961,84 +1601,123 @@
   async function uploadToDrive() {
     if (!state.lastPulled) return;
     const cfg = loadCloudCfg();
-    if (!cfg.uploadUrl || !cfg.uploadToken) {
-      $('cloudCfgCard').classList.remove('hidden');
-      showToast('请先填写只写上传桥 URL 与 UPLOAD_TOKEN');
-      return;
-    }
+    if (!cfg.uploadUrl || !cfg.uploadToken) { $('cloudCfgCard').classList.remove('hidden'); return showToast('请先填写上传桥 URL 与 UPLOAD_TOKEN'); }
     const btn = $('btnUploadDrive');
-    btn.disabled = true;
-    btn.textContent = '☁️ 正在上传到 Google Drive...';
+    btn.disabled = true; btn.textContent = '☁️ 正在上传到 Google Drive...';
     try {
       const data = await uploadSingleItemToDrive(state.lastPulled, cfg);
       showToast(`已直传 Google Drive：${data.filename}`);
-    } catch (e) {
-      logBle(`[ERR] Drive 直传失败：${e.message}`);
-      showToast(`直传失败：${e.message}`, 4000);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = '☁️ 一键直传 Google Drive';
-    }
+    } catch (e) { logBle(`[ERR] Drive 直传失败：${e.message}`); showToast(`直传失败：${e.message}`, 4000); }
+    finally { btn.disabled = false; btn.textContent = '☁️ 一键直传 Google Drive'; }
   }
 
   async function uploadAllToDrive() {
     if (!state.pulledMap.size) return;
     const cfg = loadCloudCfg();
-    if (!cfg.uploadUrl || !cfg.uploadToken) {
-      $('cloudCfgCard').classList.remove('hidden');
-      showToast('请先填写只写上传桥 URL 与 UPLOAD_TOKEN');
-      return;
-    }
+    if (!cfg.uploadUrl || !cfg.uploadToken) { $('cloudCfgCard').classList.remove('hidden'); return showToast('请先填写上传桥 URL 与 UPLOAD_TOKEN'); }
     const btn = $('btnUploadAllDrive');
     btn.disabled = true;
     let okCnt = 0;
     try {
-      for (const item of state.pulledMap.values()) {
-        if (item.uploaded) { okCnt++; continue; }
-        await uploadSingleItemToDrive(item, cfg);
-        okCnt++;
-      }
-      showToast(`全部 ${okCnt} 场日志已直传至 Google Drive`);
-    } catch (e) {
-      logBle(`[ERR] 批量直传中断：${e.message}`);
-      showToast(`批量直传中断（已传 ${okCnt} 场）：${e.message}`, 4000);
-    } finally {
-      btn.disabled = false;
-    }
+      for (const item of state.pulledMap.values()) { if (item.uploaded) continue; await uploadSingleItemToDrive(item, cfg); okCnt++; }
+      showToast(`已直传 ${okCnt} 场日志至 Google Drive`);
+    } catch (e) { logBle(`[ERR] 批量直传中断：${e.message}`); showToast(`批量直传中断（已传 ${okCnt} 场）：${e.message}`, 4000); }
+    finally { btn.disabled = false; }
   }
 
-  // --- Wire Events ---
+  function renderEventsViewer() {
+    const viewer = $('eventsViewer');
+    if (!state.lastEventsText) { viewer.classList.add('hidden'); $('evFilterBar').classList.add('hidden'); return; }
+    viewer.classList.remove('hidden'); $('evFilterBar').classList.remove('hidden');
+    const lvl = $('selEventLvl').value, q = $('inpEventSearch').value.trim().toLowerCase();
+    const lines = state.lastEventsText.split(/\r?\n/).filter(Boolean).filter(ln => {
+      const isFlt = /<FLT>|FAULT/i.test(ln), isErr = /<ERR>/i.test(ln), isWrn = /<WRN>/i.test(ln);
+      if (lvl === 'ERR' && !(isErr || isFlt)) return false;
+      if (lvl === 'WARN' && !(isWrn || isErr || isFlt)) return false;
+      if (q && !ln.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    if (!lines.length) { viewer.innerHTML = '<div class="muted" style="padding:8px;">当前筛选条件下无匹配事件</div>'; return; }
+    viewer.innerHTML = lines.map(ln => {
+      let cls = '';
+      if (/<FLT>|FAULT/i.test(ln)) cls = 'flt';
+      else if (/<ERR>/i.test(ln)) cls = 'err';
+      else if (/<WRN>/i.test(ln)) cls = 'wrn';
+      return `<div class="ev-ln ${cls}">${ln.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</div>`;
+    }).join('');
+    viewer.scrollTop = viewer.scrollHeight;
+  }
+
+  function openConfirm(title, bodyHtml, okText, fn) {
+    $('confirmModalTitle').textContent = title;
+    $('confirmModalBody').innerHTML = bodyHtml;
+    $('btnModalOk').textContent = okText;
+    state.confirmAction = fn;
+    $('confirmModal').classList.remove('hidden');
+  }
+  $('btnModalCancel').onclick = () => { state.confirmAction = null; $('confirmModal').classList.add('hidden'); };
+  $('btnModalOk').onclick = async () => {
+    const fn = state.confirmAction;
+    state.confirmAction = null;
+    $('confirmModal').classList.add('hidden');
+    if (fn) await fn();
+  };
+
+  async function doFlushNow() {
+    try {
+      logBle('[flush] 正在立即刷盘 RAM 场次...');
+      const r = await bleExecJson('FLUSH', 12000);
+      if (r.status === 0 && r.json?.ok) {
+        const msg = r.json.flushed ? `已立即落盘 Session #${r.json.sid} (${r.json.records} 条)` : `无需落盘 (${r.json.msg || 'RAM为空'})`;
+        logBle(`[OK] ${msg}`);
+        showToast(msg);
+        await bleRefreshAll(false);
+      } else {
+        logBle(`[ERR] FLUSH 拒绝：${r.text.trim()}`);
+        showToast(`落盘被拒绝：${r.json?.err || r.text.trim()}`, 3600);
+      }
+    } catch (e) { logBle(`[ERR] FLUSH 失败：${e.message}`); }
+  }
+
+  // --- Wire UI Events ---
   if (!('bluetooth' in navigator)) {
-    const b = $('envBanner');
-    b.classList.remove('hidden');
-    b.innerHTML = '⚠️ 当前浏览器不支持 Web Bluetooth。请在 <b>Android Chrome</b>、<b>iOS Bluefy</b> 或桌面 <b>Chrome / Edge</b> 中通过 HTTPS 打开本页。';
+    $('envBanner').classList.remove('hidden');
+    $('envBanner').innerHTML = '⚠️ 当前浏览器不支持 Web Bluetooth。请在 <b>Android Chrome</b>、<b>iOS Bluefy</b> 或桌面 <b>Chrome / Edge</b> 中通过 HTTPS 打开本页。';
   }
 
   $('btnToggleCloudCfg').onclick = () => $('cloudCfgCard').classList.toggle('hidden');
   $('btnCloseCloudCfg').onclick = () => $('cloudCfgCard').classList.add('hidden');
+  $('btnToggleOps').onclick = async () => {
+    const card = $('opsCard');
+    card.classList.toggle('hidden');
+    if (!card.classList.contains('hidden')) await bleLoadCfg().catch(e => logBle(`[ERR] CFG: ${e.message}`));
+  };
+  $('btnCloseOps').onclick = () => $('opsCard').classList.add('hidden');
+
   $('btnSaveCloudCfg').onclick = () => {
-    const upUrl = $('inpUploadUrl').value.trim();
-    const upTok = $('inpUploadToken').value.trim();
-    const coUrl = $('inpCoachUrl').value.trim();
+    const upUrl = $('inpUploadUrl').value.trim(), upTok = $('inpUploadToken').value.trim(), coUrl = $('inpCoachUrl').value.trim();
     if (upUrl && !/^https:\/\//i.test(upUrl)) return showToast('上传桥 URL 必须以 https:// 开头', 3500);
     if (coUrl && !/^https:\/\//i.test(coUrl)) return showToast('私人教练 URL 必须以 https:// 开头', 3500);
-    try {
-      localStorage.setItem(LS_UPLOAD_URL, upUrl);
-      localStorage.setItem(LS_UPLOAD_TOKEN, upTok);
-      localStorage.setItem(LS_COACH_URL, coUrl);
-    } catch {}
-    applyCloudCfgUi();
-    $('cloudCfgCard').classList.add('hidden');
-    showToast('云端配置已保存到本机浏览器');
+    try { localStorage.setItem(LS_UPLOAD_URL, upUrl); localStorage.setItem(LS_UPLOAD_TOKEN, upTok); localStorage.setItem(LS_COACH_URL, coUrl); } catch {}
+    applyCloudCfgUi(); renderSessionTable(); $('cloudCfgCard').classList.add('hidden'); showToast('云端配置已保存');
   };
   $('btnClearCloudCfg').onclick = () => {
-    try {
-      localStorage.removeItem(LS_UPLOAD_URL);
-      localStorage.removeItem(LS_UPLOAD_TOKEN);
-      localStorage.removeItem(LS_COACH_URL);
-    } catch {}
-    applyCloudCfgUi();
-    showToast('已清空本机云端配置');
+    try { localStorage.removeItem(LS_UPLOAD_URL); localStorage.removeItem(LS_UPLOAD_TOKEN); localStorage.removeItem(LS_COACH_URL); } catch {}
+    applyCloudCfgUi(); renderSessionTable(); showToast('已清空本机云端配置');
+  };
+  $('btnResetSyncHistory').onclick = () => {
+    try { localStorage.removeItem(LS_SYNC_HISTORY); } catch {}
+    renderSessionTable(); showToast('已清除本机同步状态记忆');
+  };
+
+  $('btnTagBoard').onclick = () => {
+    if (!state.hwId) return;
+    const cur = getBoardAlias(state.hwId);
+    const val = prompt(`为芯片 ${state.hwId} 设置本机别名（如 PROD 日常用板 / DEV 开发板）：`, cur ? cur.label : 'PROD 日常用板');
+    if (!val || !val.trim()) return;
+    const t = val.trim();
+    setBoardAlias(state.hwId, /^DEV/i.test(t) ? 'DEV' : (/^PROD/i.test(t) ? 'PROD' : 'CUSTOM'), t);
+    renderBoardBadge(); showToast(`已标记当前板子：${t}`);
   };
 
   $('btnHoldConn').onclick = async () => { logBle('[user] 发送 HOLD...'); await bleSendFast('HOLD'); };
@@ -1058,7 +1737,10 @@
         state.rx = null; state.tx = null;
         if (rej) rej(new Error('PF550-Sync 蓝牙连接已断开'));
         else state.busy = false;
+        state.activePullSid = null;
+        setPullProgress(false);
         $('exitWarnBanner').classList.add('hidden');
+        $('opsCard').classList.add('hidden');
         updateButtons();
         logBle('[BLE] 已断开 PF550-Sync');
       });
@@ -1070,51 +1752,175 @@
       state.tx.addEventListener('characteristicvaluechanged', onBleNotify);
       updateButtons();
       logBle(`[OK] 已连接 ${dev.name || 'PF550-Sync'}`);
-      await bleRefreshList();
+      await bleRefreshAll(true);
     } catch (e) {
       if (e.name !== 'NotFoundError') logBle(`[ERR] ${e.message}`);
     }
   };
 
-  $('btnRefresh').onclick = () => bleRefreshList().catch(e => logBle(`[ERR] ${e.message}`));
-  $('btnPullAll').onclick = async () => {
+  $('btnRefresh').onclick = () => bleRefreshAll(false).catch(e => logBle(`[ERR] ${e.message}`));
+  $('btnRefreshSys').onclick = () => bleRefreshSys().catch(e => logBle(`[ERR] SYS: ${e.message}`));
+  $('btnFlushNow').onclick = doFlushNow;
+  $('btnOpsFlush2').onclick = doFlushNow;
+
+  $('btnSaveBoardCfg').onclick = async () => {
     try {
-      for (const s of state.sessions) await blePullOneSession(s.id);
-      logBle('[OK] 全部场次拉取完成。');
-    } catch (e) { logBle(`[ERR] ${e.message}`); }
+      const pairs = [
+        ['idle_timeout', $('selCfgIdle').value],
+        ['led_dim', $('selCfgLedDim').value],
+        ['sync_idle_s', $('selCfgSyncIdle').value],
+      ];
+      for (const [k, v] of pairs) {
+        const r = await bleExecJson(`CFG ${k} ${v}`, 6000);
+        if (r.status !== 0 || !r.json?.ok) throw new Error(`CFG ${k} 失败: ${r.text.trim()}`);
+      }
+      logBle('[CFG] 参数已写入开发板并持久保存');
+      showToast('配置已写入开发板（掉电不丢失）');
+    } catch (e) { logBle(`[ERR] ${e.message}`); showToast(e.message, 3500); }
   };
+  $('btnOpsWake').onclick = async () => {
+    try {
+      await bleExecJson('WAKE', 5000);
+      logBle('[WAKE] 已清除休眠并恢复表头扫描');
+      showToast('已唤醒开发板恢复扫描表头');
+    } catch (e) { logBle(`[ERR] WAKE: ${e.message}`); }
+  };
+  $('btnOpsLed').onclick = async () => {
+    try {
+      const mode = $('selLedTest').value;
+      await bleExecJson(`LED ${mode}`, 5000);
+      logBle(`[LED] 已切换至 ${mode}`);
+      showToast(`指示灯模式已设为 ${mode}`);
+    } catch (e) { logBle(`[ERR] LED: ${e.message}`); }
+  };
+  $('btnSimOn').onclick = () => bleExecJson('SIM on', 5000).then(() => { logBle('[SIM] ON'); showToast('模拟器已启动'); }).catch(e => logBle(`[ERR] ${e.message}`));
+  $('btnSimStop').onclick = () => bleExecJson('SIM stop', 5000).then(() => { logBle('[SIM] STOP'); showToast('已发送全局停课事件'); }).catch(e => logBle(`[ERR] ${e.message}`));
+  $('btnSimOff').onclick = () => bleExecJson('SIM off', 5000).then(() => { logBle('[SIM] OFF'); showToast('模拟器已关闭'); }).catch(e => logBle(`[ERR] ${e.message}`));
+
+  $('btnOpsReboot').onclick = () => openConfirm(
+    '🔄 确认软重启开发板？',
+    '将发送 <code>REBOOT CONFIRM</code>，约 300ms 后重启 MCU（划船或刷盘中会被固件自动拒绝）。',
+    '确认软重启',
+    async () => {
+      try {
+        const r = await bleExecJson('REBOOT CONFIRM', 5000);
+        if (r.status === 0) { logBle('[REBOOT] 开发板正在重启...'); showToast('开发板已软重启'); }
+        else showToast(`重启被拒绝：${r.json?.err || r.text}`, 3600);
+      } catch (e) { logBle(`[ERR] REBOOT: ${e.message}`); }
+    }
+  );
+  $('btnOpsUf2').onclick = () => openConfirm(
+    '🚀 确认进入 UF2 刷机模式？',
+    '将发送 <code>BOOT UF2 CONFIRM</code>（写 <code>GPREGRET=0x57</code>）并重启挂载 <code>NICENANO</code> U 盘。<br><br><b style="color:#fbbf24;">⚠️ 请确保开发板已插 USB 连在电脑上准备刷固件！</b>若未插电脑，进入 UF2 后需重新上电或按复位键退出。',
+    '确认进入 UF2',
+    async () => {
+      try {
+        const r = await bleExecJson('BOOT UF2 CONFIRM', 5000);
+        if (r.status === 0) { logBle('[UF2] 开发板即将进入 UF2 刷机盘模式...'); showToast('正在进入 UF2 刷机模式（约 1 秒后出现 NICENANO 盘）', 4000); }
+        else showToast(`操作被拒绝：${r.json?.err || r.text}`, 3600);
+      } catch (e) { logBle(`[ERR] UF2: ${e.message}`); }
+    }
+  );
+
+  $('btnSyncNew').onclick = async () => {
+    const newList = getNewSessions();
+    if (!newList.length) return showToast('没有需要同步的新场次');
+    const cfg = loadCloudCfg(), autoUpload = !!(cfg.uploadUrl && cfg.uploadToken);
+    let okPull = 0, okUp = 0;
+    try {
+      for (const s of newList) {
+        const item = await blePullOneSession(s.id);
+        if (item) {
+          okPull++;
+          if (autoUpload && !item.uploaded) { await uploadSingleItemToDrive(item, cfg); okUp++; }
+        }
+      }
+      const msg = autoUpload ? `增量同步完成：拉取 ${okPull} 场并直传 Drive ${okUp} 场` : `增量拉取完成：共 ${okPull} 场新记录`;
+      logBle(`[OK] ${msg}`); showToast(msg, 3600);
+    } catch (e) { logBle(`[ERR] 增量同步中断：${e.message}`); showToast(`同步中断：${e.message}`, 4000); }
+  };
+
+  $('btnPullAll').onclick = async () => {
+    try { for (const s of state.sessions) await blePullOneSession(s.id); logBle('[OK] 全部场次拉取完成。'); }
+    catch (e) { logBle(`[ERR] ${e.message}`); }
+  };
+
   $('btnEvents').onclick = async () => {
     try {
-      const ev = await bleExecCmd('EVENTS 50', 15000);
+      const lim = Number($('selEventLimit').value);
+      const cmd = lim > 0 ? `EVENTS ${lim}` : 'EVENTS 0';
+      const ev = await bleExecCmd(cmd, 18000);
       state.lastEventsText = ev.text.trim();
-      updateButtons();
-      logBle(state.lastEventsText);
+      updateButtons(); renderEventsViewer();
+      logBle(`[OK] 已拉取 A 区事件 (${state.lastEventsText ? state.lastEventsText.split(/\r?\n/).length : 0} 行)`);
     } catch (e) { logBle(`[ERR] ${e.message}`); }
   };
+  $('selEventLvl').onchange = renderEventsViewer;
+  $('inpEventSearch').oninput = renderEventsViewer;
   $('btnExportEvents').onclick = () => {
     if (!state.lastEventsText) return;
     downloadBlob(new Blob([state.lastEventsText + '\n'], { type: 'text/plain;charset=utf-8' }), `pf550_events_ble_${tsStamp()}.log`);
   };
-  $('btnDisconnect').onclick = async () => {
-    await bleSendFast('BYE');
-    if (state.dev && state.dev.gatt.connected) state.dev.gatt.disconnect();
+
+  $('btnClearStorage').onclick = () => {
+    const target = $('selClearTarget').value;
+    const newCnt = getNewSessions().length;
+    const warnNew = (target !== 'events' && newCnt > 0)
+      ? `<br><br><b style="color:#fbbf24;">⚠️ 检测到仍有 ${newCnt} 场尚未同步的新记录！建议先完成同步再清空。</b>` : '';
+    const descMap = {
+      events: '仅擦除 A 区事件日志（并将持久化配置重置为出厂默认；不影响 B 区训练场次）。',
+      coach: '擦除 B 区 128KB COACH 黑匣子全部训练场次（不可恢复）。',
+      normal: '擦除 B1 区 80KB DEBUG 正常场次。',
+      fault: '擦除 B2 区 48KB 异常保护区场次。',
+      all: '擦除板载全部 A 区事件 + B 区训练场次（不可恢复）。',
+    };
+    openConfirm(
+      '⚠️ 确认清空板载 Flash 日志？',
+      `即将发送 <code>CLEAR ${target}</code>：<br>${descMap[target] || ''}${warnNew}`,
+      '确认永久擦除',
+      async () => {
+        try {
+          const r = await bleExecJson(`CLEAR ${target}`, 20000);
+          if (r.status === 0 && r.json?.ok) { logBle(`[OK] CLEAR ${target} 完成`); showToast(`已清空板载存储 (${target})`); await bleRefreshAll(false); }
+          else { logBle(`[ERR] CLEAR 拒绝：${r.text.trim()}`); showToast(`清空被拒绝：${r.json?.err || r.text}`, 4000); }
+        } catch (e) { logBle(`[ERR] CLEAR 失败：${e.message}`); }
+      }
+    );
   };
 
+  $('btnDisconnect').onclick = async () => { await bleSendFast('BYE'); if (state.dev && state.dev.gatt.connected) state.dev.gatt.disconnect(); };
   $('btnDownloadJson').onclick = () => {
     if (!state.lastPulled) return;
-    const { rawObj, rawFilename } = state.lastPulled;
+    const { key, rawObj, rawFilename } = state.lastPulled;
     downloadBlob(new Blob([JSON.stringify(rawObj, null, 2)], { type: 'application/json' }), rawFilename);
-    showToast(`已下载 ${rawFilename}`);
+    markSyncHistory(key, { downloadedAt: new Date().toISOString() });
+    renderSessionTable(); showToast(`已下载 ${rawFilename}`);
+  };
+  $('btnDownloadCsv').onclick = () => {
+    if (!state.lastPulled) return;
+    const csv = buildStrokesCsv(state.lastPulled);
+    const csvName = state.lastPulled.rawFilename.replace(/\.json$/i, '.csv');
+    downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), csvName);
+    showToast(`已导出逐桨 CSV：${csvName}`);
+  };
+  $('btnShareJson').onclick = async () => {
+    if (!state.lastPulled || typeof navigator.share !== 'function') return;
+    try {
+      const { rawObj, rawFilename } = state.lastPulled;
+      const file = new File([JSON.stringify(rawObj, null, 2)], rawFilename, { type: 'application/json' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ title: rawFilename, files: [file] });
+      else await navigator.share({ title: rawFilename, text: `PF550_Z 训练记录：${rawFilename}` });
+    } catch (e) { if (e.name !== 'AbortError') showToast(`分享失败：${e.message}`); }
   };
   $('btnUploadDrive').onclick = uploadToDrive;
   $('btnUploadAllDrive').onclick = uploadAllToDrive;
-
   $('btnPrevStroke').onclick = () => { state.previewIdx--; drawPreviewCurve(); };
   $('btnNextStroke').onclick = () => { state.previewIdx++; drawPreviewCurve(); };
   $('btnWorstStroke').onclick = () => { if (state.lastPulled) { state.previewIdx = state.lastPulled.worstIdx; drawPreviewCurve(); } };
   $('btnClearLog').onclick = () => { $('syncLog').textContent = ''; };
   window.addEventListener('resize', drawPreviewCurve);
 
+  initRpeControls();
   applyCloudCfgUi();
   updateButtons();
 })();

@@ -22,4 +22,6 @@ int  status_led_init(void);
 void status_led_update(enum status_led_mode mode, uint32_t now_ms);
 void status_led_set_override(int mode); /* -1 = auto, 0..LED_MODE_COUNT-1 = forced */
 int  status_led_get_override(void);
+void status_led_set_dim(uint8_t dim_mode); /* 0=normal, 1=night 20% dim, 2=night off (alerts only) */
+uint8_t status_led_get_dim(void);
 const char *status_led_mode_name(enum status_led_mode mode);

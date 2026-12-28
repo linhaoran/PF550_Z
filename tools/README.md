@@ -10,11 +10,11 @@
 | --- | --- |
 | `dev.ps1` | 统一 PowerShell 入口（编译 / UF2 校验 / 自动刷机 / 串口监视 / PC 蓝牙自动化测试 / 协议单测） |
 | `serial_monitor.py` | 智能 USB-C 串口日志监视器（自动识别 `VID=0x2FE3`、掉线/重启/重刷自动重连、毫秒时间戳、彩色分级、正则过滤、自动保存纯净 UTF-8 日志到 `logs/`、退出时输出诊断汇总） |
-| `pf550_sync.html` | **GitHub Pages 极简 nRF52840 蓝牙日志拉取器**（`https://linhaoran.github.io/PF550_Z/`，单文件零依赖、零个人隐私）：专职 Android Chrome / iOS Bluefy 无线拉取 `PF550-Sync` 128KB 黑匣子、CRC32 校验、即时单桨力曲线抽查、下载 JSON 或一键直传 Google Drive |
+| `pf550_sync.html` | **GitHub Pages 极简 nRF52840 蓝牙日志与运维工作台**（`https://linhaoran.github.io/PF550_Z/`，单文件零依赖、零个人隐私）：全面支持 `PF550-Sync` v2 JSON 协议（自动 `TIME` 校时、`SYS` 实时电台/电量快照、`FLUSH` 立即落盘、`CFG` 休眠与夜间灯效持久化、`WAKE`/`LED`/`REBOOT`/`BOOT UF2`、缺包区间精准补传、Flash 水位与 DEV/PROD 识别、增量同步记忆、RPE 体感备注、单桨力曲线抽查、A 区事件过滤、二次确认 `CLEAR`、CSV 导出/分享及一键直传 Google Drive） |
 | `pf550_studio.html` + `studio/` | PC 本地完整 Web 工作台（`.\tools\dev.ps1 studio` / `lab` / `coach`）：集 **🔬 力曲线逐桨实验室**、**📡 设备与日志采集（BLE + USB Serial）** 与 **🏆 全项 AI 复盘教练** 于一体 |
 | `pull_board.py` | 板载黑匣子拉取器（`.\tools\dev.ps1 pull [-Ble]`）：支持 USB 串口与无线 `PF550-Sync` 二进制拉取（含 CRC32 校验、COACH v2 78 点 DPCM2 解码、8s 保持保护与 A 区事件导出） |
 | `rowing_analyzer.py` | 划船定量分析与双版本 AI 报告合成 CLI（`extract` / `merge-ai` / `index`）：确定性提取分段、凹陷聚类与固件健康指标，合并 `standard` + `strict` 双版本并重建多项目兼容的 `reports_index.json` / `reports_bundle.js` |
-| `multisport_analyzer.py` | 全项耐力量化分析器（`list` / `extract` / `extract-overall` / `merge-ai`）：纯 Python 标准库直连 Intervals.icu + Garmin Personal API 单场明细/分段/流数据，内置零依赖二进制 `.FIT` 解析器，提取骑行（NP/VI/EF/Pw:Hr）、跑步（GAP/Pa:Hr/GCT/VO）、游泳（SWOLF/DPS/游休密度）与跨项综合周期报告 |
+| `multisport_analyzer.py` | 全项耐力量化分析器（`list` / `extract` / `extract-overall` / `merge-ai`）：纯 Python 标准库直连 Intervals.icu + Garmin Personal API 单场明细/分段/流数据，内置零依赖二进制 `.FIT` 解析器，提取骑行（NP/VI/EF/Pw:Hr）、跑步（GAP/Pa:Hr/GCT/VO）、游泳（SWOLF/DPS/游休密度）、其他运动（步行/椭圆机/力量等心率区间与燃脂效率）与跨项综合周期报告 |
 | `sync_wellness.py` | 日常多源体能与恢复同步工具（`.\tools\dev.ps1 wellness`）：纯标准库读取本地 `.gitignore` 密钥 `tools/.secrets.local.json`，同步最近 14 天 **Intervals.icu** 与 **Garmin 官方个人 API** 数据至 `logs/wellness_context.json` |
 | `init_wellness_history.py` | 首次多年历史初始化回溯脚本（`.\tools\dev.ps1 wellness-init`）：按 180 天分段拉取多年 Intervals.icu 历史、分页拉取多年 Garmin 官方 Personal API 活动与 28 天分块 Body Battery/HRV/深睡分期，生成 `logs/wellness_history.json` 与个人 30/90/365 天基线 `logs/wellness_baseline.json` |
 | `gas_wellness_sync.gs` + `gas_coach_ui.html` | **Google Drive 24/7 云端体能同步 + 私人在线 AI 教练 Web App**：部署到 `script.google.com`（`Only myself` 仅自己可见），定时同步 Intervals.icu + Garmin 至 `中转/划船机/wellness/`，并提供手机/电脑随时可看的私有全项双版本 AI 教练看板（支持页内刷新体能、上传日志与可选服务端 Gemini 点评） |
@@ -146,9 +146,9 @@
 # 日常同步 Intervals.icu + Garmin 最近 14 天恢复与跨项目负荷 (密钥填在 tools/.secrets.local.json)
 .\tools\dev.ps1 wellness [-Days 14] [-Source all|intervals|garmin]
 
-# 骑行 / 跑步 / 游泳 / 跨项综合复盘量化提取（支持 API 直连或离线 .FIT）
-.\tools\dev.ps1 sport-list [-Sport all|cycling|running|swimming|rowing] [-Days 30]
-.\tools\dev.ps1 sport-extract -Sport cycling|running|swimming [-Latest | -ActivityId i123 | -FitFile x.fit]
+# 骑行 / 跑步 / 游泳 / 其他运动 / 跨项综合复盘量化提取（支持 API 直连或离线 .FIT）
+.\tools\dev.ps1 sport-list [-Sport all|cycling|running|swimming|rowing|other] [-Days 30]
+.\tools\dev.ps1 sport-extract -Sport cycling|running|swimming|other [-Latest | -ActivityId i123 | -FitFile x.fit]
 .\tools\dev.ps1 sport-overall [-Days 14]
 
 # 将本地 coach_reports/ 镜像到 Google Drive，供私人在线 GAS 教练立即读取
@@ -157,6 +157,6 @@
 
 - **职责清晰的三入口分工**：
   - **GitHub Pages 极简蓝牙拉取器（`https://linhaoran.github.io/PF550_Z/`）**：由 `.github/workflows/pages.yml`（仅 `main` 触发）仅部署单文件零依赖 `tools/pf550_sync.html`（不含任何个人报告），供 Android Chrome / iOS Bluefy 贴机无线拉取 `PF550-Sync`、即时抽查单桨力曲线、下载 JSON 或经只写上传桥 `tools/gas_log_upload.gs` 一键直传 Google Drive。
-  - **Google Drive 私人在线 AI 教练（`gas_wellness_sync.gs` + `gas_coach_ui.html`）**：部署为 `Only myself`（仅自己登录可见），24/7 云端定时更新体能数据并跨设备展示全部 5 项运动的双版本复盘报告；本地复盘后执行 `.\tools\dev.ps1 sync-coach` 同步上云。
+  - **Google Drive 私人在线 AI 教练（`gas_wellness_sync.gs` + `gas_coach_ui.html`）**：部署为 `Only myself`（仅自己登录可见），24/7 云端定时更新体能数据并跨设备展示全部 6 类运动（划船/骑行/跑步/游泳/其他/综合复盘）的双版本复盘报告；本地复盘后执行 `.\tools\dev.ps1 sync-coach` 同步上云。
   - **PC 本地完整工作台（`pf550_studio.html` + `studio/*.js`）**：完整保留「🔬 力曲线实验室」「📡 设备与日志采集（BLE + USB Serial）」与「🏆 全项 AI 复盘教练」；修改 `tools/studio/*.js` 时请同步递增 `pf550_studio.html` 中的 `?v=` 防缓存版本号。
-- **AGY 五位教练驱动**：项目已内置 `rowing-coach-analysis`、`cycling-coach-analysis`、`running-coach-analysis`、`swimming-coach-analysis` 与 `endurance-overall-coach` 5 个 Skill，直接对 Antigravity 说「分析最新的划船/骑行/跑步/游泳」或「做一次近 14 天整体耐力复盘」即可自动定量分析、同时生成**常规教练版 + 严肃教练版**双版本结构化报告，刷新本地看板并同步至 Google Drive。
+- **AGY 六位教练驱动**：项目已内置 `rowing-coach-analysis`、`cycling-coach-analysis`、`running-coach-analysis`、`swimming-coach-analysis`、`other-sport-coach-analysis` 与 `endurance-overall-coach` 6 个 Skill，直接对 Antigravity 说「分析最新的划船/骑行/跑步/游泳/步行/椭圆机」或「做一次近 14 天整体耐力复盘」即可自动定量分析、同时生成**常规教练版 + 严肃教练版**双版本结构化报告，刷新本地看板并同步至 Google Drive。

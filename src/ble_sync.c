@@ -3,6 +3,7 @@
 #include "pf550_ver_info.h"
 #include "dual_adv.h"
 #include "flight_log.h"
+#include "status_led.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -14,37 +15,57 @@
 #include <zephyr/bluetooth/gatt.h>
 #include <zephyr/drivers/hwinfo.h>
 #include <zephyr/sys/crc.h>
+#include <zephyr/sys/reboot.h>
+#include <hal/nrf_power.h>
 
 LOG_MODULE_REGISTER(ble_sync, LOG_LEVEL_INF);
 
-/* ---------- Protocol Frame Types (TX Notify -> PC/Web Client) ---------- */
-#define SYNC_PKT_TEXT       0x01u /* [type][utf8 bytes...] */
-#define SYNC_PKT_BIN_HDR    0x02u /* [type][is_coach:1][rec_size:1][rec_cnt:2LE][hdr64:64] */
-#define SYNC_PKT_BIN_DATA   0x03u /* [type][start_idx:2LE][N * rec_size bytes...] */
+/* ---------- Protocol Frame Types (PF550-Sync v2, TX Notify -> Client) ---------- */
+#define SYNC_PKT_TEXT       0x01u /* [type][utf8 JSON or event line...] */
+#define SYNC_PKT_BIN_HDR    0x02u /* [type][is_coach:1][rec_size:1][slice_cnt:2LE][start_idx:2LE][flags:1][hdr64:64] = 72B */
+#define SYNC_PKT_BIN_DATA   0x03u /* [type][abs_idx:2LE][N * rec_size bytes...] */
 #define SYNC_PKT_DONE       0x04u /* [type][cmd_id:1][status:1][crc32:4LE] */
 #define SYNC_PKT_EXIT_WARN  0x05u /* [type][reason:1][remain_sec:1] */
 #define SYNC_PKT_HELD_ACK   0x06u /* [type][held:1][ttl_sec:2LE] */
 
+#define SYNC_BIN_HDR_LEN    72u
+
+/* Status codes in SYNC_PKT_DONE */
+#define SYNC_ST_OK          0u
+#define SYNC_ST_ERR         1u
+#define SYNC_ST_NOT_FOUND   2u
+#define SYNC_ST_BUSY        3u
+#define SYNC_ST_IO_FAIL     4u
+#define SYNC_ST_MTU_SMALL   5u
+#define SYNC_ST_FORBIDDEN   6u
+
 /* ---------- State Machine Timings ---------- */
 #define SYNC_MODE2_STOP_DELAY_MS  30000u  /* 30s post-workout stop -> enter sync */
-#define SYNC_MODE3_IDLE_DELAY_MS  60000u  /* 60s no-stroke idle -> enter sync */
 #define SYNC_EXIT_WARN_MS         8000u   /* 8s exit countdown when connected */
 #define SYNC_HELD_IDLE_MS         60000u  /* 60s idle timeout while held */
 #define SYNC_HELD_HARD_CAP_MS     120000u /* 120s hard safety cap while held */
 #define SYNC_REARM_COOLDOWN_MS    1500u   /* cooldown after disconnect before re-advertising */
 
+/* Adafruit nRF52 Bootloader GPREGRET magic for USB UF2 mass-storage mode */
+#define ADAFRUIT_DFU_MAGIC_UF2    0x57u
+
 struct sync_cmd_msg {
-	char text[48];
+	char text[64];
 };
 K_MSGQ_DEFINE(sync_cmd_q, sizeof(struct sync_cmd_msg), 8, 4);
 
 K_THREAD_STACK_DEFINE(sync_wq_stack, 2560);
 static struct k_work_q sync_wq;
 static struct k_work sync_cmd_work;
+static struct k_work_delayable sync_reboot_dwork;
+static bool pending_boot_uf2;
+
+static struct ble_sync_ops g_ops;
+static uint32_t sync_mode3_idle_ms = 60000u;
 
 static struct k_spinlock sync_lock;
 static enum ble_sync_state cur_state = SYNC_STATE_OFF;
-static uint8_t  entry_mode; /* 1=offline idle, 2=post-stop 30s, 3=idle 60s */
+static uint8_t  entry_mode; /* 1=offline idle, 2=post-stop 30s, 3=idle delay */
 static uint8_t  warn_reason;
 static uint32_t warn_deadline_ms;
 static uint8_t  warn_last_sec_sent;
@@ -107,7 +128,6 @@ static ssize_t on_rx_write(struct bt_conn *conn, const struct bt_gatt_attr *attr
 	memcpy(msg.text, buf, copy_len);
 	msg.text[copy_len] = '\0';
 
-	/* Trim trailing CR/LF/spaces */
 	while (copy_len > 0u &&
 	       (msg.text[copy_len - 1u] == '\r' || msg.text[copy_len - 1u] == '\n' ||
 		msg.text[copy_len - 1u] == ' ')) {
@@ -117,12 +137,10 @@ static ssize_t on_rx_write(struct bt_conn *conn, const struct bt_gatt_attr *attr
 		return len;
 	}
 
-	/* Refresh held I/O timestamp immediately */
 	k_spinlock_key_t key = k_spin_lock(&sync_lock);
 	held_last_io_ms = k_uptime_get_32();
 	k_spin_unlock(&sync_lock, key);
 
-	/* Fast-path HOLD / BYE so they preempt an active DUMP stream immediately */
 	if (strncasecmp(msg.text, "HOLD", 4) == 0) {
 		atomic_set(&flag_hold_req, 1);
 		return len;
@@ -171,7 +189,6 @@ static int sync_notify_raw(struct bt_conn *conn, const uint8_t *data, uint16_t l
 		return -EACCES;
 	}
 
-	/* Retry briefly on -ENOMEM / -ENOTCONN backpressure without starving business links */
 	for (int attempt = 0; attempt < 25; attempt++) {
 		if (atomic_get(&flag_abort_tx)) {
 			return -ECANCELED;
@@ -191,7 +208,6 @@ static int sync_notify_raw(struct bt_conn *conn, const uint8_t *data, uint16_t l
 
 static void sync_pause_if_rower_busy(void)
 {
-	/* Yield cleanly during physical rower's sensitive ~3s GATT discovery window */
 	uint32_t waited = 0u;
 	while (atomic_get(&flag_rower_busy) && !atomic_get(&flag_abort_tx) && waited < 6000u) {
 		k_msleep(25);
@@ -244,6 +260,14 @@ static void sync_send_done(struct bt_conn *conn, uint8_t cmd_id, uint8_t status,
 	(void)sync_notify_raw(conn, pkt, sizeof(pkt));
 }
 
+static void sync_send_json_reply(struct bt_conn *conn, uint8_t cmd_id, uint8_t status,
+				 const char *json, size_t len)
+{
+	uint32_t crc = len ? crc32_ieee((const uint8_t *)json, len) : 0u;
+	int err = len ? sync_send_text_chunks(conn, json, len) : 0;
+	sync_send_done(conn, cmd_id, (err != 0 && status == SYNC_ST_OK) ? SYNC_ST_IO_FAIL : status, crc);
+}
+
 static void sync_send_exit_warn(uint8_t reason, uint8_t remain_sec)
 {
 	struct bt_conn *conn = dual_adv_ref_conn(BLE_ID_SYNC);
@@ -277,26 +301,21 @@ static void sync_send_held_ack(uint8_t held, uint16_t ttl_sec)
 	bt_conn_unref(conn);
 }
 
-/* ---------- Events Iterator Callback ---------- */
-struct ev_stream_ctx {
+/* ---------- Streaming Callback (LIST JSON & EVENTS lines) ---------- */
+struct stream_ctx {
 	struct bt_conn *conn;
 	uint32_t crc;
-	uint32_t lines;
 };
 
-static bool sync_ev_line_cb(const char *line, void *user_ctx)
+static bool sync_stream_cb(const char *chunk, void *user_ctx)
 {
-	struct ev_stream_ctx *ec = (struct ev_stream_ctx *)user_ctx;
+	struct stream_ctx *sc = (struct stream_ctx *)user_ctx;
 	if (atomic_get(&flag_abort_tx)) {
 		return false;
 	}
-	size_t n = strlen(line);
-	ec->crc = crc32_ieee_update(ec->crc, (const uint8_t *)line, n);
-	if (sync_send_text_chunks(ec->conn, line, n) != 0) {
-		return false;
-	}
-	++ec->lines;
-	return true;
+	size_t n = strlen(chunk);
+	sc->crc = crc32_ieee_update(sc->crc, (const uint8_t *)chunk, n);
+	return sync_send_text_chunks(sc->conn, chunk, n) == 0;
 }
 
 static void format_hw_id_local(char out[17])
@@ -319,52 +338,113 @@ static inline size_t clamp_snprintk_len(int n, size_t cap)
 	return ((size_t)n >= cap) ? (cap - 1u) : (size_t)n;
 }
 
+static void sync_reboot_work_cb(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	if (pending_boot_uf2) {
+		nrf_power_gpregret_set(NRF_POWER, 0, ADAFRUIT_DFU_MAGIC_UF2);
+	}
+	sys_reboot(SYS_REBOOT_COLD);
+}
+
 /* ---------- Command Worker (Lowest-Priority Workqueue) ---------- */
 static void handle_one_cmd(struct bt_conn *conn, const char *cmd)
 {
+	/* 1. VER (JSON + capabilities) */
 	if (strncasecmp(cmd, "VER", 3) == 0) {
 		char hw_id[17];
 		format_hw_id_local(hw_id);
+		const char *caps =
+			"\"time\",\"sys\",\"flush\",\"wake\",\"cfg\",\"led\",\"dump_range\",\"reboot\""
+#if IS_ENABLED(CONFIG_PF550_SYNC_ALLOW_UF2)
+			",\"uf2\""
+#endif
+#if IS_ENABLED(CONFIG_PF550_SYNC_ALLOW_SIM)
+			",\"sim\""
+#endif
+			;
 		int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
-				 "FW   : PF550_Z v%s [%s] (git=%s, branch=%s, built=%s)\n"
-				 "HW-ID: %s\n"
-				 "SYNC : state=%s mtu=%u\n",
+				 "{\"fw\":\"%s\",\"profile\":\"%s\",\"git\":\"%s\",\"branch\":\"%s\","
+				 "\"built\":\"%s\",\"hw_id\":\"%s\",\"proto\":2,\"mtu\":%u,"
+				 "\"sync_state\":\"%s\",\"caps\":[%s]}\n",
 				 PF550_FW_VERSION, PF550_LOG_PROFILE_NAME,
 				 PF550_GIT_SHA, PF550_GIT_BRANCH, PF550_BUILD_TIME,
-				 hw_id, ble_sync_state_name(ble_sync_get_state()), bt_gatt_get_mtu(conn));
-		size_t out_n = clamp_snprintk_len(n, sizeof(sync_text_buf));
-		uint32_t crc = crc32_ieee(sync_text_buf, out_n);
-		int err = sync_send_text_chunks(conn, (const char *)sync_text_buf, out_n);
-		sync_send_done(conn, 'V', err ? 1u : 0u, crc);
+				 hw_id, bt_gatt_get_mtu(conn),
+				 ble_sync_state_name(ble_sync_get_state()), caps);
+		sync_send_json_reply(conn, 'V', SYNC_ST_OK, (const char *)sync_text_buf,
+				     clamp_snprintk_len(n, sizeof(sync_text_buf)));
 		return;
 	}
 
+	/* 2. STAT (JSON storage & RAM watermark) */
 	if (strncasecmp(cmd, "STAT", 4) == 0) {
-		int n = flight_log_sync_format_stat((char *)sync_text_buf, sizeof(sync_text_buf));
+		int n = flight_log_sync_format_stat_json((char *)sync_text_buf, sizeof(sync_text_buf));
 		if (n < 0) {
-			sync_send_done(conn, 'S', 1u, 0u);
+			sync_send_done(conn, 'S', SYNC_ST_ERR, 0u);
 			return;
 		}
-		size_t out_n = clamp_snprintk_len(n, sizeof(sync_text_buf));
-		uint32_t crc = crc32_ieee(sync_text_buf, out_n);
-		int err = sync_send_text_chunks(conn, (const char *)sync_text_buf, out_n);
-		sync_send_done(conn, 'S', err ? 1u : 0u, crc);
+		sync_send_json_reply(conn, 'S', SYNC_ST_OK, (const char *)sync_text_buf, (size_t)n);
 		return;
 	}
 
+	/* 3. LIST (Streaming JSON session array) */
 	if (strncasecmp(cmd, "LIST", 4) == 0) {
-		int n = flight_log_sync_format_list((char *)sync_text_buf, sizeof(sync_text_buf));
-		if (n < 0) {
-			sync_send_done(conn, 'L', 1u, 0u);
-			return;
-		}
-		size_t out_n = clamp_snprintk_len(n, sizeof(sync_text_buf));
-		uint32_t crc = crc32_ieee(sync_text_buf, out_n);
-		int err = sync_send_text_chunks(conn, (const char *)sync_text_buf, out_n);
-		sync_send_done(conn, 'L', err ? 1u : 0u, crc);
+		struct stream_ctx sc = { .conn = conn, .crc = 0u };
+		int err = flight_log_sync_iter_list_json(sync_stream_cb, &sc);
+		sync_send_done(conn, 'L', err ? SYNC_ST_IO_FAIL : SYNC_ST_OK, sc.crc);
 		return;
 	}
 
+	/* 4. SYS (Wireless system & radio snapshot JSON) */
+	if (strncasecmp(cmd, "SYS", 3) == 0) {
+		if (!g_ops.format_sys_json) {
+			int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
+					 "{\"ok\":false,\"err\":\"unavailable\"}\n");
+			sync_send_json_reply(conn, 'Y', SYNC_ST_ERR, (const char *)sync_text_buf,
+					     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+			return;
+		}
+		int n = g_ops.format_sys_json((char *)sync_text_buf, sizeof(sync_text_buf));
+		if (n < 0) {
+			sync_send_done(conn, 'Y', SYNC_ST_ERR, 0u);
+			return;
+		}
+		sync_send_json_reply(conn, 'Y', SYNC_ST_OK, (const char *)sync_text_buf, (size_t)n);
+		return;
+	}
+
+	/* 5. TIME <unix_s> [tz_qhr] */
+	if (strncasecmp(cmd, "TIME", 4) == 0) {
+		const char *arg = cmd + 4;
+		while (*arg == ' ') {
+			++arg;
+		}
+		char *end1 = NULL;
+		unsigned long ep_ul = strtoul(arg, &end1, 10);
+		int tz_i = 32; /* Default UTC+8 if omitted */
+		if (end1 && end1 != arg) {
+			while (*end1 == ' ') {
+				++end1;
+			}
+			if (*end1 != '\0') {
+				tz_i = (int)strtol(end1, NULL, 10);
+			}
+		}
+		if (!end1 || end1 == arg || flight_log_set_clock((uint32_t)ep_ul, (int8_t)tz_i) != 0) {
+			int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
+					 "{\"ok\":false,\"err\":\"invalid_time\"}\n");
+			sync_send_json_reply(conn, 'T', SYNC_ST_ERR, (const char *)sync_text_buf,
+					     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+			return;
+		}
+		int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
+				 "{\"ok\":true,\"epoch\":%lu,\"tz\":%d}\n", ep_ul, tz_i);
+		sync_send_json_reply(conn, 'T', SYNC_ST_OK, (const char *)sync_text_buf,
+				     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+		return;
+	}
+
+	/* 6. EVENTS [N] */
 	if (strncasecmp(cmd, "EVENTS", 6) == 0) {
 		size_t max_n = 50u;
 		const char *arg = cmd + 6;
@@ -373,62 +453,107 @@ static void handle_one_cmd(struct bt_conn *conn, const char *cmd)
 		}
 		if (*arg != '\0') {
 			int v = atoi(arg);
-			if (v > 0) {
-				max_n = (size_t)v;
-			}
+			max_n = (v > 0) ? (size_t)v : 0u;
 		}
-		struct ev_stream_ctx ec = { .conn = conn, .crc = 0u, .lines = 0u };
-		int err = flight_log_sync_iter_events(max_n, sync_ev_line_cb, &ec);
-		sync_send_done(conn, 'E', err ? 1u : 0u, ec.crc);
+		struct stream_ctx sc = { .conn = conn, .crc = 0u };
+		int err = flight_log_sync_iter_events(max_n, sync_stream_cb, &sc);
+		sync_send_done(conn, 'E', err ? SYNC_ST_IO_FAIL : SYNC_ST_OK, sc.crc);
 		return;
 	}
 
+	/* 7. DUMP <id> [start_idx] [count] */
 	if (strncasecmp(cmd, "DUMP", 4) == 0) {
 		const char *arg = cmd + 4;
 		while (*arg == ' ') {
 			++arg;
 		}
-		uint32_t sid = (uint32_t)atoi(arg);
+		char *p1 = NULL, *p2 = NULL, *p3 = NULL;
+		unsigned int sid = (unsigned int)strtoul(arg, &p1, 10);
+		unsigned int req_start = 0u, req_cnt = 0u;
+		int np = (p1 && p1 != arg) ? 1 : 0;
+		if (np == 1) {
+			while (*p1 == ' ') {
+				++p1;
+			}
+			if (*p1 != '\0') {
+				req_start = (unsigned int)strtoul(p1, &p2, 10);
+				if (p2 && p2 != p1) {
+					np = 2;
+					while (*p2 == ' ') {
+						++p2;
+					}
+					if (*p2 != '\0') {
+						req_cnt = (unsigned int)strtoul(p2, &p3, 10);
+						if (p3 && p3 != p2) {
+							np = 3;
+						}
+					}
+				}
+			}
+		}
 		struct fl_sync_sess_info info;
-		if (sid == 0u || flight_log_sync_find_session(sid, &info) != 0) {
+		if (np < 1 || sid == 0u || flight_log_sync_find_session(sid, &info) != 0) {
 			int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
-					 "ERR: session #%u not found\n", sid);
-			(void)sync_send_text_chunks(conn, (const char *)sync_text_buf,
-						    clamp_snprintk_len(n, sizeof(sync_text_buf)));
-			sync_send_done(conn, 'D', 2u, 0u);
+					 "{\"ok\":false,\"err\":\"not_found\",\"sid\":%u}\n", sid);
+			sync_send_json_reply(conn, 'D', SYNC_ST_NOT_FOUND, (const char *)sync_text_buf,
+					     clamp_snprintk_len(n, sizeof(sync_text_buf)));
 			return;
 		}
 
-		/* Ensure ATT MTU exchange has settled (>= 72B) before sending 69B binary header */
+		uint16_t start_idx = 0u;
+		uint16_t slice_cnt = info.rec_count;
+		if (np >= 2) {
+			if (req_start >= info.rec_count) {
+				int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
+						 "{\"ok\":false,\"err\":\"range_out_of_bounds\"}\n");
+				sync_send_json_reply(conn, 'D', SYNC_ST_ERR, (const char *)sync_text_buf,
+						     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+				return;
+			}
+			start_idx = (uint16_t)req_start;
+			uint16_t avail = (uint16_t)(info.rec_count - start_idx);
+			if (np >= 3 && req_cnt > 0u && req_cnt < avail) {
+				slice_cnt = (uint16_t)req_cnt;
+			} else {
+				slice_cnt = avail;
+			}
+		}
+
+		/* Ensure ATT MTU exchange has settled (>= 75B) for 72B binary header */
 		uint16_t max_pay = get_conn_max_payload(conn);
-		for (int w = 0; w < 20 && max_pay < 69u && !atomic_get(&flag_abort_tx); w++) {
+		for (int w = 0; w < 20 && max_pay < SYNC_BIN_HDR_LEN && !atomic_get(&flag_abort_tx); w++) {
 			k_msleep(25);
 			max_pay = get_conn_max_payload(conn);
 		}
-		if (max_pay < 69u) {
+		if (max_pay < SYNC_BIN_HDR_LEN) {
 			int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
-					 "ERR: ATT MTU too small (%uB, need >=72B) for binary DUMP\n",
+					 "{\"ok\":false,\"err\":\"mtu_too_small\",\"mtu\":%u}\n",
 					 bt_gatt_get_mtu(conn));
-			(void)sync_send_text_chunks(conn, (const char *)sync_text_buf,
-						    clamp_snprintk_len(n, sizeof(sync_text_buf)));
-			sync_send_done(conn, 'D', 5u, 0u);
+			sync_send_json_reply(conn, 'D', SYNC_ST_MTU_SMALL, (const char *)sync_text_buf,
+					     clamp_snprintk_len(n, sizeof(sync_text_buf)));
 			return;
 		}
 
-		/* Send binary header frame: [0x02][is_coach][rec_size][rec_cnt LE][hdr64] = 69B */
+		bool is_slice = (start_idx > 0u || slice_cnt < info.rec_count);
+		uint8_t hdr_flags = (is_slice ? 0x01u : 0x00u) |
+				    (flight_log_get_clock(NULL, NULL) ? 0x02u : 0x00u);
+
+		/* 72B Binary Header Frame */
 		sync_pkt_buf[0] = SYNC_PKT_BIN_HDR;
 		sync_pkt_buf[1] = info.is_coach;
 		sync_pkt_buf[2] = info.rec_size;
-		sync_pkt_buf[3] = (uint8_t)(info.rec_count & 0xFFu);
-		sync_pkt_buf[4] = (uint8_t)((info.rec_count >> 8) & 0xFFu);
-		memcpy(sync_pkt_buf + 5u, info.hdr_raw, 64u);
-		int err = sync_notify_raw(conn, sync_pkt_buf, 69u);
+		sync_pkt_buf[3] = (uint8_t)(slice_cnt & 0xFFu);
+		sync_pkt_buf[4] = (uint8_t)((slice_cnt >> 8) & 0xFFu);
+		sync_pkt_buf[5] = (uint8_t)(start_idx & 0xFFu);
+		sync_pkt_buf[6] = (uint8_t)((start_idx >> 8) & 0xFFu);
+		sync_pkt_buf[7] = hdr_flags;
+		memcpy(sync_pkt_buf + 8u, info.hdr_raw, 64u);
+		int err = sync_notify_raw(conn, sync_pkt_buf, SYNC_BIN_HDR_LEN);
 		if (err != 0) {
-			sync_send_done(conn, 'D', 3u, 0u);
+			sync_send_done(conn, 'D', SYNC_ST_IO_FAIL, 0u);
 			return;
 		}
 
-		/* Stream binary records packed cleanly into MTU (e.g. 3 x 64B = 192B + 3B = 195B) */
 		uint16_t batch = (max_pay >= (uint16_t)(3u + info.rec_size))
 					 ? (uint16_t)((max_pay - 3u) / info.rec_size)
 					 : 1u;
@@ -437,16 +562,17 @@ static void handle_one_cmd(struct bt_conn *conn, const char *cmd)
 		}
 
 		uint32_t dcrc = 0u;
-		uint16_t idx = 0u;
+		uint16_t end_idx = (uint16_t)(start_idx + slice_cnt);
+		uint16_t idx = start_idx;
 		uint32_t sent_pkts = 0u;
-		while (idx < info.rec_count) {
+		while (idx < end_idx) {
 			if (atomic_get(&flag_abort_tx)) {
 				err = -ECANCELED;
 				break;
 			}
 			sync_pause_if_rower_busy();
 
-			uint16_t take = info.rec_count - idx;
+			uint16_t take = (uint16_t)(end_idx - idx);
 			if (take > batch) {
 				take = batch;
 			}
@@ -468,12 +594,10 @@ static void handle_one_cmd(struct bt_conn *conn, const char *cmd)
 			idx += take;
 			++sent_pkts;
 
-			/* Refresh held I/O timestamp during active streaming */
 			k_spinlock_key_t key = k_spin_lock(&sync_lock);
 			held_last_io_ms = k_uptime_get_32();
 			k_spin_unlock(&sync_lock, key);
 
-			/* Pacing: ultra-gentle when rowing concurrently, fast when idle */
 			if (atomic_get(&flag_rower_sub)) {
 				if ((sent_pkts % 2u) == 0u) {
 					k_msleep(15);
@@ -483,30 +607,254 @@ static void handle_one_cmd(struct bt_conn *conn, const char *cmd)
 			}
 		}
 
-		sync_send_done(conn, 'D', err ? 4u : 0u, dcrc);
+		sync_send_done(conn, 'D', err ? SYNC_ST_IO_FAIL : SYNC_ST_OK, dcrc);
 		return;
 	}
 
+	/* 8. FLUSH (Safe immediate RAM->Flash flush when not actively rowing) */
+	if (strncasecmp(cmd, "FLUSH", 5) == 0) {
+		int err = flight_log_sync_flush_now((char *)sync_text_buf, sizeof(sync_text_buf));
+		uint8_t st = (err == 0) ? SYNC_ST_OK : ((err == -EBUSY) ? SYNC_ST_BUSY : SYNC_ST_ERR);
+		sync_send_json_reply(conn, 'F', st, (const char *)sync_text_buf,
+				     strlen((const char *)sync_text_buf));
+		return;
+	}
+
+	/* 9. WAKE (Clear idle sleep / WAIT_OFF and resume scanning) */
+	if (strncasecmp(cmd, "WAKE", 4) == 0) {
+		if (g_ops.wake_rower) {
+			g_ops.wake_rower();
+		}
+		int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf), "{\"ok\":true}\n");
+		sync_send_json_reply(conn, 'W', SYNC_ST_OK, (const char *)sync_text_buf,
+				     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+		return;
+	}
+
+	/* 10. CFG [key val] */
+	if (strncasecmp(cmd, "CFG", 3) == 0) {
+		struct fl_persisted_cfg cfg;
+		flight_log_get_cfg(&cfg);
+		const char *arg = cmd + 3;
+		while (*arg == ' ') {
+			++arg;
+		}
+		if (*arg != '\0') {
+			char kbuf[24];
+			size_t ki = 0u;
+			while (*arg && *arg != ' ' && ki < sizeof(kbuf) - 1u) {
+				kbuf[ki++] = *arg++;
+			}
+			kbuf[ki] = '\0';
+			while (*arg == ' ') {
+				++arg;
+			}
+			char *vend = NULL;
+			int val = (int)strtol(arg, &vend, 10);
+			if (ki == 0u || !vend || vend == arg) {
+				int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
+						 "{\"ok\":false,\"err\":\"usage_cfg_key_val\"}\n");
+				sync_send_json_reply(conn, 'G', SYNC_ST_ERR, (const char *)sync_text_buf,
+						     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+				return;
+			}
+			bool matched = true;
+			if (strcasecmp(kbuf, "idle_timeout") == 0) {
+				if (val != 0 && (val < 60 || val > 3600)) {
+					matched = false;
+				} else {
+					cfg.idle_timeout_s = (uint16_t)val;
+				}
+			} else if (strcasecmp(kbuf, "led_dim") == 0) {
+				if (val < 0 || val > 2) {
+					matched = false;
+				} else {
+					cfg.led_dim = (uint8_t)val;
+				}
+			} else if (strcasecmp(kbuf, "sync_idle_s") == 0) {
+				if (val < 30 || val > 300) {
+					matched = false;
+				} else {
+					cfg.sync_idle_s = (uint16_t)val;
+				}
+			} else {
+				matched = false;
+			}
+			if (!matched || flight_log_save_cfg(&cfg) != 0) {
+				int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
+						 "{\"ok\":false,\"err\":\"invalid_cfg\"}\n");
+				sync_send_json_reply(conn, 'G', SYNC_ST_ERR, (const char *)sync_text_buf,
+						     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+				return;
+			}
+			ble_sync_set_idle_delay_s(cfg.sync_idle_s);
+			if (g_ops.apply_cfg) {
+				g_ops.apply_cfg(&cfg);
+			}
+		}
+		int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
+				 "{\"ok\":true,\"idle_timeout\":%u,\"led_dim\":%u,\"sync_idle_s\":%u}\n",
+				 cfg.idle_timeout_s, cfg.led_dim, cfg.sync_idle_s);
+		sync_send_json_reply(conn, 'G', SYNC_ST_OK, (const char *)sync_text_buf,
+				     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+		return;
+	}
+
+	/* 11. LED <0..10|auto> */
+	if (strncasecmp(cmd, "LED", 3) == 0) {
+		const char *arg = cmd + 3;
+		while (*arg == ' ') {
+			++arg;
+		}
+		if (strcasecmp(arg, "auto") == 0) {
+			status_led_set_override(-1);
+		} else if (*arg >= '0' && *arg <= '9') {
+			int m = atoi(arg);
+			if (m < 0 || m >= LED_MODE_COUNT) {
+				int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
+						 "{\"ok\":false,\"err\":\"invalid_led_mode\"}\n");
+				sync_send_json_reply(conn, 'I', SYNC_ST_ERR, (const char *)sync_text_buf,
+						     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+				return;
+			}
+			status_led_set_override(m);
+		} else {
+			int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
+					 "{\"ok\":false,\"err\":\"usage_led_mode\"}\n");
+			sync_send_json_reply(conn, 'I', SYNC_ST_ERR, (const char *)sync_text_buf,
+					     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+			return;
+		}
+		int ov = status_led_get_override();
+		int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
+				 "{\"ok\":true,\"override\":%d,\"dim\":%u}\n",
+				 ov, status_led_get_dim());
+		sync_send_json_reply(conn, 'I', SYNC_ST_OK, (const char *)sync_text_buf,
+				     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+		return;
+	}
+
+	/* 12. SIM <on|off|stop> (DEBUG/DEV only) */
+	if (strncasecmp(cmd, "SIM", 3) == 0) {
+#if IS_ENABLED(CONFIG_PF550_SYNC_ALLOW_SIM)
+		const char *arg = cmd + 3;
+		while (*arg == ' ') {
+			++arg;
+		}
+		if (!g_ops.sim_ctrl || g_ops.sim_ctrl(arg) != 0) {
+			int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
+					 "{\"ok\":false,\"err\":\"usage_sim_on_off_stop\"}\n");
+			sync_send_json_reply(conn, 'M', SYNC_ST_ERR, (const char *)sync_text_buf,
+					     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+			return;
+		}
+		int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
+				 "{\"ok\":true,\"sim\":\"%s\"}\n", arg);
+		sync_send_json_reply(conn, 'M', SYNC_ST_OK, (const char *)sync_text_buf,
+				     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+#else
+		int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
+				 "{\"ok\":false,\"err\":\"disabled_in_coach\"}\n");
+		sync_send_json_reply(conn, 'M', SYNC_ST_FORBIDDEN, (const char *)sync_text_buf,
+				     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+#endif
+		return;
+	}
+
+	/* 13. CLEAR <target> */
 	if (strncasecmp(cmd, "CLEAR", 5) == 0) {
 		const char *arg = cmd + 5;
 		while (*arg == ' ') {
 			++arg;
 		}
 		int err = flight_log_sync_clear(arg, (char *)sync_text_buf, sizeof(sync_text_buf));
-		size_t n = strlen((const char *)sync_text_buf);
-		uint32_t crc = crc32_ieee(sync_text_buf, n);
-		if (n > 0u) {
-			(void)sync_send_text_chunks(conn, (const char *)sync_text_buf, n);
+		if (err == 0 && (strcmp(arg, "all") == 0 || strcmp(arg, "events") == 0)) {
+			struct fl_persisted_cfg cfg;
+			flight_log_get_cfg(&cfg);
+			ble_sync_set_idle_delay_s(cfg.sync_idle_s);
+			if (g_ops.apply_cfg) {
+				g_ops.apply_cfg(&cfg);
+			}
 		}
-		sync_send_done(conn, 'C', err ? 1u : 0u, crc);
+		uint8_t st = (err == 0) ? SYNC_ST_OK : ((err == -EBUSY) ? SYNC_ST_BUSY : SYNC_ST_ERR);
+		sync_send_json_reply(conn, 'C', st, (const char *)sync_text_buf,
+				     strlen((const char *)sync_text_buf));
+		return;
+	}
+
+	/* 14. REBOOT CONFIRM */
+	if (strncasecmp(cmd, "REBOOT", 6) == 0) {
+		const char *arg = cmd + 6;
+		while (*arg == ' ') {
+			++arg;
+		}
+		if (strcasecmp(arg, "CONFIRM") != 0) {
+			int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
+					 "{\"ok\":false,\"err\":\"confirm_required\"}\n");
+			sync_send_json_reply(conn, 'R', SYNC_ST_FORBIDDEN, (const char *)sync_text_buf,
+					     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+			return;
+		}
+		if (flight_log_is_active() || flight_log_is_flushing()) {
+			int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
+					 "{\"ok\":false,\"err\":\"busy_rowing_or_flushing\"}\n");
+			sync_send_json_reply(conn, 'R', SYNC_ST_BUSY, (const char *)sync_text_buf,
+					     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+			return;
+		}
+		flight_log_event(FL_EV_WRN, "BLE_SYNC: REBOOT requested");
+		flight_log_request_flush(false, 0u);
+		pending_boot_uf2 = false;
+		int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
+				 "{\"ok\":true,\"mode\":\"REBOOT\",\"delay_ms\":300}\n");
+		sync_send_json_reply(conn, 'R', SYNC_ST_OK, (const char *)sync_text_buf,
+				     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+		k_work_schedule_for_queue(&sync_wq, &sync_reboot_dwork, K_MSEC(300));
+		return;
+	}
+
+	/* 15. BOOT UF2 CONFIRM */
+	if (strncasecmp(cmd, "BOOT", 4) == 0) {
+#if IS_ENABLED(CONFIG_PF550_SYNC_ALLOW_UF2)
+		const char *arg = cmd + 4;
+		while (*arg == ' ') {
+			++arg;
+		}
+		if (strcasecmp(arg, "UF2 CONFIRM") != 0) {
+			int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
+					 "{\"ok\":false,\"err\":\"confirm_required\"}\n");
+			sync_send_json_reply(conn, 'B', SYNC_ST_FORBIDDEN, (const char *)sync_text_buf,
+					     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+			return;
+		}
+		if (flight_log_is_active() || flight_log_is_flushing()) {
+			int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
+					 "{\"ok\":false,\"err\":\"busy_rowing_or_flushing\"}\n");
+			sync_send_json_reply(conn, 'B', SYNC_ST_BUSY, (const char *)sync_text_buf,
+					     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+			return;
+		}
+		flight_log_event(FL_EV_WRN, "BLE_SYNC: BOOT UF2 requested");
+		flight_log_request_flush(false, 0u);
+		pending_boot_uf2 = true;
+		int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
+				 "{\"ok\":true,\"mode\":\"UF2\",\"delay_ms\":300}\n");
+		sync_send_json_reply(conn, 'B', SYNC_ST_OK, (const char *)sync_text_buf,
+				     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+		k_work_schedule_for_queue(&sync_wq, &sync_reboot_dwork, K_MSEC(300));
+#else
+		int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
+				 "{\"ok\":false,\"err\":\"uf2_disabled\"}\n");
+		sync_send_json_reply(conn, 'B', SYNC_ST_FORBIDDEN, (const char *)sync_text_buf,
+				     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+#endif
 		return;
 	}
 
 	int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
-			 "ERR: unknown cmd '%s' (VER|STAT|LIST|EVENTS|DUMP <id>|CLEAR <t>|HOLD|BYE)\n",
-			 cmd);
-	(void)sync_send_text_chunks(conn, (const char *)sync_text_buf, (size_t)n);
-	sync_send_done(conn, '?', 1u, 0u);
+			 "{\"ok\":false,\"err\":\"unknown_cmd\",\"cmd\":\"%s\"}\n", cmd);
+	sync_send_json_reply(conn, '?', SYNC_ST_ERR, (const char *)sync_text_buf,
+			     clamp_snprintk_len(n, sizeof(sync_text_buf)));
 }
 
 static void sync_cmd_worker(struct k_work *work)
@@ -536,14 +884,25 @@ static void sync_mtu_exchange_cb(struct bt_conn *conn, uint8_t err,
 }
 
 /* ---------- Public API & 5-State Lifecycle State Machine ---------- */
-void ble_sync_init(void)
+void ble_sync_init(const struct ble_sync_ops *ops)
 {
+	if (ops) {
+		g_ops = *ops;
+	}
 	k_work_queue_init(&sync_wq);
 	k_work_queue_start(&sync_wq, sync_wq_stack, K_THREAD_STACK_SIZEOF(sync_wq_stack),
 			   K_LOWEST_APPLICATION_THREAD_PRIO, NULL);
 	k_thread_name_set(&sync_wq.thread, "ble_sync_wq");
 	k_work_init(&sync_cmd_work, sync_cmd_worker);
+	k_work_init_delayable(&sync_reboot_dwork, sync_reboot_work_cb);
 	sync_mtu_params.func = sync_mtu_exchange_cb;
+}
+
+void ble_sync_set_idle_delay_s(uint16_t sec)
+{
+	if (sec >= 30u && sec <= 300u) {
+		sync_mode3_idle_ms = (uint32_t)sec * 1000u;
+	}
 }
 
 void ble_sync_on_conn(struct bt_conn *conn, bool connected)
@@ -572,7 +931,6 @@ void ble_sync_on_conn(struct bt_conn *conn, bool connected)
 		entry_mode = 0u;
 		rearm_after_ms = now + SYNC_REARM_COOLDOWN_MS;
 		k_spin_unlock(&sync_lock, key);
-		/* Ensure adv stays off until cooldown elapses and entry conditions hold */
 		dual_adv_sync_set_enabled(false);
 		LOG_WRN("BLE Sync DISCONNECTED");
 	}
@@ -587,7 +945,6 @@ void ble_sync_tick(const struct ble_sync_tick_ctx *ctx)
 	atomic_set(&flag_rower_busy, ctx->rower_conn_busy ? 1 : 0);
 	atomic_set(&flag_rower_sub, ctx->rower_sub ? 1 : 0);
 
-	/* Compute desired entry mode (1=offline idle, 2=post-stop 30s, 3=no-stroke 60s) */
 	uint8_t want_mode = 0u;
 	if (!ctx->flash_busy && !ctx->rower_conn_busy && !ctx->grace_active && !ctx->wait_off) {
 		if (!ctx->rower_sub) {
@@ -604,13 +961,12 @@ void ble_sync_tick(const struct ble_sync_tick_ctx *ctx)
 			    act_age >= SYNC_MODE2_STOP_DELAY_MS) {
 				want_mode = 2u;
 			} else if (!ctx->stop_since_act && idle_ref != 0u &&
-				   act_age >= SYNC_MODE3_IDLE_DELAY_MS) {
+				   act_age >= sync_mode3_idle_ms) {
 				want_mode = 3u;
 			}
 		}
 	}
 
-	/* Consume fast-path HOLD / BYE requests */
 	bool got_hold = atomic_cas(&flag_hold_req, 1, 0);
 	bool got_bye  = atomic_cas(&flag_bye_req, 1, 0);
 
@@ -627,7 +983,6 @@ void ble_sync_tick(const struct ble_sync_tick_ctx *ctx)
 	uint32_t seen_act = last_seen_act_ms;
 	k_spin_unlock(&sync_lock, key);
 
-	/* Compute explicit exit trigger reason from synchronized snapshot */
 	uint8_t exit_reason = SYNC_EXIT_NONE;
 	bool new_start = (ctx->last_start_ms != 0u && ctx->last_start_ms != seen_start);
 	bool new_act   = (ctx->last_activity_ms != 0u && ctx->last_activity_ms != seen_act &&
@@ -664,14 +1019,13 @@ void ble_sync_tick(const struct ble_sync_tick_ctx *ctx)
 				dual_adv_sync_set_enabled(true);
 				LOG_WRN("BLE Sync ADV ON (mode=%u: %s)", want_mode,
 					want_mode == 1u ? "offline-idle" :
-					(want_mode == 2u ? "post-stop-30s" : "no-stroke-60s"));
+					(want_mode == 2u ? "post-stop-30s" : "no-stroke-idle"));
 			}
 		}
 		break;
 
 	case SYNC_STATE_ADV:
 		if (want_mode == 0u || exit_reason != SYNC_EXIT_NONE) {
-			/* Not connected -> 0ms instant stop (CAS prevents clobbering concurrent connect) */
 			bool exited = false;
 			k_spinlock_key_t k = k_spin_lock(&sync_lock);
 			if (cur_state == SYNC_STATE_ADV) {
@@ -807,7 +1161,6 @@ void ble_sync_tick(const struct ble_sync_tick_ctx *ctx)
 					(unsigned)((now - h_start) / 1000u));
 			}
 		} else if (got_hold) {
-			/* Client explicitly renewed hold */
 			bool renewed = false;
 			k_spinlock_key_t k = k_spin_lock(&sync_lock);
 			if (cur_state == SYNC_STATE_HELD) {
