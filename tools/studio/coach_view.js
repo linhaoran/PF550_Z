@@ -41,6 +41,15 @@
         ['density', '游休密度', '#a78bfa'],
       ],
     },
+    other: {
+      icon: '🏅', name: '其他', tag: 'other', color: '#fb923c',
+      subscores: [
+        ['zone_control', '心率区间', '#34d399'],
+        ['duration_volume', '时长消耗', '#fb923c'],
+        ['hr_stability', '心率稳定', '#38bdf8'],
+        ['recovery_fit', '恢复适配', '#a78bfa'],
+      ],
+    },
     overall: {
       icon: '🧭', name: '综合复盘', tag: 'overall', color: '#a78bfa',
       subscores: [
@@ -118,7 +127,7 @@
   }
 
   function updateSportCounts() {
-    const counts = { all: S.reports.length, rowing: 0, cycling: 0, running: 0, swimming: 0, overall: 0 };
+    const counts = { all: S.reports.length, rowing: 0, cycling: 0, running: 0, swimming: 0, other: 0, overall: 0 };
     for (const r of S.reports) {
       const sp = getSport(r);
       counts[sp] = (counts[sp] || 0) + 1;
@@ -128,6 +137,7 @@
     $('cntSportCycling').textContent = counts.cycling;
     $('cntSportRunning').textContent = counts.running;
     $('cntSportSwimming').textContent = counts.swimming;
+    if ($('cntSportOther')) $('cntSportOther').textContent = counts.other;
     $('cntSportOverall').textContent = counts.overall;
 
     document.querySelectorAll('#sportFilterBar .sport-chip').forEach(btn => {
@@ -161,6 +171,14 @@
               <span>${s.avg_pace_str || '—'}/100m</span>
               ${s.avg_swolf ? `<span>SWOLF ${s.avg_swolf}</span>` : ''}
               ${m.swim_rest_density_pct ? `<span>密度 ${m.swim_rest_density_pct}%</span>` : ''}`;
+    }
+    if (sp === 'other') {
+      const sub = s.activity_subtype || m.activity_subtype || '其他运动';
+      const dist = (s.distance_m || 0) >= 200 ? `<span><b>${s.distance_km ?? ((s.distance_m || 0) / 1000).toFixed(2)}km</b></span>` : '';
+      return `<span><b>${sub.split(' ')[0]}</b> (${s.duration_str || '—'})</span>
+              ${dist}
+              ${s.avg_hr ? `<span>HR ${s.avg_hr}</span>` : ''}
+              ${s.calories ? `<span>${s.calories}kcal</span>` : ''}`;
     }
     return `<span><b>${s.window_days || 14}天</b> • ${s.total_sessions || 0}场</span>
             <span>${s.total_hours || 0}h</span>
@@ -286,6 +304,18 @@
         ['平均 / 峰值心率', s.avg_hr ? `${s.avg_hr} / ${s.max_hr || '—'} bpm` : '未测心率', `负荷 ${fmtVal(s.training_load)} • ${fmtVal(s.calories, ' kcal')}`, 'var(--coral)'],
       ];
     }
+    if (sp === 'other') {
+      return [
+        ['运动类型 / 时长', s.activity_subtype || m.activity_subtype || '其他运动', `有效时长 ${s.duration_str || '—'} • ${m.raw_type || 'Other'}`, 'var(--text)'],
+        ['距离 / 爬升', (s.distance_m || 0) >= 100 ? `${s.distance_km ?? 0} km` : '室内无距', `爬升 ${fmtVal(m.elevation_gain_m, ' m')}`, 'var(--accent)'],
+        ['平均速度 / 配速', m.avg_speed_kmh ? `${m.avg_speed_kmh} km/h` : '—', m.avg_pace_str && m.avg_pace_str !== '—' ? `配速 ${m.avg_pace_str} /km` : '室内器械/力量类', 'var(--text)'],
+        ['平均 / 峰值心率', s.avg_hr ? `${s.avg_hr} / ${s.max_hr || '—'} bpm` : '无心率', `后半程漂移 ${m.hr_drift_pct !== null && m.hr_drift_pct !== undefined ? (m.hr_drift_pct > 0 ? '+' : '') + m.hr_drift_pct + '%' : '—'}`, 'var(--coral)'],
+        ['Z1–Z2 低强占比', fmtVal(m.aerobic_z12_pct, '%'), '主动恢复/减脂有氧区间占比', 'var(--emerald)'],
+        ['消耗热量 / 燃脂速率', fmtVal(s.calories, ' kcal'), `均耗 ${fmtVal(m.kcal_per_min, ' kcal/min')}`, 'var(--amber)'],
+        ['步频/踏频 / 功率', fmtVal(m.avg_cadence, ' spm/rpm'), m.avg_watts ? `平均功率 ${m.avg_watts} W` : '无功率传感器', 'var(--violet)'],
+        ['训练负荷 Load', fmtVal(s.training_load), '纳入跨项疲劳池统计', 'var(--accent)'],
+      ];
+    }
     // overall
     return [
       ['统计周期 / 活跃天数', `${s.window_days || 14} 天`, `活跃 ${s.active_days || 0} 天 • 共 ${s.total_sessions || 0} 场训练`, 'var(--text)'],
@@ -366,6 +396,20 @@
         </tr>`).join('') : '<tr><td colspan="9" class="muted" style="text-align:center;">本场无分趟/分组明细</td></tr>';
       return;
     }
+    if (sp === 'other') {
+      $('splitCardTitle').textContent = '分段 / 分时段心率与输出明细';
+      head.innerHTML = '<tr><th>分段</th><th>距离</th><th>时长</th><th>速度 / 配速</th><th>功率</th><th>均心率</th><th>步频/踏频</th><th>爬升</th></tr>';
+      body.innerHTML = splits.length ? splits.map(x => `
+        <tr>
+          <td><b>${x.label}</b></td><td>${x.distance_km ? x.distance_km + ' km' : '—'}</td><td>${x.duration_str || '—'}</td>
+          <td style="color:var(--accent);font-weight:700;">${x.avg_speed_kmh ? x.avg_speed_kmh + ' km/h' : (x.pace_str || '—')}</td>
+          <td>${fmtVal(x.avg_watts, ' W')}</td>
+          <td style="color:var(--coral);">${fmtVal(x.avg_hr)}</td>
+          <td style="color:var(--amber);">${fmtVal(x.avg_cadence)}</td>
+          <td>${fmtVal(x.elevation_gain_m, ' m')}</td>
+        </tr>`).join('') : '<tr><td colspan="8" class="muted" style="text-align:center;">本场无分段明细</td></tr>';
+      return;
+    }
     // overall
     $('splitCardTitle').textContent = '周期跨项目训练结构分布';
     head.innerHTML = '<tr><th>运动项目</th><th>场次</th><th>累计时长</th><th>时长占比</th><th>累计距离</th><th>训练负荷</th><th>平均心率</th><th>消耗热量</th></tr>';
@@ -439,6 +483,23 @@
         ['有效游进密度', m.swim_rest_density_pct || 0, '#22d3ee', `${m.swim_rest_density_pct || 0}%`],
         ['池边休息占比', Math.max(0, +(100 - (m.swim_rest_density_pct || 100)).toFixed(1)), '#fbbf24', `${Math.max(0, +(100 - (m.swim_rest_density_pct || 100)).toFixed(1))}%`],
       ]);
+    } else if (sp === 'other') {
+      $('sportDiagTitle').textContent = `🏅 ${m.activity_subtype || '其他运动'}心率区间与消耗诊断`;
+      $('sportDiagBadge').textContent = m.raw_type || r.data_source || 'Other';
+      const hz = m.hr_zone_pcts || [];
+      const zCols = ['#94a3b8', '#34d399', '#fbbf24', '#fb923c', '#fb7185'];
+      const zNames = ['Z1 主动恢复', 'Z2 燃脂有氧', 'Z3 节奏区', 'Z4 阈值区', 'Z5 高强度'];
+      left.innerHTML = hz.length
+        ? renderBars('心率区间占比分布', hz.slice(0, 5).map((v, i) => [zNames[i] || `Z${i + 1}`, v, zCols[i] || '#38bdf8', `${v}%`]))
+        : `<div class="muted">本场未返回心率区间数据。</div>`;
+      const cells = [
+        ['细分类型', m.activity_subtype || '其他运动'],
+        ['Z1–Z2 低强占比', fmtVal(m.aerobic_z12_pct, '%')],
+        ['心率前后漂移', m.hr_drift_pct !== null && m.hr_drift_pct !== undefined ? `${m.hr_drift_pct > 0 ? '+' : ''}${m.hr_drift_pct}%` : '—'],
+        ['燃脂效率', fmtVal(m.kcal_per_min, ' kcal/min')],
+      ];
+      right.innerHTML = `<div style="font-size:12px; font-weight:700; color:#cbd5e1; margin-bottom:8px;">跨项辅助训练快照</div>
+        <div class="fw-grid">${cells.map(([k, v]) => `<div class="fw-cell"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('')}</div>`;
     } else {
       // overall
       $('sportDiagTitle').textContent = '🧭 跨项强度极化、恢复状态与疲劳预警';
@@ -520,7 +581,9 @@
       $('heroFwPill').textContent = `来源: ${r.data_source || 'wellness'}`;
       $('heroFwPill').className = 'pill info';
     } else {
-      const distLbl = sp === 'swimming' ? `${s.distance_m || 0}m` : `${s.distance_km ?? ((s.distance_m || 0) / 1000).toFixed(2)}km`;
+      const distLbl = sp === 'swimming'
+        ? `${s.distance_m || 0}m`
+        : (sp === 'other' && !(s.distance_m > 100) ? (s.activity_subtype || '其他运动') : `${s.distance_km ?? ((s.distance_m || 0) / 1000).toFixed(2)}km`);
       $('heroMeta').textContent = `${r.date} ${r.time_range || ''}  •  ${distLbl} / ${s.duration_str || '—'}`;
       $('heroFwPill').textContent = `数据源: ${r.data_source || 'API'}`;
       $('heroFwPill').className = 'pill ok';
@@ -622,6 +685,7 @@
       cycling: ['骑行全程时序趋势（功率 / 心率 / 踏频 / 海拔）', '功率 W', '心率 bpm', '踏频 rpm', '海拔 m'],
       running: ['跑步全程时序趋势（配速 / 心率 / 步频 / 海拔）', '配速 /km', '心率 bpm', '步频 spm', '海拔 m'],
       swimming: ['游泳逐趟趋势（配速 /100m / 心率 / SWOLF / 划数）', '配速 /100m', '心率 bpm', 'SWOLF', '划数'],
+      other: ['其他运动时序趋势（速度/功率 / 心率 / 步频·踏频 / 海拔）', '速度/功率', '心率 bpm', '步频/踏频', '海拔 m'],
       overall: ['周期体能与恢复趋势（CTL / ATL / HRV / 日训练负荷）', 'CTL 体能', 'ATL 疲劳', 'HRV ms', '日负荷'],
     }[sp];
     $('progChartTitle').textContent = cfg[0];
@@ -763,6 +827,11 @@
       s1 = series.map(d => d.pace_100m); s2 = series.map(d => d.hr); s3 = series.map(d => d.swolf); s4 = series.map(d => d.strokes);
       invert1 = true;
       leftFmt = v => S.fmtPace(v);
+    } else if (sp === 'other') {
+      const hasW = series.some(d => d.w > 0);
+      s1 = hasW ? series.map(d => d.w) : series.map(d => d.spd);
+      s2 = series.map(d => d.hr); s3 = series.map(d => d.cad); s4 = series.map(d => d.elev);
+      leftFmt = hasW ? (v => `${Math.round(v)}W`) : (v => `${v.toFixed(1)}`);
     } else {
       // overall
       s1 = series.map(d => d.ctl); s2 = series.map(d => d.atl); s3 = series.map(d => d.hrv); s4 = series.map(d => d.load);
@@ -837,6 +906,13 @@
       if (d.swolf) parts.push(`SWOLF ${d.swolf}`);
       if (d.strokes) parts.push(`${d.strokes}划`);
       if (d.hr) parts.push(`HR ${d.hr}`);
+    } else if (g.sport === 'other') {
+      parts.push(`${d.t_min}min` + (d.d_km !== null && d.d_km > 0 ? ` (${d.d_km}km)` : ''));
+      if (d.w) parts.push(`${d.w}W`);
+      if (d.spd) parts.push(`${d.spd}km/h`);
+      if (d.hr) parts.push(`HR ${d.hr}`);
+      if (d.cad) parts.push(`频 ${d.cad}`);
+      if (d.elev !== null) parts.push(`海拔 ${d.elev}m`);
     } else {
       parts.push(d.full_date || d.date);
       if (d.ctl !== null) parts.push(`CTL ${d.ctl}`);
@@ -1019,11 +1095,13 @@
           : sp === 'cycling' ? `NP ${s.normalized_power || s.avg_watts || '—'}W`
           : sp === 'running' ? `${s.avg_pace_str || '—'}/km`
           : sp === 'swimming' ? `${s.avg_pace_str || '—'}/100m`
+          : sp === 'other' ? (s.avg_watts ? `${s.avg_watts}W` : (s.avg_speed_kmh ? `${s.avg_speed_kmh}km/h` : (s.activity_subtype || '其他')))
           : `CTL ${m.ctl ?? '—'} / TSB ${m.tsb ?? '—'}`;
         const specTxt = sp === 'rowing' ? `光滑 ${b.smooth_rate_pct || 0}%`
           : sp === 'cycling' ? `VI ${m.variability_index ?? '—'} • EF ${m.ef ?? '—'}`
           : sp === 'running' ? `步频 ${m.avg_cadence_spm ?? '—'} • 脱钩 ${m.decoupling_pct ?? '—'}%`
           : sp === 'swimming' ? `SWOLF ${m.avg_swolf ?? '—'} • 密度 ${m.swim_rest_density_pct ?? '—'}%`
+          : sp === 'other' ? `${m.activity_subtype || '其他'} • Z1-2 ${m.aerobic_z12_pct ?? '—'}%`
           : `${s.total_sessions || 0}场 • HRV ${m.avg_hrv ?? '—'}`;
         return `
           <tr>
@@ -1162,7 +1240,8 @@
       cycling: '专业公路/功率骑行耐力教练（精通 NP/VI/IF/TSS/EF/Pw:Hr 脱钩与踏频管理）',
       running: '专业马拉松/耐力跑步教练（精通配速/GAP/Pa:Hr 脱钩/步频步幅/GCT 跑姿动力学）',
       swimming: '专业游泳教练（精通 /100m 配速、SWOLF、每划走距 DPS、泳姿技术与游休密度）',
-      overall: '铁人三项与全项耐力总教练（精通划船/骑行/跑步/游泳跨项负荷分配、CTL/ATL/TSB、HRV/睡眠/Body Battery 恢复管理与科学减脂）',
+      other: '专业交叉训练与体能恢复教练（精通步行/徒步、椭圆机、爬楼、力量训练与有氧减脂/主动恢复心率控制）',
+      overall: '铁人三项与全项耐力总教练（精通划船/骑行/跑步/游泳/其他跨项负荷分配、CTL/ATL/TSB、HRV/睡眠/Body Battery 恢复管理与科学减脂）',
     }[sp];
 
     const edMode = $('selGeminiEdition') ? $('selGeminiEdition').value : 'both';

@@ -23,8 +23,8 @@
   - **GitHub Pages 极简蓝牙拉取器**（https://linhaoran.github.io/PF550_Z/ ，由 [.github/workflows/pages.yml](.github/workflows/pages.yml) 仅发布 [tools/pf550_sync.html](tools/pf550_sync.html)，零个人隐私数据）：专职手机 Android Chrome / iOS Bluefy 近距离连接 `PF550-Sync`、CRC32 校验拉取 128KB 黑匣子、即时单桨力曲线抽查，以及配合只写上传桥 [tools/gas_log_upload.gs](tools/gas_log_upload.gs) 一键直传 Google Drive；
   - **Google Drive 私人在线 AI 教练**（[tools/gas_wellness_sync.gs](tools/gas_wellness_sync.gs) + [tools/gas_coach_ui.html](tools/gas_coach_ui.html)）：部署为 Google Apps Script Web App（`Only myself` 仅自己登录可见），跨设备随时查看全项双版本 AI 复盘报告、实时 Intervals+Garmin 体能恢复条、力曲线对比与历史趋势，本地运行 `.\tools\dev.ps1 sync-coach` 一键同步；
   - **PC 本地完整工作台**（`.\tools\dev.ps1 studio` / `lab` / `coach`）：[tools/pf550_studio.html](tools/pf550_studio.html) 完整保留力曲线深度实验室（3 模板理想基准曲线 + 串口分片体检）、硬件调试终端与离线复盘看板。
-- **五位 AGY 教练 Skill + Intervals.icu & Garmin 全景体能/恢复联动**：
-  - 内置 4 个单项教练 Skill（[rowing-coach-analysis](.agents/skills/rowing-coach-analysis/SKILL.md)、[cycling-coach-analysis](.agents/skills/cycling-coach-analysis/SKILL.md)、[running-coach-analysis](.agents/skills/running-coach-analysis/SKILL.md)、[swimming-coach-analysis](.agents/skills/swimming-coach-analysis/SKILL.md)）与 1 个跨项总教练 Skill（[endurance-overall-coach](.agents/skills/endurance-overall-coach/SKILL.md)），分别通过 `tools/rowing_analyzer.py` 与 `tools/multisport_analyzer.py`（支持 Intervals.icu + Garmin API 直连与纯标准库离线 `.fit` 解析）产出确定性指标与**常规/严肃双版本**报告，并在 `PF550_Z Studio (#coach)` 按项目一键筛选查看；
+- **六位 AGY 教练 Skill + Intervals.icu & Garmin 全景体能/恢复联动**：
+  - 内置 5 个单项/分类教练 Skill（[rowing-coach-analysis](.agents/skills/rowing-coach-analysis/SKILL.md)、[cycling-coach-analysis](.agents/skills/cycling-coach-analysis/SKILL.md)、[running-coach-analysis](.agents/skills/running-coach-analysis/SKILL.md)、[swimming-coach-analysis](.agents/skills/swimming-coach-analysis/SKILL.md)、[other-sport-coach-analysis](.agents/skills/other-sport-coach-analysis/SKILL.md) 覆盖步行/徒步/椭圆机/力量等）与 1 个跨项总教练 Skill（[endurance-overall-coach](.agents/skills/endurance-overall-coach/SKILL.md)），分别通过 `tools/rowing_analyzer.py` 与 `tools/multisport_analyzer.py` 产出确定性指标与**常规/严肃双版本**报告，在 `PF550_Z Studio (#coach)` 与私有 Google Drive 教练看板（`gas_coach_ui.html`）按项目一键筛选查看；
   - 支持接入 **Intervals.icu**（多年 `CTL/ATL/TSB` + 跨项运动）与 **Garmin 官方个人 API**（Body Battery、睡眠分期、HRV 状态、压力），提供本地多年初始化回溯（`wellness-init`）及 **Google Apps Script 24/7 云端定时同步**（[tools/gas_wellness_sync.gs](tools/gas_wellness_sync.gs)）。
 
 ---
@@ -48,7 +48,7 @@
 | `boards/` | `nice!nano v2` DTS/分区覆盖（保留 UF2 + S340 6.1.1，App 基址 `0x00031000`）、`log_coach.conf`、`log_debug.conf`、`boards.json` |
 | [tools/](tools/README.md) | `dev.ps1`、`pf550_sync.html`（GitHub Pages 极简蓝牙拉取器）、`pf550_studio.html`（本地完整工作台）、`gas_wellness_sync.gs` + `gas_coach_ui.html`（Google Drive 私人在线教练）、`gas_log_upload.gs`（只写上传桥）、`pull_board.py`、`rowing_analyzer.py`、`multisport_analyzer.py`、`sync_wellness.py`、`init_wellness_history.py`、`serial_monitor.py`、`ble_verify.py`、`test_protocols.py` |
 | [.github/workflows/pages.yml](.github/workflows/pages.yml) | GitHub Actions 自动部署极简 nRF52840 蓝牙日志拉取器 `pf550_sync.html` 至 GitHub Pages（仅 `main` 触发，不含个人报告） |
-| `.agents/skills/*-coach*` | 5 个 AGY 教练 Skill：划船 / 骑行 / 跑步 / 游泳专项教练 + 跨项综合耐力总教练（全员双版本点评 + 多源恢复融合） |
+| `.agents/skills/*-coach*` | 6 个 AGY 教练 Skill：划船 / 骑行 / 跑步 / 游泳 / 其他（步行·椭圆机·力量等）+ 跨项综合耐力总教练（全员双版本点评 + 多源恢复融合） |
 | [USER_MANUAL.md](USER_MANUAL.md) | **完整操作手册**（刷机、双板/双 Profile、连接、排障、GitHub Pages 手机抓取、Intervals+Garmin 云端同步与 AI 复盘） |
 | [AGENTS.md](AGENTS.md) | Agent 协作、硬件安全红线与文档同步规范 |
 
@@ -70,10 +70,10 @@
 .\tools\dev.ps1 pull -Ble [-Events 50] [-AutoHold] # 无线蓝牙拉取 PF550-Sync 128KB 黑匣子并更新看板
 .\tools\dev.ps1 wellness-init [-Years 5]           # 首次回溯 Intervals.icu + Garmin 多年历史并生成个人基线
 .\tools\dev.ps1 wellness [-Days 14]                # 日常刷新近 14 天跨项负荷/睡眠/HRV/Body Battery
-.\tools\dev.ps1 sport-list [-Sport all|cycling|running|swimming] [-Days 30]
-                                                   # 查看近期骑行/跑步/游泳/划船活动列表
-.\tools\dev.ps1 sport-extract -Sport cycling|running|swimming [-Latest | -FitFile x.fit]
-                                                   # 提取骑行/跑步/游泳确定性量化报告并更新看板
+.\tools\dev.ps1 sport-list [-Sport all|cycling|running|swimming|other] [-Days 30]
+                                                   # 查看近期骑行/跑步/游泳/划船/其他运动活动列表
+.\tools\dev.ps1 sport-extract -Sport cycling|running|swimming|other [-Latest | -FitFile x.fit]
+                                                   # 提取骑行/跑步/游泳/其他运动确定性量化报告并更新看板
 .\tools\dev.ps1 sport-overall [-Days 14]           # 生成跨项耐力与恢复全景周期复盘
 
 # --- 串口监视与自动化测试 ---

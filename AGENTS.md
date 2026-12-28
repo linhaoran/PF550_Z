@@ -52,7 +52,7 @@ This file defines mandatory project-level rules for AI coding agents working in 
 - Raw rowing exports are archived in `G:\我的云端硬盘\中转\划船机\` (or `logs/pulled/` for local board pulls); Cycling, Running, and Swimming pull directly from Intervals.icu + Garmin Personal API (or local `.fit` files) via `tools/multisport_analyzer.py`.
 - Multi-source training & recovery context (Intervals.icu `CTL/ATL/TSB` + Garmin official Personal API `Body Battery` / sleep stages / HRV / RHR / NEAT steps) lives in `G:\我的云端硬盘\中转\划船机\wellness\` (24/7 cloud-updated via `tools/gas_wellness_sync.gs`) or local `logs/wellness_context.json` + `logs/wellness_baseline.json` (via `.\tools\dev.ps1 wellness` / `wellness-init`). Always read whichever copy is fresher when analyzing workouts.
 - Follow the workspace coach skills in `.agents/skills/`:
-  - Single-sport specialists: `rowing-coach-analysis`, `cycling-coach-analysis`, `running-coach-analysis`, `swimming-coach-analysis`;
+  - Single-sport / cross-training specialists: `rowing-coach-analysis`, `cycling-coach-analysis`, `running-coach-analysis`, `swimming-coach-analysis`, `other-sport-coach-analysis` (walking, hiking, elliptical, strength, etc.);
   - Holistic cross-sport head coach: `endurance-overall-coach`;
-  - Always compute deterministic metrics via `tools/rowing_analyzer.py` (rowing) or `tools/multisport_analyzer.py` (cycling/running/swimming/overall) — never hand-calculate splits, NP/VI, decoupling, SWOLF, or TSB rollups;
+  - Always compute deterministic metrics via `tools/rowing_analyzer.py` (rowing) or `tools/multisport_analyzer.py` (cycling/running/swimming/other/overall) — never hand-calculate splits, NP/VI, decoupling, SWOLF, or TSB rollups;
   - Always synthesize **dual-edition** reports (`ai_coach_editions.standard` + `ai_coach_editions.strict`) and merge via `merge-ai`, rebuilding `tools/coach_reports/reports_index.json` + `tools/coach_reports/reports_bundle.js`.

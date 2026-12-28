@@ -15,7 +15,7 @@ description: >-
 # Holistic Multi-Sport Endurance Head Coach Workflow (Dual-Edition: Standard + Strict)
 
 ## Purpose & Role
-While the four specialist skills (`rowing-coach-analysis`, `cycling-coach-analysis`, `running-coach-analysis`, `swimming-coach-analysis`) audit single-session biomechanics and pacing, **this Head Coach skill synthesizes the entire athlete picture** across all sports + physiological recovery:
+While the five specialist skills (`rowing-coach-analysis`, `cycling-coach-analysis`, `running-coach-analysis`, `swimming-coach-analysis`, `other-sport-coach-analysis`) audit single-session biomechanics and pacing, **this Head Coach skill synthesizes the entire athlete picture** across all sports + physiological recovery:
 - Cross-sport training volume & load distribution (划船 / 骑行 / 跑步 / 游泳 / 力量 / 步行)
 - Fitness-Fatigue balance (`CTL`, `ATL`, `TSB`, `ramp_rate`, 14d/30d CTL delta)
 - Autonomic recovery vs personal 90d/365d baselines (`RHR`, `HRV`, sleep duration & Deep/REM ratio, Garmin `Body Battery`, NEAT steps)

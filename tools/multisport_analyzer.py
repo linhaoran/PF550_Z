@@ -67,6 +67,7 @@ SPORT_LABELS = {
     "cycling": "骑行 Cycling",
     "running": "跑步 Running",
     "swimming": "游泳 Swimming",
+    "other": "其他运动 Other",
     "overall": "综合复盘 Overall",
 }
 
@@ -75,6 +76,7 @@ SPORT_PREFIX = {
     "cycling": "CYC",
     "running": "RUN",
     "swimming": "SWIM",
+    "other": "OTH",
     "overall": "ALL",
 }
 
@@ -137,11 +139,28 @@ def classify_sport(raw_type: Any) -> str:
         return "swimming"
     if any(k in s for k in ("row", "erg", "kayak", "canoe")):
         return "rowing"
-    if any(k in s for k in ("strength", "weight", "hiit", "crossfit", "gym", "workout", "core")):
-        return "strength"
-    if any(k in s for k in ("walk", "hike", "stroll")):
-        return "walking"
     return "other"
+
+
+def classify_other_subtype(raw_type: Any, name: str = "") -> str:
+    s = f"{raw_type or ''} {name or ''}".strip().lower()
+    if any(k in s for k in ("elliptical", "cross_trainer", "椭圆")):
+        return "椭圆机 Elliptical"
+    if any(k in s for k in ("hike", "hiking", "徒步", "登山", "mountaineer")):
+        return "徒步 Hike"
+    if any(k in s for k in ("walk", "stroll", "步行", "健走", "快走", "散步")):
+        return "步行 Walk"
+    if any(k in s for k in ("stair", "stepper", "floor_climb", "爬楼", "踏步")):
+        return "爬楼/踏步机 Stair"
+    if any(k in s for k in ("strength", "weight", "gym", "core", "力量", "器械", "举铁")):
+        return "力量训练 Strength"
+    if any(k in s for k in ("hiit", "crossfit", "cardio", "aerobic", "有氧", "跳绳", "jump_rope")):
+        return "有氧/HIIT Cardio"
+    if any(k in s for k in ("yoga", "pilates", "stretch", "mobility", "瑜伽", "拉伸")):
+        return "瑜伽/拉伸 Mobility"
+    if any(k in s for k in ("badminton", "tennis", "basketball", "football", "soccer", "ski", "球", "滑雪")):
+        return "球类/户外 Sport"
+    return "其他运动 Other"
 
 
 def compute_normalized_power(watts: List[float], sample_sec: float = 1.0) -> Optional[float]:
@@ -260,14 +279,15 @@ _FIT_BASE_TYPES: Dict[int, Tuple[str, int, Any]] = {
 }
 
 _FIT_SPORT_ENUM = {
-    0: "generic",
+    0: "other",
     1: "running",
     2: "cycling",
+    4: "other",   # fitness_equipment (elliptical / stair stepper / etc.)
     5: "swimming",
+    10: "other",  # training / strength
+    11: "other",  # walking
     15: "rowing",
-    17: "cycling",
-    10: "strength",
-    11: "walking",
+    17: "other",  # hiking
 }
 
 _FIT_SWIM_STROKE_ENUM = {
@@ -2031,6 +2051,232 @@ def extract_overall_report(
     }
 
 
+def _build_time_splits(
+    streams: Dict[str, List[Optional[float]]],
+    chunk_sec: float = 600.0,
+) -> List[Dict[str, Any]]:
+    time_arr = streams.get("time") or []
+    dist_arr = streams.get("distance") or []
+    w_arr = streams.get("watts") or []
+    hr_arr = streams.get("heartrate") or []
+    cad_arr = streams.get("cadence") or []
+    vel_arr = streams.get("velocity") or []
+    alt_arr = streams.get("altitude") or []
+    n = len(time_arr)
+    if n < 5:
+        return []
+    t_max = max((t for t in time_arr if t is not None), default=0.0)
+    if t_max < 120.0:
+        return []
+    step_s = 300.0 if t_max < 1200.0 else chunk_sec
+
+    splits: List[Dict[str, Any]] = []
+    cur_bucket = 1
+    seg_indices: List[int] = []
+
+    def _flush(b_idx: int, idxs: List[int]) -> None:
+        if len(idxs) < 2:
+            return
+        i0, i1 = idxs[0], idxs[-1]
+        t0, t1 = time_arr[i0] or 0.0, time_arr[i1] or 0.0
+        dt = max(1.0, t1 - t0)
+        d0 = dist_arr[i0] if (i0 < len(dist_arr) and dist_arr[i0] is not None) else 0.0
+        d1 = dist_arr[i1] if (i1 < len(dist_arr) and dist_arr[i1] is not None) else d0
+        dd = max(0.0, d1 - d0)
+        ws = [w_arr[i] for i in idxs if i < len(w_arr) and w_arr[i] is not None and w_arr[i] > 0]
+        hrs = [hr_arr[i] for i in idxs if i < len(hr_arr) and hr_arr[i] is not None and hr_arr[i] > 40]
+        cads = [cad_arr[i] for i in idxs if i < len(cad_arr) and cad_arr[i] is not None and cad_arr[i] > 0]
+        vels = [vel_arr[i] for i in idxs if i < len(vel_arr) and vel_arr[i] is not None and vel_arr[i] > 0.1]
+        alts = [alt_arr[i] for i in idxs if i < len(alt_arr) and alt_arr[i] is not None]
+        elev_g = sum(max(0.0, b - a) for a, b in zip(alts, alts[1:])) if len(alts) >= 2 else None
+        spd = dd / dt if dd > 30 else (_avg(vels) or 0.0)
+        mins = int(round(step_s / 60.0))
+        splits.append({
+            "index": b_idx,
+            "label": f"{(b_idx - 1) * mins}-{b_idx * mins}分",
+            "duration_sec": round(dt, 1),
+            "distance_m": round(dd, 1),
+            "avg_watts": round(_avg(ws), 1) if ws else None,
+            "avg_hr": round(_avg(hrs), 1) if hrs else None,
+            "max_hr": round(max(hrs), 1) if hrs else None,
+            "avg_cadence": round(_avg(cads), 1) if cads else None,
+            "avg_speed_ms": round(spd, 3) if spd > 0 else None,
+            "elevation_gain_m": round(elev_g, 1) if elev_g is not None else None,
+        })
+
+    for i in range(n):
+        t = time_arr[i]
+        if t is None:
+            continue
+        seg_indices.append(i)
+        if t >= cur_bucket * step_s:
+            _flush(cur_bucket, seg_indices)
+            cur_bucket += 1
+            seg_indices = [i]
+    if len(seg_indices) >= 5:
+        _flush(cur_bucket, seg_indices)
+    return splits
+
+
+def extract_other_report(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    """Deterministic extractor for Walking, Hiking, Elliptical, Strength, Stair Stepper, HIIT, Yoga, etc."""
+    streams = bundle.get("streams") or {}
+    hr_raw = [h for h in (streams.get("heartrate") or []) if h is not None and h > 40]
+    w_raw = [w for w in (streams.get("watts") or []) if w is not None and w > 0]
+    cad_raw = [c for c in (streams.get("cadence") or []) if c is not None and c > 10]
+    vel_raw = [v for v in (streams.get("velocity") or []) if v is not None and v > 0.1]
+    alt_raw = [a for a in (streams.get("altitude") or []) if a is not None]
+
+    dur_s = float(bundle.get("duration_sec") or 0.0)
+    if dur_s <= 0 and streams.get("time"):
+        t_clean = [t for t in streams["time"] if t is not None]
+        dur_s = (t_clean[-1] - t_clean[0]) if len(t_clean) >= 2 else 0.0
+    dist_m = float(bundle.get("distance_m") or 0.0)
+    if dist_m <= 0 and streams.get("distance"):
+        d_clean = [d for d in streams["distance"] if d is not None]
+        dist_m = d_clean[-1] if d_clean else 0.0
+
+    raw_type = str(bundle.get("raw_type") or bundle.get("type") or "Other")
+    subtype = classify_other_subtype(raw_type, str(bundle.get("name") or ""))
+
+    avg_hr = _num(bundle.get("avg_hr")) or (round(_avg(hr_raw), 1) if hr_raw else None)
+    max_hr = _num(bundle.get("max_hr")) or (round(max(hr_raw), 1) if hr_raw else None)
+    avg_w = _num(bundle.get("avg_watts")) or (round(_avg(w_raw), 1) if w_raw else None)
+    avg_cad = _num(bundle.get("avg_cadence")) or (round(_avg(cad_raw), 1) if cad_raw else None)
+
+    avg_spd_ms = _num(bundle.get("avg_speed_ms")) or (dist_m / dur_s if (dur_s > 0 and dist_m > 0) else (_avg(vel_raw) or 0.0))
+    avg_spd_kmh = round(avg_spd_ms * 3.6, 1) if avg_spd_ms and avg_spd_ms > 0 else None
+    avg_pace_s = (1000.0 / avg_spd_ms) if (avg_spd_ms and avg_spd_ms > 0.25 and dist_m >= 200) else None
+
+    elev_gain = _num(bundle.get("elevation_gain_m"))
+    if elev_gain is None and len(alt_raw) >= 2:
+        elev_gain = round(sum(max(0.0, b - a) for a, b in zip(alt_raw, alt_raw[1:])), 1)
+
+    hr_drift_pct = None
+    if len(hr_raw) >= 20:
+        mid = len(hr_raw) // 2
+        h1, h2 = _avg(hr_raw[:mid]) or 0.0, _avg(hr_raw[mid:]) or 0.0
+        if h1 > 40:
+            hr_drift_pct = round(((h2 - h1) / h1) * 100.0, 2)
+
+    hr_zone_pcts = _zone_pcts_from_secs(bundle.get("hr_zone_secs"))
+    if not hr_zone_pcts and hr_raw:
+        hr_zone_pcts = _estimate_hr_zone_pcts(hr_raw, max_hr or 185.0)
+    aerobic_z12_pct = round(hr_zone_pcts[0] + hr_zone_pcts[1], 1) if len(hr_zone_pcts) >= 2 else None
+
+    calories = _num(bundle.get("calories"))
+    kcal_per_min = round(calories / (dur_s / 60.0), 1) if (calories and dur_s > 60) else None
+    tss = _num(bundle.get("tss"))
+
+    raw_laps = bundle.get("laps") or []
+    if len(raw_laps) < 2:
+        if dist_m >= 1500 and streams.get("distance"):
+            raw_laps = _build_stream_splits(streams, 1000.0, "other")
+        elif streams.get("time"):
+            raw_laps = _build_time_splits(streams, 600.0)
+
+    splits: List[Dict[str, Any]] = []
+    for sp in raw_laps:
+        sp_spd = _num(sp.get("avg_speed_ms"))
+        sp_pace = (1000.0 / sp_spd) if (sp_spd and sp_spd > 0.25) else None
+        splits.append({
+            "label": sp.get("label") or f"段 {sp.get('index', len(splits) + 1)}",
+            "distance_km": round(float(sp.get("distance_m") or 0) / 1000.0, 2),
+            "duration_str": fmt_duration(float(sp.get("duration_sec") or 0)),
+            "pace_str": fmt_pace_unit(sp_pace),
+            "avg_speed_kmh": round(sp_spd * 3.6, 1) if sp_spd else None,
+            "avg_watts": _num(sp.get("avg_watts")),
+            "avg_hr": _num(sp.get("avg_hr")),
+            "avg_cadence": _num(sp.get("avg_cadence")),
+            "elevation_gain_m": _num(sp.get("elevation_gain_m")),
+        })
+
+    t_arr = streams.get("time") or []
+    idxs = downsample_indices(len(t_arr), 120)
+    time_series: List[Dict[str, Any]] = []
+    for i in idxs:
+        d_val = streams["distance"][i] if i < len(streams.get("distance") or []) else None
+        hr_val = streams["heartrate"][i] if i < len(streams.get("heartrate") or []) else None
+        w_val = streams["watts"][i] if i < len(streams.get("watts") or []) else None
+        c_val = streams["cadence"][i] if i < len(streams.get("cadence") or []) else None
+        v_val = streams["velocity"][i] if i < len(streams.get("velocity") or []) else None
+        a_val = streams["altitude"][i] if i < len(streams.get("altitude") or []) else None
+        time_series.append({
+            "t_min": round((t_arr[i] or 0.0) / 60.0, 1),
+            "d_km": round((d_val or 0.0) / 1000.0, 2) if d_val is not None else None,
+            "hr": round(hr_val) if hr_val is not None else None,
+            "w": round(w_val) if w_val is not None else None,
+            "cad": round(c_val) if c_val is not None else None,
+            "spd": round(v_val * 3.6, 1) if v_val is not None else None,
+            "elev": round(a_val, 1) if a_val is not None else None,
+        })
+
+    # Baseline scores for cross-training / active recovery
+    sc_zone = 85
+    if aerobic_z12_pct is not None:
+        sc_zone = int(round(_clamp(72 + aerobic_z12_pct * 0.24, 55, 96)))
+    dur_min = dur_s / 60.0
+    sc_vol = int(round(_clamp(65 + min(30.0, dur_min * 0.65), 55, 96)))
+    sc_hr = 85
+    if hr_drift_pct is not None:
+        sc_hr = int(round(_clamp(94 - max(0.0, abs(hr_drift_pct) - 3.0) * 2.2, 55, 96)))
+    sc_rec = 86 if (avg_hr is None or avg_hr <= 135) else int(round(_clamp(92 - (avg_hr - 135) * 0.8, 60, 92)))
+    overall = int(round(sc_zone * 0.28 + sc_vol * 0.24 + sc_hr * 0.24 + sc_rec * 0.24))
+
+    session_id = _make_session_id("other", bundle["date"], bundle.get("activity_id") or "")
+    return {
+        "schema_version": "2.0",
+        "sport": "other",
+        "sport_label": SPORT_LABELS["other"],
+        "session_id": session_id,
+        "date": bundle["date"],
+        "time_range": (bundle.get("start_local") or "")[11:16] or "",
+        "activity_name": bundle.get("name") or f"{subtype} {fmt_duration(dur_s)}",
+        "data_source": bundle.get("source") or "api",
+        "exported_at": datetime.now().isoformat(timespec="seconds"),
+        "summary": {
+            "activity_subtype": subtype,
+            "distance_m": int(round(dist_m)),
+            "distance_km": round(dist_m / 1000.0, 2),
+            "duration_sec": round(dur_s, 1),
+            "duration_str": fmt_duration(dur_s),
+            "calories": int(round(calories)) if calories is not None else None,
+            "avg_speed_kmh": avg_spd_kmh,
+            "avg_pace_sec_km": round(avg_pace_s, 1) if avg_pace_s else None,
+            "avg_pace_str": fmt_pace_unit(avg_pace_s),
+            "avg_watts": round(avg_w, 1) if avg_w is not None else None,
+            "avg_hr": round(avg_hr, 1) if avg_hr is not None else None,
+            "max_hr": int(round(max_hr)) if max_hr is not None else None,
+            "avg_cadence": round(avg_cad, 1) if avg_cad is not None else None,
+            "training_load": round(tss, 1) if tss is not None else None,
+        },
+        "sport_metrics": {
+            "activity_subtype": subtype,
+            "raw_type": raw_type,
+            "avg_speed_kmh": avg_spd_kmh,
+            "avg_pace_str": fmt_pace_unit(avg_pace_s),
+            "elevation_gain_m": round(elev_gain, 1) if elev_gain is not None else None,
+            "avg_watts": round(avg_w, 1) if avg_w is not None else None,
+            "avg_cadence": round(avg_cad, 1) if avg_cad is not None else None,
+            "hr_drift_pct": hr_drift_pct,
+            "aerobic_z12_pct": aerobic_z12_pct,
+            "kcal_per_min": kcal_per_min,
+            "hr_zone_pcts": hr_zone_pcts,
+        },
+        "splits": splits,
+        "time_series": time_series,
+        "scores_baseline": {
+            "overall": overall,
+            "zone_control": sc_zone,
+            "duration_volume": sc_vol,
+            "hr_stability": sc_hr,
+            "recovery_fit": sc_rec,
+        },
+        "ai_coach": None,
+        "ai_coach_editions": {},
+    }
+
+
 def extract_sport_report_from_bundle(bundle: Dict[str, Any], force_sport: Optional[str] = None) -> Dict[str, Any]:
     sp = force_sport or bundle.get("sport") or classify_sport(bundle.get("raw_type"))
     if sp == "cycling":
@@ -2039,7 +2285,9 @@ def extract_sport_report_from_bundle(bundle: Dict[str, Any], force_sport: Option
         return extract_running_report(bundle)
     if sp == "swimming":
         return extract_swimming_report(bundle)
-    raise ValueError(f"Unsupported sport '{sp}' (expected cycling, running, or swimming; rowing uses rowing_analyzer.py)")
+    if sp == "other":
+        return extract_other_report(bundle)
+    raise ValueError(f"Unsupported sport '{sp}' (expected cycling, running, swimming, or other; rowing uses rowing_analyzer.py)")
 
 
 # ============================================================================
@@ -2050,13 +2298,13 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_ls = sub.add_parser("list", help="List recent activities across Intervals.icu / Garmin")
-    p_ls.add_argument("--sport", choices=["all", "cycling", "running", "swimming", "rowing", "strength", "walking"], default="all")
+    p_ls.add_argument("--sport", choices=["all", "cycling", "running", "swimming", "rowing", "other"], default="all")
     p_ls.add_argument("--days", type=int, default=30)
     p_ls.add_argument("--source", choices=["auto", "intervals", "garmin"], default="auto")
     p_ls.add_argument("--json", action="store_true", help="Output machine-readable JSON")
 
-    p_ex = sub.add_parser("extract", help="Extract deterministic metrics for a cycling/running/swimming workout")
-    p_ex.add_argument("--sport", choices=["auto", "cycling", "running", "swimming"], default="auto")
+    p_ex = sub.add_parser("extract", help="Extract deterministic metrics for a cycling/running/swimming/other workout")
+    p_ex.add_argument("--sport", choices=["auto", "cycling", "running", "swimming", "other"], default="auto")
     p_ex.add_argument("--source", choices=["auto", "intervals", "garmin"], default="auto")
     p_ex.add_argument("--activity-id", default="", help="Specific Intervals.icu (e.g. i123456) or Garmin activity ID")
     p_ex.add_argument("--latest", action="store_true", help="Automatically select the latest matching activity")
@@ -2115,7 +2363,7 @@ def main() -> int:
                 if not args.latest:
                     ap.error("Provide --fit <file>, --activity-id <id>, or --latest")
                 if args.sport == "auto":
-                    ap.error("--latest requires --sport cycling|running|swimming")
+                    ap.error("--latest requires --sport cycling|running|swimming|other")
                 acts = list_recent_activities(secrets, sport_filter=args.sport, days=args.days, source=src)
                 if not acts:
                     print(f"[ERR] No recent {args.sport} activity found in last {args.days} days.", file=sys.stderr)

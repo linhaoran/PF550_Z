@@ -352,6 +352,7 @@
   <button class="sport-chip" data-sport="cycling">🚴 骑行 (<span id="cntCycling">0</span>)</button>
   <button class="sport-chip" data-sport="running">🏃 跑步 (<span id="cntRunning">0</span>)</button>
   <button class="sport-chip" data-sport="swimming">🏊 游泳 (<span id="cntSwimming">0</span>)</button>
+  <button class="sport-chip" data-sport="other">🏅 其他 (<span id="cntOther">0</span>)</button>
   <button class="sport-chip" data-sport="overall">🧭 综合复盘 (<span id="cntOverall">0</span>)</button>
 </div>
 
@@ -496,6 +497,7 @@
     cycling:  { icon: '🚴', name: '骑行', subscores: [['power_discipline', '配功 VI', '#fbbf24'], ['aerobic_efficiency', '有氧 EF', '#34d399'], ['cadence_control', '踏频', '#38bdf8'], ['pacing', '节奏', '#a78bfa']] },
     running:  { icon: '🏃', name: '跑步', subscores: [['pacing', '配速', '#38bdf8'], ['aerobic_efficiency', 'Pa:Hr', '#34d399'], ['cadence_form', '跑姿', '#fbbf24'], ['zone_discipline', '心率', '#a78bfa']] },
     swimming: { icon: '🏊', name: '游泳', subscores: [['efficiency', 'SWOLF', '#22d3ee'], ['pacing', '衰减', '#38bdf8'], ['stroke_stability', '划水', '#34d399'], ['density', '游休', '#a78bfa']] },
+    other:    { icon: '🏅', name: '其他', subscores: [['zone_control', '区间', '#34d399'], ['duration_volume', '时长', '#fb923c'], ['hr_stability', '心率', '#38bdf8'], ['recovery_fit', '恢复', '#a78bfa']] },
     overall:  { icon: '🧭', name: '综合复盘', subscores: [['load_balance', '负荷', '#38bdf8'], ['recovery', '恢复', '#34d399'], ['polarization', '极化', '#fbbf24'], ['consistency', '节律', '#a78bfa']] },
   };
 
@@ -609,13 +611,14 @@
   }
 
   function renderSidebar() {
-    const cnt = { all: st.reports.length, rowing: 0, cycling: 0, running: 0, swimming: 0, overall: 0 };
+    const cnt = { all: st.reports.length, rowing: 0, cycling: 0, running: 0, swimming: 0, other: 0, overall: 0 };
     st.reports.forEach(r => { cnt[getSport(r)]++; });
     $('cntAll').textContent = cnt.all;
     $('cntRowing').textContent = cnt.rowing;
     $('cntCycling').textContent = cnt.cycling;
     $('cntRunning').textContent = cnt.running;
     $('cntSwimming').textContent = cnt.swimming;
+    if ($('cntOther')) $('cntOther').textContent = cnt.other;
     $('cntOverall').textContent = cnt.overall;
     document.querySelectorAll('.sport-chip').forEach(b => b.classList.toggle('active', b.dataset.sport === st.sportFilter));
 
@@ -635,7 +638,9 @@
         ? `${s.distance_m || 0}m · ${s.avg_watts || 0}W · 光滑 ${(r.biomechanics && r.biomechanics.smooth_rate_pct) || 0}%`
         : sp === 'overall'
           ? `${s.window_days || 14}天 · ${s.total_sessions || 0}场 · ${s.total_hours || 0}h`
-          : `${s.distance_km ? s.distance_km + 'km' : (s.distance_m || 0) + 'm'} · ${s.duration_str || '—'} · ${s.avg_pace_str || (s.avg_watts ? s.avg_watts + 'W' : '')}`;
+          : sp === 'other'
+            ? `${(s.activity_subtype || '其他').split(' ')[0]} · ${s.duration_str || '—'}${s.distance_km ? ' · ' + s.distance_km + 'km' : ''}${s.avg_hr ? ' · HR ' + s.avg_hr : ''}`
+            : `${s.distance_km ? s.distance_km + 'km' : (s.distance_m || 0) + 'm'} · ${s.duration_str || '—'} · ${s.avg_pace_str || (s.avg_watts ? s.avg_watts + 'W' : '')}`;
       const edTag = res.hasStd && res.hasStrict ? '双版' : (res.hasStrict ? '严肃版' : (res.hasStd ? '常规版' : '量化'));
       return `<div class="sess-item ${r.session_id === st.selectedId ? 'active' : ''}" data-id="${esc(r.session_id)}">
         <div class="sess-top">
@@ -692,6 +697,14 @@
         ['游休密度 / DPS', fmtVal(m.swim_rest_density_pct, '%'), `DPS ${fmtVal(m.dps_m, ' m/划')}`, 'var(--amber)'],
       ];
     }
+    if (sp === 'other') {
+      return [
+        ['项目 / 时长', s.activity_subtype || m.activity_subtype || '其他运动', `${s.duration_str || '—'}${s.distance_km ? ' · ' + s.distance_km + 'km' : ''}`, 'var(--text)'],
+        ['心率 / 漂移', s.avg_hr ? `${s.avg_hr}/${s.max_hr || '—'} bpm` : '—', `漂移 ${fmtVal(m.hr_drift_pct, '%')}`, 'var(--coral)'],
+        ['Z1–Z2 占比', fmtVal(m.aerobic_z12_pct, '%'), `负荷 ${fmtVal(s.training_load)} · 爬升 ${fmtVal(m.elevation_gain_m, 'm')}`, 'var(--emerald)'],
+        ['消耗 / 速度·功率', fmtVal(s.calories, ' kcal'), s.avg_watts ? `${s.avg_watts}W` : (m.avg_speed_kmh ? `${m.avg_speed_kmh}km/h · ${fmtVal(m.kcal_per_min, 'kcal/m')}` : fmtVal(m.kcal_per_min, ' kcal/min')), 'var(--amber)'],
+      ];
+    }
     return [
       ['统计周期', `${s.window_days || 14} 天`, `${s.total_sessions || 0} 场 · ${s.total_hours || 0} h`, 'var(--text)'],
       ['CTL / ATL / TSB', `${fmtVal(m.ctl)} / ${fmtVal(m.atl)}`, `TSB ${fmtVal(m.tsb)}`, 'var(--accent)'],
@@ -742,7 +755,7 @@
     const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
     const sx = i => pad.l + (i / (series.length - 1)) * pw;
 
-    const getV1 = d => sp === 'rowing' ? d.w : (sp === 'cycling' ? d.w : (sp === 'running' ? d.pace_s : (sp === 'swimming' ? d.pace_100m : d.ctl)));
+    const getV1 = d => sp === 'rowing' ? d.w : (sp === 'cycling' ? d.w : (sp === 'running' ? d.pace_s : (sp === 'swimming' ? d.pace_100m : (sp === 'other' ? (d.w || d.spd || d.cad) : d.ctl))));
     const getV2 = d => sp === 'overall' ? d.atl : d.hr;
     const invert1 = (sp === 'running' || sp === 'swimming');
 
@@ -1005,10 +1018,65 @@
     else renderTrends();
   }
 
-  function loadBootstrap() {
-    $('syncTimeBadge').textContent = '加载中...';
+  const CACHE_KEY = 'pf550_gas_coach_cache_v1';
+
+  function hydrateFromCache() {
+    try {
+      const raw = localStorage.getItem(CACHE_KEY);
+      if (!raw) return false;
+      const data = JSON.parse(raw);
+      if (!data || !Array.isArray(data.reports) || !data.reports.length) return false;
+      st.reports = data.reports;
+      st.rawLogs = data.raw_logs || [];
+      st.wellness = data.wellness_context || null;
+      st.hasGeminiKey = !!data.has_gemini_key;
+      renderAll();
+      $('syncTimeBadge').textContent = '⚡ 缓存秒开 · 同步中...';
+      $('syncTimeBadge').className = 'pill info';
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function saveCache(data) {
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify({
+        loaded_at: data.loaded_at,
+        has_gemini_key: data.has_gemini_key,
+        wellness_context: data.wellness_context,
+        raw_logs: data.raw_logs,
+        reports: data.reports,
+      }));
+    } catch {
+      // If full payload exceeds browser storage quota, cache a slim copy (latest 20 reports without dense series)
+      try {
+        const slim = (data.reports || []).slice(0, 20).map(r => {
+          const copy = Object.assign({}, r);
+          delete copy.stroke_series;
+          return copy;
+        });
+        localStorage.setItem(CACHE_KEY, JSON.stringify({
+          loaded_at: data.loaded_at,
+          has_gemini_key: data.has_gemini_key,
+          wellness_context: data.wellness_context,
+          raw_logs: data.raw_logs,
+          reports: slim,
+        }));
+      } catch {}
+    }
+  }
+
+  function loadBootstrap(isManual) {
+    const hadCache = !isManual && hydrateFromCache();
+    if (!hadCache) {
+      $('syncTimeBadge').textContent = '同步中...';
+      $('syncTimeBadge').className = 'pill';
+    }
     if (typeof google === 'undefined' || !google.script || !google.script.run) {
-      $('emptyState').innerHTML = '<div class="loading-box">本页面需通过 Google Apps Script Web App 打开（<code>doGet()</code>）。本地电脑请直接使用 <code>.\\tools\\dev.ps1 coach</code>。</div>';
+      if (!hadCache) {
+        $('emptyState').innerHTML = '<div class="loading-box">本页面需通过 Google Apps Script Web App 打开（<code>doGet()</code>）。本地电脑请直接使用 <code>.\\tools\\dev.ps1 coach</code>。</div>';
+      }
       return;
     }
     google.script.run
@@ -1017,14 +1085,20 @@
         st.rawLogs = data.raw_logs || [];
         st.wellness = data.wellness_context || null;
         st.hasGeminiKey = !!data.has_gemini_key;
-        $('syncTimeBadge').textContent = `已同步 ${String(data.loaded_at || '').slice(11, 16)}`;
+        saveCache(data);
+        const msTxt = data.load_ms ? ` · ${(data.load_ms / 1000).toFixed(1)}s` : '';
+        $('syncTimeBadge').textContent = `已同步 ${String(data.loaded_at || '').slice(11, 16)}${msTxt}`;
         $('syncTimeBadge').className = 'pill ok';
         renderAll();
       })
       .withFailureHandler(err => {
-        $('syncTimeBadge').textContent = '加载失败';
-        $('syncTimeBadge').className = 'pill err';
-        $('emptyState').innerHTML = `<div class="loading-box" style="color:#fda4af;">加载 Drive 报告失败：${esc(err && err.message ? err.message : err)}</div>`;
+        $('syncTimeBadge').textContent = hadCache ? '离线缓存（同步失败）' : '加载失败';
+        $('syncTimeBadge').className = 'pill ' + (hadCache ? 'warn' : 'err');
+        if (!hadCache) {
+          $('emptyState').innerHTML = `<div class="loading-box" style="color:#fda4af;">加载 Drive 报告失败：${esc(err && err.message ? err.message : err)}</div>`;
+        } else {
+          showToast(`后台同步失败：${err && err.message ? err.message : err}`, 3500);
+        }
       })
       .getCoachBootstrap();
   }
@@ -1035,7 +1109,7 @@
   });
   $('btnViewSession').onclick = () => { st.view = 'session'; renderAll(); };
   $('btnViewTrends').onclick = () => { st.view = 'trends'; renderAll(); };
-  $('btnReload').onclick = loadBootstrap;
+  $('btnReload').onclick = () => loadBootstrap(true);
 
   $('btnEdStd').onclick = () => {
     st.edition = 'standard';
@@ -1089,6 +1163,7 @@
       .withSuccessHandler(res => {
         const idx = st.reports.findIndex(x => x.session_id === res.report.session_id);
         if (idx >= 0) st.reports[idx] = res.report;
+        saveCache({ loaded_at: new Date().toISOString(), has_gemini_key: st.hasGeminiKey, wellness_context: st.wellness, raw_logs: st.rawLogs, reports: st.reports });
         renderAll();
         showToast('云端 Gemini 双版本点评已生成并写回 Google Drive');
         btn.disabled = false; btn.textContent = '⚡ 云端 Gemini 补充点评';

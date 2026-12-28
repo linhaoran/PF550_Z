@@ -723,6 +723,25 @@ function findFolderPath_(pathStr) {
   return cur;
 }
 
+function findFolderCached_(pathStr) {
+  const key = 'pf_dir_' + String(pathStr || '').trim();
+  const cache = CacheService.getUserCache();
+  try {
+    const cachedId = cache.get(key);
+    if (cachedId) {
+      const f = DriveApp.getFolderById(cachedId);
+      if (f && !f.isTrashed()) return f;
+    }
+  } catch (e) {
+    // Cache miss or folder moved/deleted -> fall back to path walk
+  }
+  const folder = findFolderPath_(pathStr);
+  if (folder) {
+    try { cache.put(key, folder.getId(), 21600); } catch (e) {}
+  }
+  return folder;
+}
+
 function readJsonFileIfPresent_(folder, fileName) {
   if (!folder) return null;
   const it = folder.getFilesByName(fileName);
@@ -737,42 +756,85 @@ function readJsonFileIfPresent_(folder, fileName) {
 
 /**
  * Frontend RPC: load all private coach reports + wellness readiness + recent raw logs from Google Drive.
+ * Fast path: reads compact `reports_bundle.json` in 1 Drive RPC and only fetches individual `report_*.json`
+ * files that are newer than or missing from the bundle.
  */
 function getCoachBootstrap() {
+  const t0 = Date.now();
   const props = PropertiesService.getScriptProperties();
   const tz = Session.getScriptTimeZone() || DEFAULT_TZ;
   const dirs = getCoachFolders_();
 
-  const wellnessFolder = findFolderPath_(dirs.wellnessPath);
-  const reportsFolder = findFolderPath_(dirs.reportsPath);
-  const rootFolder = findFolderPath_(dirs.rootPath);
+  const wellnessFolder = findFolderCached_(dirs.wellnessPath);
+  const reportsFolder = findFolderCached_(dirs.reportsPath);
+  const rootFolder = findFolderCached_(dirs.rootPath);
 
   const wellnessContext = readJsonFileIfPresent_(wellnessFolder, 'wellness_context.json');
-  const wellnessBaseline = readJsonFileIfPresent_(wellnessFolder, 'wellness_baseline.json');
 
-  const reports = [];
+  const maxBootstrapReports = 60;
+  let reports = [];
+  let loadMode = 'scan';
+
   if (reportsFolder) {
+    let bundleFile = null;
+    const reportFiles = [];
     const it = reportsFolder.getFiles();
     while (it.hasNext()) {
       const f = it.next();
       const name = f.getName();
-      if (!/^report_.*\.json$/i.test(name)) continue;
-      try {
-        const rep = JSON.parse(f.getBlob().getDataAsString('UTF-8'));
-        if (rep && typeof rep === 'object') {
-          rep._drive_file = name;
-          reports.push(rep);
-        }
-      } catch (e) {
-        // skip malformed file
+      if (name === 'reports_bundle.json') {
+        bundleFile = f;
+      } else if (/^report_.*\.json$/i.test(name)) {
+        reportFiles.push({ file: f, name: name, mtime: f.getLastUpdated().getTime() });
       }
     }
+
+    const bySessionId = {};
+    const bundledFiles = {};
+    let bundleMtime = 0;
+
+    if (bundleFile) {
+      try {
+        bundleMtime = bundleFile.getLastUpdated().getTime();
+        const bObj = JSON.parse(bundleFile.getBlob().getDataAsString('UTF-8'));
+        const bReports = (bObj && Array.isArray(bObj.reports)) ? bObj.reports : [];
+        const bFiles = (bObj && Array.isArray(bObj.files)) ? bObj.files : [];
+        bFiles.forEach(function (fn) { bundledFiles[fn] = true; });
+        bReports.forEach(function (rep) {
+          if (rep && typeof rep === 'object' && rep.session_id) {
+            bySessionId[String(rep.session_id)] = rep;
+            bundledFiles['report_' + rep.session_id + '.json'] = true;
+          }
+        });
+        loadMode = 'bundle';
+      } catch (e) {
+        bundleFile = null;
+      }
+    }
+
+    // Incremental patch: only download individual report_*.json if bundle is missing, file not in bundle,
+    // or file was modified >5s after bundle (e.g. cloud Gemini review or manual Drive upload).
+    reportFiles.forEach(function (rf) {
+      if (bundleFile && bundledFiles[rf.name] && rf.mtime <= bundleMtime + 5000) {
+        return;
+      }
+      try {
+        const rep = JSON.parse(rf.file.getBlob().getDataAsString('UTF-8'));
+        if (rep && typeof rep === 'object') {
+          rep._drive_file = rf.name;
+          const sid = String(rep.session_id || rf.name);
+          bySessionId[sid] = rep;
+        }
+      } catch (e) {}
+    });
+
+    reports = Object.keys(bySessionId).map(function (k) { return bySessionId[k]; });
   }
+
   reports.sort(function (a, b) {
     return String(b.session_id || b.date || '').localeCompare(String(a.session_id || a.date || ''));
   });
   const totalReportsCount = reports.length;
-  const maxBootstrapReports = 60;
   const trimmedReports = reports.slice(0, maxBootstrapReports);
 
   const rawLogs = [];
@@ -795,12 +857,13 @@ function getCoachBootstrap() {
 
   return {
     ok: true,
+    load_mode: loadMode,
+    load_ms: Date.now() - t0,
     loaded_at: Utilities.formatDate(new Date(), tz, "yyyy-MM-dd'T'HH:mm:ss"),
     folders: dirs,
     has_gemini_key: Boolean((props.getProperty('GEMINI_API_KEY') || '').trim()),
     gemini_model: (props.getProperty('GEMINI_MODEL') || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL,
     wellness_context: wellnessContext,
-    wellness_baseline: wellnessBaseline,
     reports_total: totalReportsCount,
     reports: trimmedReports,
     raw_logs: rawLogs.slice(0, 15),
@@ -813,11 +876,10 @@ function getCoachBootstrap() {
 function syncWellnessNow() {
   syncWellnessDaily();
   const dirs = getCoachFolders_();
-  const wellnessFolder = findFolderPath_(dirs.wellnessPath);
+  const wellnessFolder = findFolderCached_(dirs.wellnessPath);
   return {
     ok: true,
     wellness_context: readJsonFileIfPresent_(wellnessFolder, 'wellness_context.json'),
-    wellness_baseline: readJsonFileIfPresent_(wellnessFolder, 'wellness_baseline.json'),
   };
 }
 

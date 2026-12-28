@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     PF550_Z Unified Developer, Release & Dual-Board Toolchain CLI
 
@@ -79,7 +79,7 @@ param(
     [int]$GarminWellnessDays = 90,
     [ValidateSet("all", "intervals", "garmin")]
     [string]$Source = "all",
-    [ValidateSet("all", "auto", "cycling", "running", "swimming", "rowing", "strength", "walking")]
+    [ValidateSet("all", "auto", "cycling", "running", "swimming", "rowing", "other")]
     [string]$Sport = "all",
     [string]$ActivityId = "",
     [string]$FitFile = "",
@@ -890,10 +890,10 @@ Debug & Testing:
                                                  Sync Intervals.icu & Garmin recovery/cross-sport context into logs/
   .\tools\dev.ps1 wellness-init [-Years 5] [-GarminWellnessDays 90] [-Source all|intervals|garmin]
                                                  One-time multi-year backfill -> logs/wellness_history.json + baseline
-  .\tools\dev.ps1 sport-list [-Sport all|cycling|running|swimming|rowing] [-Days 30]
+  .\tools\dev.ps1 sport-list [-Sport all|cycling|running|swimming|rowing|other] [-Days 30]
                                                  List recent multi-sport workouts from Intervals.icu / Garmin
-  .\tools\dev.ps1 sport-extract -Sport cycling|running|swimming [-ActivityId i123 | -FitFile x.fit | -Latest]
-                                                 Extract deterministic Cycling/Running/Swimming report into coach_reports/
+  .\tools\dev.ps1 sport-extract -Sport cycling|running|swimming|other [-ActivityId i123 | -FitFile x.fit | -Latest]
+                                                 Extract deterministic Cycling/Running/Swimming/Other report into coach_reports/
   .\tools\dev.ps1 sport-overall [-Days 14]       Extract holistic multi-sport & recovery review into coach_reports/
   .\tools\dev.ps1 test-unit                      Run offline protocol + UF2 unit tests (pytest)
   .\tools\dev.ps1 test-ble [-Mode all] [-BleTarget all] [-Seconds 6]
