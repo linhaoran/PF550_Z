@@ -1530,6 +1530,7 @@ def test_gdrive_private_coach_and_pages_sync_architecture(tmp_path):
         "runCloudGeminiReview", "DEFAULT_COACH_REPORTS_FOLDER", "findFolderCached_", "reports_bundle.json",
         "gemini-flash-latest", "callGeminiWithRetry_", "buildCloudAiBrief_", "elapsed_ms",
         "raw_logs_meta.json", "agy_queue.json", "analyzeRawLogInCloud", "enqueueAgyReview", "extractRowingReportInGas_",
+        "maxOutputTokens: 8192", "auditOverallDaily_", "daily_trend",
     ):
         assert marker in gas_src
 

@@ -1157,6 +1157,71 @@ function auditTimeSeries_(timeSeries) {
   return audit;
 }
 
+function auditOverallDaily_(timeSeries) {
+  const rows = (Array.isArray(timeSeries) ? timeSeries : []).filter(function (r) {
+    return r && typeof r === 'object';
+  });
+  const audit = { days: rows.length };
+  if (!rows.length) return audit;
+
+  const restDates = [];
+  let multiSessionDays = 0;
+  let peakLoadDay = null;
+  let peakLoadVal = 0;
+  let lowestHrvDay = null;
+  let lowestHrvVal = null;
+  let shortSleepDays = 0;
+  let minSleepDay = null;
+  let minSleepVal = null;
+
+  rows.forEach(function (r) {
+    const dateStr = String(r.date || '');
+    const loadVal = num_(r.load);
+    const sports = Array.isArray(r.sports) ? r.sports : [];
+
+    if ((loadVal === null || loadVal <= 0) && !sports.length) {
+      if (dateStr) restDates.push(dateStr);
+    }
+    if (sports.length >= 2) multiSessionDays++;
+
+    if (loadVal !== null && loadVal > 0 && loadVal > peakLoadVal) {
+      peakLoadVal = loadVal;
+      peakLoadDay = { date: dateStr, load: round_(loadVal, 1), sports: sports };
+    }
+
+    const hrvVal = num_(r.hrv);
+    if (hrvVal !== null && hrvVal > 0) {
+      if (lowestHrvVal === null || hrvVal < lowestHrvVal) {
+        lowestHrvVal = hrvVal;
+        const cand = { date: dateStr, hrv: round_(hrvVal, 1) };
+        const rhrVal = num_(r.rhr);
+        if (rhrVal !== null) cand.rhr = round_(rhrVal, 1);
+        const bbVal = num_(r.bb_hi);
+        if (bbVal !== null) cand.bb_hi = round_(bbVal, 1);
+        lowestHrvDay = cand;
+      }
+    }
+
+    const sleepVal = num_(r.sleep_h);
+    if (sleepVal !== null && sleepVal > 0) {
+      if (sleepVal < 7.0) shortSleepDays++;
+      if (minSleepVal === null || sleepVal < minSleepVal) {
+        minSleepVal = sleepVal;
+        minSleepDay = { date: dateStr, sleep_h: round_(sleepVal, 2) };
+      }
+    }
+  });
+
+  audit.rest_days = restDates.length;
+  if (restDates.length) audit.rest_dates = restDates;
+  audit.multi_session_days = multiSessionDays;
+  if (peakLoadDay !== null) audit.peak_load_day = peakLoadDay;
+  if (lowestHrvDay !== null) audit.lowest_hrv_day = lowestHrvDay;
+  audit.short_sleep_days = shortSleepDays;
+  if (minSleepDay !== null) audit.min_sleep_day = minSleepDay;
+  return audit;
+}
+
 function buildCloudAiBrief_(rep, wellnessCtx, wellnessBase, indexObj) {
   const sport = String(rep.sport || 'rowing');
   const sid = String(rep.session_id || '');
@@ -1171,7 +1236,15 @@ function buildCloudAiBrief_(rep, wellnessCtx, wellnessBase, indexObj) {
   });
   if (Array.isArray(rep.splits) && rep.splits.length) brief.splits = rep.splits.slice(0, 24);
 
-  if (Array.isArray(rep.stroke_series) && rep.stroke_series.length) {
+  if (sport === 'overall' && Array.isArray(rep.time_series) && rep.time_series.length) {
+    const dtKeys = ['date', 'ctl', 'atl', 'tsb', 'hrv', 'rhr', 'sleep_h', 'bb_hi', 'load', 'sports'];
+    brief.daily_trend = rep.time_series.slice(-31).filter(function (row) {
+      return row && typeof row === 'object';
+    }).map(function (row) {
+      return compactObj_(row, dtKeys);
+    });
+    brief.strict_audit = auditOverallDaily_(rep.time_series);
+  } else if (Array.isArray(rep.stroke_series) && rep.stroke_series.length) {
     brief.strict_audit = auditRowingStrokes_(rep.stroke_series, rep.featured_curves);
   } else if (Array.isArray(rep.time_series) && rep.time_series.length) {
     brief.strict_audit = auditTimeSeries_(rep.time_series);
@@ -1196,7 +1269,12 @@ function buildCloudAiBrief_(rep, wellnessCtx, wellnessBase, indexObj) {
       });
       const actKeys = ['date', 'type', 'name', 'moving_min', 'distance_m', 'avg_hr', 'avg_watts', 'load', 'calories'];
       if (filtered.length) {
-        wOut.recent_7d_activities = filtered.slice(0, 10).map(function (a) { return compactObj_(a, actKeys); });
+        wOut.recent_7d_activities = filtered.slice(0, 10).map(function (a) {
+          const row = compactObj_(a, actKeys);
+          const lv = num_(row.load);
+          if (lv !== null) row.load = round_(lv, 1);
+          return row;
+        });
       }
     }
   }
@@ -1255,7 +1333,7 @@ function callGeminiWithRetry_(apiKey, candidateModels, prompt) {
         contentType: 'application/json',
         payload: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0.4, maxOutputTokens: 4096 },
+          generationConfig: { responseMimeType: 'application/json', temperature: 0.35, maxOutputTokens: 8192 },
         }),
         muteHttpExceptions: true,
       });
@@ -1263,14 +1341,38 @@ function callGeminiWithRetry_(apiKey, candidateModels, prompt) {
       const rawText = resp.getContentText() || '';
       if (code >= 200 && code < 300) {
         const body = JSON.parse(rawText);
-        const text = body && body.candidates && body.candidates[0] && body.candidates[0].content && body.candidates[0].content.parts && body.candidates[0].content.parts[0]
-          ? String(body.candidates[0].content.parts[0].text || '').trim()
-          : '';
+        const cand0 = body && body.candidates && body.candidates[0] ? body.candidates[0] : null;
+        const finishReason = cand0 && cand0.finishReason ? String(cand0.finishReason) : '';
+        const parts = (cand0 && cand0.content && Array.isArray(cand0.content.parts)) ? cand0.content.parts : [];
+        let text = parts
+          .filter(function (p) { return p && !p.thought && p.text; })
+          .map(function (p) { return String(p.text); })
+          .join('')
+          .trim();
+        if (!text && parts.length) {
+          text = parts
+            .filter(function (p) { return p && p.text; })
+            .map(function (p) { return String(p.text); })
+            .join('')
+            .trim();
+        }
         if (!text) {
-          errors.push(model + ': empty response');
+          errors.push(model + ': empty response' + (finishReason ? ' (' + finishReason + ')' : ''));
           break;
         }
-        return { text: text, model: model, attempts: totalAttempts };
+        const cleanText = stripJsonFence_(text);
+        try {
+          const parsedObj = JSON.parse(cleanText);
+          return { text: cleanText, parsed: parsedObj, model: model, attempts: totalAttempts };
+        } catch (parseErr) {
+          const tag = finishReason === 'MAX_TOKENS' ? 'MAX_TOKENS truncated JSON' : ('JSON parse error: ' + String(parseErr && parseErr.message || parseErr));
+          errors.push(model + ' attempt ' + attempt + ': ' + tag);
+          if (attempt < 2) {
+            Utilities.sleep(1000);
+            continue;
+          }
+          break;
+        }
       }
 
       let detail = '';
@@ -1321,6 +1423,13 @@ function stripJsonFence_(text) {
     const nl = s.indexOf('\n');
     if (nl >= 0) s = s.slice(nl + 1).trim();
     if (s.slice(-3) === '```') s = s.slice(0, -3).trim();
+  }
+  if (s && (s[0] !== '{' || s[s.length - 1] !== '}')) {
+    const first = s.indexOf('{');
+    const last = s.lastIndexOf('}');
+    if (first >= 0 && last > first) {
+      s = s.slice(first, last + 1).trim();
+    }
   }
   return s;
 }
@@ -1853,7 +1962,7 @@ function runCloudGeminiReview(sessionId, editionMode) {
   }
 
   const res = callGeminiWithRetry_(apiKey, candidateModels, prompt);
-  const parsed = JSON.parse(stripJsonFence_(res.text));
+  const parsed = res.parsed || JSON.parse(stripJsonFence_(res.text));
   const stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || DEFAULT_TZ, "yyyy-MM-dd'T'HH:mm:ss");
 
   if (isBoth && (parsed.standard || parsed.strict)) {
