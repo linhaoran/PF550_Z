@@ -369,6 +369,15 @@ def load_analyzer_module():
     return mod
 
 
+def load_coach_brief_module():
+    cb_path = Path(__file__).resolve().parent / "coach_brief.py"
+    spec = importlib.util.spec_from_file_location("coach_brief", cb_path)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def build_report_from_board_dump(dump_obj: Dict[str, Any], raw_json_path: Path, fw_ver: str) -> Dict[str, Any]:
     mod = load_analyzer_module()
     rep = mod.extract_session_report(raw_json_path, None)
@@ -475,6 +484,14 @@ def find_missing_ranges(received_mask: List[bool], coalesce_gap: int = 3) -> Lis
     return [(s, e - s) for s, e in merged]
 
 
+def session_file_stamp(start_epoch_s: int, tz_qhr: int = 32) -> str:
+    """Return deterministic filename suffix from workout start time (or _unchecked / notime)."""
+    if start_epoch_s >= EPOCH_MIN:
+        base = datetime.fromtimestamp(start_epoch_s).strftime("%Y%m%d_%H%M%S")
+        return f"{base}_unchecked" if int(tz_qhr) == -127 else base
+    return "notime"
+
+
 def unpack_sess_hdr64(hdr64: bytes) -> Dict[str, Any]:
     """Unpack 64-byte C struct fl_sess_hdr v3 (little-endian, native start_time & tz_qhr)."""
     if len(hdr64) != 64:
@@ -488,12 +505,14 @@ def unpack_sess_hdr64(hdr64: bytes) -> Dict[str, Any]:
         data_crc32, hdr_crc32,
     ) = vals
     started_at = epoch_to_iso(start_time, tz_qhr)
+    clock_status = "unchecked" if tz_qhr == -127 else ("trusted" if start_time >= EPOCH_MIN else "unsynced")
     return {
         "magic": magic,
         "session_id": session_id,
         "boot_seq": boot_seq,
         "start_epoch_s": start_time if start_time >= EPOCH_MIN else 0,
         "tz_qhr": tz_qhr,
+        "clock_status": clock_status,
         "started_at": started_at,
         "version": version,
         "fault_mask": fault_mask,
@@ -786,6 +805,7 @@ async def run_ble_pull(args, raw_dir: Path, reports_dir: Path) -> int:
             targets = [s for s in sessions if args.session == 0 or s["id"] == args.session]
             mod = load_analyzer_module()
             pulled = 0
+            pulled_reps: List[Dict[str, Any]] = []
             for s in targets:
                 sid = int(s["id"])
                 boot = int(s["boot"])
@@ -824,17 +844,18 @@ async def run_ble_pull(args, raw_dir: Path, reports_dir: Path) -> int:
                             _patch_map(bin_records)
 
                 elapsed = time.monotonic() - t0
-                f_dt = datetime.fromtimestamp(hdr_parsed["start_epoch_s"]) if hdr_parsed["start_epoch_s"] >= EPOCH_MIN else datetime.now()
-                stamp = f_dt.strftime("%Y%m%d_%H%M%S")
+                stamp = session_file_stamp(hdr_parsed["start_epoch_s"], hdr_parsed["tz_qhr"])
                 if bin_hdr_info["is_coach"] == 1:
                     dump_obj = unpack_coach_binary(bin_hdr_info["hdr64"], bytes(ordered), rec_cnt, None)
                     raw_path = raw_dir / f"pf550_ble_B{boot:03d}_S{sid:03d}_{stamp}.json"
                     raw_path.write_text(json.dumps(dump_obj, ensure_ascii=False, indent=2), encoding="utf-8")
                     rep = build_report_from_board_dump(dump_obj, raw_path, fw_ver)
                     rep_path = reports_dir / f"report_{rep['session_id']}.json"
+                    ai_note = " (preserved existing AI review)" if mod.preserve_existing_ai(rep_path, rep) else ""
                     rep_path.write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
                     pulled += 1
-                    print(f"[OK]  Pulled in {elapsed:.2f}s (CRC32 OK) -> {rep_path.name}")
+                    pulled_reps.append(rep)
+                    print(f"[OK]  Pulled in {elapsed:.2f}s (CRC32 OK) -> {rep_path.name}{ai_note}")
                 else:
                     calc_crc = zlib.crc32(bytes(ordered)) & 0xFFFFFFFF
                     exp_crc = hdr_parsed["data_crc32"] or crc32_val
@@ -849,6 +870,18 @@ async def run_ble_pull(args, raw_dir: Path, reports_dir: Path) -> int:
             if pulled > 0:
                 idx = mod.rebuild_index(reports_dir)
                 print(f"[OK]  BLE pulled {pulled} session(s), dashboard index updated ({idx['count']} total reports).")
+                try:
+                    cb_mod = load_coach_brief_module()
+                    for rep in pulled_reps:
+                        brief_path = cb_mod.write_ai_brief_for_report(rep)
+                        print(f"[OK]  AI brief -> {brief_path} ({brief_path.stat().st_size / 1024:.1f} KB)")
+                    last_sid = pulled_reps[-1]["session_id"]
+                    print("[NEXT] 0 AGY 额度 · Gemini App 3 步复盘：")
+                    print(f"       1) 复制精简包到剪贴板: .\\tools\\dev.ps1 ai-brief -ReportId {last_sid} -Copy")
+                    print("       2) 贴进 Gemini Skill 并复制它返回的 JSON")
+                    print(f"       3) 一键回写看板并同步 Drive: .\\tools\\dev.ps1 ai-merge -ReportId {last_sid}")
+                except Exception as exc:
+                    print(f"[WRN] Skipped AI brief generation: {exc}")
         else:
             print("[ble-pull] No offline sessions stored on board.")
 
@@ -928,6 +961,7 @@ def main() -> int:
 
         mod = load_analyzer_module()
         pulled = 0
+        pulled_reps: List[Dict[str, Any]] = []
         for s in targets:
             sid = s["session_id"]
             boot = s["boot_seq"]
@@ -939,18 +973,36 @@ def main() -> int:
                 timeout_s=max(6.0, s["strokes"] * 0.04 + 3.0),
             )
             dump_obj = parse_coach_dump(dump_out)
-            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            bs_obj = dump_obj.get("board_session") or {}
+            start_epoch_s = int(bs_obj.get("start_epoch_s") or 0)
+            tz_qhr_val = int(bs_obj.get("tz_qhr", -128))
+            stamp = session_file_stamp(start_epoch_s, tz_qhr_val)
             raw_path = raw_dir / f"pf550_board_B{boot:03d}_S{sid:03d}_{stamp}.json"
             raw_path.write_text(json.dumps(dump_obj, ensure_ascii=False, indent=2), encoding="utf-8")
 
             rep = build_report_from_board_dump(dump_obj, raw_path, fw_ver)
             rep_path = reports_dir / f"report_{rep['session_id']}.json"
+            ai_note = " (preserved existing AI review)" if mod.preserve_existing_ai(rep_path, rep) else ""
             rep_path.write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
             pulled += 1
-            print(f"[OK]  Saved {raw_path.name} -> {rep_path.name}")
+            pulled_reps.append(rep)
+            print(f"[OK]  Saved {raw_path.name} -> {rep_path.name}{ai_note}")
 
         idx = mod.rebuild_index(reports_dir)
         print(f"[OK]  Pulled {pulled} session(s) and updated dashboard index ({idx['count']} total reports).")
+        try:
+            cb_mod = load_coach_brief_module()
+            for rep in pulled_reps:
+                brief_path = cb_mod.write_ai_brief_for_report(rep)
+                print(f"[OK]  AI brief -> {brief_path} ({brief_path.stat().st_size / 1024:.1f} KB)")
+            if pulled_reps:
+                last_sid = pulled_reps[-1]["session_id"]
+                print("[NEXT] 0 AGY 额度 · Gemini App 3 步复盘：")
+                print(f"       1) 复制精简包到剪贴板: .\\tools\\dev.ps1 ai-brief -ReportId {last_sid} -Copy")
+                print("       2) 贴进 Gemini Skill 并复制它返回的 JSON")
+                print(f"       3) 一键回写看板并同步 Drive: .\\tools\\dev.ps1 ai-merge -ReportId {last_sid}")
+        except Exception as exc:
+            print(f"[WRN] Skipped AI brief generation: {exc}")
         print("      Open dashboard: .\\tools\\dev.ps1 coach")
     return 0
 

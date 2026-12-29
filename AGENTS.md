@@ -15,7 +15,7 @@ This file defines mandatory project-level rules for AI coding agents working in 
 ## 2. Firmware & Hardware Safety Invariants
 
 - **S340 Flash Base Address**: Never modify the application start address `0x00031000` (SoftDevice S340 6.1.1) or UF2 Bootloader region `0x000F4000` in `boards/nicekeyboards/nice_nano_v2/nice_nano_v2.dts`. Always run UF2 verification (`.\tools\dev.ps1 verify` or via `build`) after building firmware.
-- **Secrets Protection**: Never print, log, or commit `src/ant_key_local.h`, `tools/.secrets.local.json`, `tools/.garth_tokens/`, or personal `logs/wellness_*.json` files.
+- **Secrets Protection**: Never print, log, or commit `src/ant_key_local.h`, `tools/.secrets.local.json`, `tools/.garth_tokens/`, `tools/.clasp/`, `.clasp.json`, `.clasprc.json`, or personal `logs/wellness_*.json` files.
 - **Force Curve Smoothing**: Keep the existing 1-pass `[1,2,1]/4` smoothing (`PM5_SMOOTH_FORCE_CURVE = 1` in `src/pm5_service.c`) untouched unless explicitly requested by the user.
 - **Zero Flash Erase While Rowing**: Internal Flash erases/writes in `src/flight_log.c` must ONLY run asynchronously after workout stop/sleep on the lowest-priority workqueue (`flight_log_wq`) with `CONFIG_SOC_FLASH_NRF_PARTIAL_ERASE=y` — never during active rowing frames.
 
@@ -43,6 +43,10 @@ This file defines mandatory project-level rules for AI coding agents working in 
 - **Private Online AI Coach (Google Drive + Apps Script)**:
   - Lives in `tools/gas_wellness_sync.gs` + `tools/gas_coach_ui.html` (deployed strictly as `Execute as: Me / Who has access: Only myself`) reading `中转/划船机/coach_reports/` and `wellness/`.
   - Sync local `tools/coach_reports/` to Google Drive with `.\tools\dev.ps1 sync-coach`.
+  - **GAS CLI Deployment (`clasp`)**: Whenever updating `tools/gas_wellness_sync.gs`, `tools/gas_coach_ui.html`, or `tools/gas_log_upload.gs`, push and update deployments in-place via the `clasp` wrapper — never ask the user to manually copy-paste in the Apps Script web editor:
+    - `.\tools\dev.ps1 gas -GasAction deploy -GasTarget coach` (pushes + updates `coach` Web App URL in-place)
+    - `.\tools\dev.ps1 gas -GasAction deploy -GasTarget upload` (pushes + updates write-only `upload` bridge in-place)
+    - Use `-GasAction push` for code-only updates, or `-GasAction status` / `deployments` to inspect bindings.
 - **PC Local Studio (`tools/pf550_studio.html`) Script Cache-Busting**: Whenever editing `tools/studio/*.js`, bump the `?v=...` query parameter on the `<script>` tags in `tools/pf550_studio.html` so browsers immediately load the updated JS without needing `Ctrl+Shift+R`.
 
 ---
@@ -55,4 +59,5 @@ This file defines mandatory project-level rules for AI coding agents working in 
   - Single-sport / cross-training specialists: `rowing-coach-analysis`, `cycling-coach-analysis`, `running-coach-analysis`, `swimming-coach-analysis`, `other-sport-coach-analysis` (walking, hiking, elliptical, strength, etc.);
   - Holistic cross-sport head coach: `endurance-overall-coach`;
   - Always compute deterministic metrics via `tools/rowing_analyzer.py` (rowing) or `tools/multisport_analyzer.py` (cycling/running/swimming/other/overall) — never hand-calculate splits, NP/VI, decoupling, SWOLF, or TSB rollups;
+  - Full reports (`tools/coach_reports/report_*.json`), raw exports (`pf550_*.json`), and wellness archives are retained on disk for dashboards, force-curve lab, and deep debugging. `extract` / `extract-overall` / `pull` automatically generate compact `logs/ai_brief_<SESSION_ID>.json` (~6–11 KB, ~94% smaller) via `tools/coach_brief.py`; **AI coach skills MUST read ONLY `logs/ai_brief_<SESSION_ID>.json`** (refresh on demand via `.\tools\dev.ps1 ai-brief -ReportId <SESSION_ID>`) and never open raw full reports, wellness archives, or `reports_index.json` during routine reviews;
   - Always synthesize **dual-edition** reports (`ai_coach_editions.standard` + `ai_coach_editions.strict`) and merge via `merge-ai`, rebuilding `tools/coach_reports/reports_index.json` + `tools/coach_reports/reports_bundle.js`.

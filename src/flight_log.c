@@ -269,8 +269,9 @@ struct fl_live_session {
 	uint8_t  rower_disc_reason;
 	uint8_t  periph_disc_reason;
 	uint8_t  end_reason;
-	uint32_t start_time; /* >= FL_EPOCH_MIN: UTC Unix epoch; else uptime_s at workout start */
-	int8_t   tz_qhr;     /* 15-min UTC offset or -128 */
+	uint32_t start_time;     /* >= FL_EPOCH_MIN: UTC Unix epoch; else uptime_s at workout start */
+	uint32_t start_uptime_s; /* monotonic uptime_s at workout start (for retroactive upgrade) */
+	int8_t   tz_qhr;         /* 15-min UTC offset, FL_TZ_UNCHECKED (-127), or FL_TZ_UNKNOWN (-128) */
 #if IS_ENABLED(CONFIG_PF550_LOG_PROFILE_COACH)
 	uint16_t gap_strokes;
 	uint32_t interp_points;
@@ -281,9 +282,12 @@ struct fl_live_session {
 
 static struct fl_live_session live;
 
-/* Wall-clock anchor synced via BLE TIME command (16 B RAM) */
-static int64_t g_boot_epoch_s; /* 0 = unsynced; >0 = unix_s - (k_uptime_get() / 1000) */
-static int8_t  g_tz_qhr = -128;
+/* Wall-clock anchor synced via Chuandao 0x23 / PF550-Sync TIME (P1) or rower FEC2 (P2) */
+#define FL_MAX_FORWARD_JUMP_S (365u * 86400u)
+static int64_t  g_boot_epoch_s;      /* 0 = unsynced; >0 = unix_s - (k_uptime_get() / 1000) */
+static int8_t   g_tz_qhr = FL_TZ_UNKNOWN;
+static bool     g_clock_trusted;     /* true once P1 (App 0x23 / PF550-Sync TIME) has synced */
+static uint32_t g_max_known_epoch_s; /* high-water mark from stored trusted sessions & P1 sync */
 
 /* Persisted runtime config (restored from A-zone CFG records on boot) */
 static struct fl_persisted_cfg g_persisted_cfg = {
@@ -809,6 +813,13 @@ static void coach_ring_scan_locked(void)
 	for (uint8_t p = 0; p < FL_COACH_PAGES; p++) {
 		struct fl_sess_hdr h;
 		if (coach_verify_session(&cf, p, &h)) {
+			if (h.start_time >= FL_EPOCH_MIN &&
+			    h.tz_qhr != FL_TZ_UNCHECKED && h.tz_qhr != FL_TZ_UNKNOWN) {
+				uint32_t end_ep = h.start_time + (uint32_t)h.duration_s;
+				if (end_ep > g_max_known_epoch_s) {
+					g_max_known_epoch_s = end_ep;
+				}
+			}
 			if (h.session_id >= best_id) {
 				best_id = h.session_id;
 				uint8_t np = coach_pages_needed(h.sample_count);
@@ -1172,6 +1183,13 @@ static void ring_scan_locked(struct fl_ring_state *r)
 	for (uint8_t p = 0; p < r->num_pages; p++) {
 		struct fl_sess_hdr h;
 		if (ring_verify_session(fa, r->num_pages, p, &h)) {
+			if (h.start_time >= FL_EPOCH_MIN &&
+			    h.tz_qhr != FL_TZ_UNCHECKED && h.tz_qhr != FL_TZ_UNKNOWN) {
+				uint32_t end_ep = h.start_time + (uint32_t)h.duration_s;
+				if (end_ep > g_max_known_epoch_s) {
+					g_max_known_epoch_s = end_ep;
+				}
+			}
 			if (h.session_id >= best_id) {
 				best_id = h.session_id;
 				uint8_t np = sess_pages_needed(h.sample_count);
@@ -1340,12 +1358,13 @@ static void fl_flush_handler(struct k_work *work)
 static void capture_live_start_clock_locked(void)
 {
 	int64_t up_s = k_uptime_get() / 1000;
+	live.start_uptime_s = (up_s < (int64_t)FL_EPOCH_MIN) ? (uint32_t)up_s : 0u;
 	if (g_boot_epoch_s > 0) {
 		live.start_time = (uint32_t)(g_boot_epoch_s + up_s);
 		live.tz_qhr = g_tz_qhr;
 	} else {
-		live.start_time = (up_s < (int64_t)FL_EPOCH_MIN) ? (uint32_t)up_s : 0u;
-		live.tz_qhr = -128;
+		live.start_time = live.start_uptime_s;
+		live.tz_qhr = FL_TZ_UNKNOWN;
 	}
 }
 
@@ -1431,6 +1450,13 @@ static void snapshot_and_queue_session(uint8_t end_reason, uint32_t now_ms, uint
 			flush_hdr.boot_seq = (uint16_t)cur_boot_seq;
 			flush_hdr.start_time = live.start_time;
 			flush_hdr.tz_qhr = live.tz_qhr;
+			if (flush_hdr.start_time >= FL_EPOCH_MIN &&
+			    flush_hdr.tz_qhr != FL_TZ_UNCHECKED && flush_hdr.tz_qhr != FL_TZ_UNKNOWN) {
+				uint32_t end_ep = flush_hdr.start_time + (uint32_t)dur_s;
+				if (end_ep > g_max_known_epoch_s) {
+					g_max_known_epoch_s = end_ep;
+				}
+			}
 			flush_hdr.fault_mask = live.fault_mask;
 			flush_hdr.duration_s = (uint16_t)dur_s;
 			flush_hdr.meters = (uint16_t)(live.cur_meters > 65535u ? 65535u : live.cur_meters);
@@ -2680,10 +2706,39 @@ int flight_log_set_clock(uint32_t unix_s, int8_t tz_qhr)
 	k_spinlock_key_t key = k_spin_lock(&ram_lock);
 	g_boot_epoch_s = (int64_t)unix_s - up_s;
 	g_tz_qhr = tz_qhr;
-	/* Also upgrade currently running unsynced live session in place */
-	if (live.active && live.start_time > 0u && live.start_time < FL_EPOCH_MIN) {
-		live.start_time = (uint32_t)(g_boot_epoch_s + (int64_t)live.start_time);
+	g_clock_trusted = true;
+	if (unix_s > g_max_known_epoch_s) {
+		g_max_known_epoch_s = unix_s;
+	}
+	/* Upgrade currently running unsynced or unchecked live session in place */
+	if (live.active && (live.start_time < FL_EPOCH_MIN || live.tz_qhr == FL_TZ_UNCHECKED)) {
+		live.start_time = (uint32_t)(g_boot_epoch_s + (int64_t)live.start_uptime_s);
 		live.tz_qhr = tz_qhr;
+	}
+	k_spin_unlock(&ram_lock, key);
+	return 0;
+}
+
+int flight_log_set_clock_from_rower(uint32_t unix_s)
+{
+	if (unix_s < FL_EPOCH_MIN || unix_s > 4102444800u) {
+		return -EINVAL;
+	}
+	int64_t up_s = k_uptime_get() / 1000;
+	k_spinlock_key_t key = k_spin_lock(&ram_lock);
+	if (g_clock_trusted) {
+		k_spin_unlock(&ram_lock, key);
+		return 0;
+	}
+	bool sane = (g_max_known_epoch_s == 0u) ||
+		    (unix_s >= g_max_known_epoch_s &&
+		     (unix_s - g_max_known_epoch_s) <= FL_MAX_FORWARD_JUMP_S);
+	int8_t new_tz = sane ? 32 : FL_TZ_UNCHECKED;
+	g_boot_epoch_s = (int64_t)unix_s - up_s;
+	g_tz_qhr = new_tz;
+	if (live.active && (live.start_time < FL_EPOCH_MIN || (sane && live.tz_qhr == FL_TZ_UNCHECKED))) {
+		live.start_time = (uint32_t)(g_boot_epoch_s + (int64_t)live.start_uptime_s);
+		live.tz_qhr = new_tz;
 	}
 	k_spin_unlock(&ram_lock, key);
 	return 0;
@@ -2695,12 +2750,12 @@ bool flight_log_get_clock(uint32_t *epoch_out, int8_t *tz_out)
 	int64_t be = g_boot_epoch_s;
 	int8_t  tz = g_tz_qhr;
 	k_spin_unlock(&ram_lock, key);
-	if (be <= 0) {
+	if (be <= 0 || tz == FL_TZ_UNCHECKED) {
 		if (epoch_out) {
 			*epoch_out = 0u;
 		}
 		if (tz_out) {
-			*tz_out = -128;
+			*tz_out = tz;
 		}
 		return false;
 	}
@@ -2765,7 +2820,7 @@ int flight_log_sync_format_stat_json(char *buf, size_t len)
 	uint16_t fmask = live.fault_mask;
 	uint16_t ev_q = ev_stage_len;
 	uint32_t ev_d = ev_stage_drops;
-	bool clk_ok = (g_boot_epoch_s > 0);
+	bool clk_ok = (g_boot_epoch_s > 0 && g_tz_qhr != FL_TZ_UNCHECKED);
 	k_spin_unlock(&ram_lock, key);
 
 #if IS_ENABLED(CONFIG_PF550_LOG_PROFILE_COACH)

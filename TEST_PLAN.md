@@ -1,6 +1,6 @@
-# PF550_Z V3.0 完整测试方案
+# PF550_Z V3.4.2+ 完整测试方案
 
-> **适用固件**：`build/zephyr/zephyr.uf2`（V3.0 正式版，单固件同时支持真机透传与串口 `pf sim` 桌面模拟）  
+> **适用固件**：`build/zephyr/zephyr.uf2`（V3.4.2+，单固件同时支持真机透传与串口 `pf sim` 桌面模拟，含 `DEBUG` / `COACH v2` 双日志 Profile）  
 > **硬件平台**：`nice!nano v2`（nRF52840 / Adafruit Bootloader 0.11.0 + S340 6.1.1 / 启动基址 `0x00031000`）  
 > **核心功能**：物理表头接入（小米 15 同款 `30ms / lat=5 / 2M PHY / +8dBm / MTU=200 / DLE=204B`）→ 三路独立 BLE（船道 `PF-R550-0200012` / ErgData `PM5 430550012 Row` / MyWhoosh `PF550-FTMS-Row`）+ ANT+ FE-C (`55000`) + 四路同步启停（FTMS 方案 B 从属）+ 15 分钟真断链休眠（`WAIT_OFF`）+ PWM 柔光 11 态蓝灯 + USB Shell (`pf550>`)。
 
@@ -13,7 +13,7 @@
    .\tools\dev.ps1 verify
    .\tools\dev.ps1 test-unit
    ```
-   - **通过标准**：`verify` 返回 `[OK]`，`test-unit` 15/15 全绿。
+   - **通过标准**：`verify` 返回 `[OK]`，`test-unit` 32/32 全绿。
 
 2. **一键刷机并自动接管串口日志**：
    ```powershell
@@ -175,4 +175,39 @@
 3. **ErgData 平均配速 0.1s 精度 + 5000m 长距离不重启压测**：
    - 船道 + ErgData + Garmin F255 同开完成 5000m 课程或自由划；
    - 确认 ErgData 实时及完训记录中的平均配速精确显示 `x:xx.x`（不再截断为 `.0`），三端运动记录均完整保存，且物理 PF-R550 表头全程无黑屏重启。
+
+---
+
+## Stage 4：V3.4.2+ 三级校时、防重拉取、精简包与云端/本地 AGY 双通道验收
+
+### 4.1 三级校时与防倒流（`_unchecked` / `notime`）
+- **P1（最高可信）**：连接船道 App（下发 `0x23` 校时帧）或连接 `PF550-Sync`（发送 `TIME <unix_s> <tz_qhr>`）；
+  - **通过标准**：`clock_synced: true`，拉取文件名格式为 `pf550_ble_Bxxx_Sxxx_YYYYMMDD_HHMMSS.json`，`board_session.clock_status == "trusted"`，且后续物理表头时间**无法**覆盖已锁定的可信时钟。
+- **P2（物理表头兜底）**：仅连接物理 PF-R550 表头（未开船道、未连 `PF550-Sync`）直接开划：
+  - 若表头时间 `>=` Flash 历史可信最晚水位线且超前 `<= 365 天`：正常采信，生成 `YYYYMMDD_HHMMSS.json`；
+  - 若表头时间被重置/倒流（早于水位线）或异常跳变 `> 1 年`：保留表头时间并标 `tz_qhr=-127`、文件名后缀 **`_unchecked`**、`clock_status == "unchecked"`，且**不污染**历史水位线；
+  - 若表头时间归零（`< 1700000000`）：文件名后缀固定为 **`notime`**、`clock_status == "unsynced"`。
+- **事后自动纠正**：同一开机周期（`boot_seq` 未变）内先记为 `notime` / `unchecked` 的进行中场次，后续连船道 `0x23` 或 `PF550-Sync TIME` 后自动升级为真实可信时间。
+
+### 4.2 确定性防重拉取与既有 AI 点评保留
+1. 对同一场训练重复执行 `.\tools\dev.ps1 pull`（USB 或 `-Ble`）或在 `pf550_sync.html` / `PF550_Z Studio` 重复拉取；
+2. **通过标准**：
+   - `logs/pulled/` 与 Google Drive 目录下**不产生重复副本**（同名文件原地覆盖）；
+   - 已存在 AI 双版本点评的 `tools/coach_reports/report_*.json` 在重拉时输出 `(preserved existing AI review)`，`ai_coach` 与 `ai_coach_editions.{standard,strict}` 完整保留。
+
+### 4.3 AI 精简摘要包与 0 AGY 额度 3 步闭环
+1. 执行 `.\tools\dev.ps1 pull`、`rowing_analyzer.py extract`、`multisport_analyzer.py extract / extract-overall`；
+2. **通过标准**：
+   - 完整日志与 `report_*.json` 原样保留，同时自动生成 `logs/ai_brief_<SESSION_ID>.json`（典型体积 ~6–11 KB，约省 **92%–94%**，含 `strict_audit` / `wellness` / `recent_same_sport`）；
+   - 全部 6 个 `.agents/skills/*-coach*` 仅读取 `logs/ai_brief_<SESSION_ID>.json`；
+   - 执行 `.\tools\dev.ps1 ai-brief -Copy` → 贴进 Gemini Skill 复制返回的 JSON → 执行 `.\tools\dev.ps1 ai-merge`（自动剥离 UTF-8 BOM 与 Markdown 代码块围栏、合并双版本、重建索引并镜像同步 Google Drive）。
+
+### 4.4 Google Drive 私人在线教练面板验收
+1. 确认 GAS 后端与前端已通过 `.\tools\dev.ps1 gas -GasAction deploy -GasTarget coach`（或粘贴 `Code.gs` + `CoachUI.html`）更新部署；
+2. **通过标准**：
+   - 顶部「全项训练记录库」显示短日期 + `HH:mm`（如 `今天 11:45`、`昨天 05:38`、`12-26 07:53`）；
+   - 「Drive 待分析原始日志」基于 `raw_logs_meta.json` 增量缓存单行显示 `短日期 时:分 · 🚣 距离 · 时长 · 功率(配速) · 心率`（悬停展示完整文件名、桨数、RPE、备注及 `⚠时间未核验` 提示）；
+   - 通过 3 级键（`session_id` → 硬件主键 `Bxxx_Sxxx` → 源文件名/距离+桨数指纹）与上方训练记录库实时对齐状态，点击已匹配行可直达对应复盘报告；
+   - **`⚡ 云端`** 按钮一键完成云端定量提取 + 单次双版本 Gemini 点评（默认 `gemini-flash-latest`，503/429 快速降级 `gemini-flash-lite-latest`，Toast 展示模型名与精确耗时 `elapsed_ms`）；
+   - **`🤖 AGY`** 按钮将任务写入 Drive `agy_queue.json`（`status: "pending"`）并复制复盘指令到剪贴板，本地 AGY 消费后标记 `"done"`。
 

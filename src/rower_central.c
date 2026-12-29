@@ -160,9 +160,12 @@ static void scan_watchdog_handler(struct k_work *work)
 		if (!scanning || cur == scan_reports_last_wd) {
 			LOG_WRN("Scan watchdog: restarting BLE scan (scanning=%d wait_off=%d reports=%u)",
 				scanning ? 1 : 0, wait_console_off ? 1 : 0, cur);
-			(void)bt_le_scan_stop();
+			int serr = bt_le_scan_stop();
+			if (serr && serr != -EALREADY) {
+				LOG_WRN("Scan watchdog: bt_le_scan_stop err=%d", serr);
+			}
 			scanning = false;
-			start_scan();
+			k_work_reschedule(&scan_restart_work, K_MSEC(100));
 		}
 		scan_reports_last_wd = scan_reports_total;
 	}
@@ -996,6 +999,7 @@ BT_CONN_CB_DEFINE(rower_central_conn_cb) = {
 struct adv_name_ctx {
 	char name[32];
 	bool found;
+	bool has_ftms_1826;
 };
 
 static bool parse_adv_name(struct bt_data *data, void *user_data)
@@ -1006,7 +1010,17 @@ static bool parse_adv_name(struct bt_data *data, void *user_data)
 		memcpy(ctx->name, data->data, n);
 		ctx->name[n] = '\0';
 		ctx->found = true;
-		return false;
+	} else if (data->type == BT_DATA_UUID16_SOME || data->type == BT_DATA_UUID16_ALL) {
+		for (uint8_t i = 0; i + 1u < data->data_len; i += 2u) {
+			if (data->data[i] == 0x26u && data->data[i + 1u] == 0x18u) {
+				ctx->has_ftms_1826 = true;
+				break;
+			}
+		}
+	} else if (data->type == BT_DATA_SVC_DATA16 && data->data_len >= 2u) {
+		if (data->data[0] == 0x26u && data->data[1] == 0x18u) {
+			ctx->has_ftms_1826 = true;
+		}
 	}
 	return true;
 }
@@ -1026,11 +1040,9 @@ static void scan_cb(const bt_addr_le_t *addr, int8_t rssi, uint8_t adv_type,
 
 	struct adv_name_ctx ctx = {0};
 	bt_data_parse(ad, parse_adv_name, &ctx);
-	if (!ctx.found) {
-		return;
-	}
 
-	if (strncmp(ctx.name, "PF-R550", 7) == 0 &&
+	if (ctx.found &&
+	    strncmp(ctx.name, "PF-R550", 7) == 0 &&
 	    strcmp(ctx.name, CONFIG_PF550_ADV_NAME) != 0 &&
 	    strcmp(ctx.name, "PF-R550-RELAY") != 0) {
 		if (wait_console_off) {
@@ -1064,6 +1076,22 @@ static void scan_cb(const bt_addr_le_t *addr, int8_t rssi, uint8_t adv_type,
 			rower_conn = new_conn;
 			k_spin_unlock(&rower_conn_lock, key);
 			k_work_reschedule(&dial_timeout_work, K_SECONDS(10));
+		}
+		return;
+	}
+
+	/* Minimal rate-limited scan diagnostic for unmatched PF* / FTMS 0x1826 / strong nearby adv */
+	if (ctx.has_ftms_1826 ||
+	    (ctx.found && (strncmp(ctx.name, "PF", 2) == 0 || rssi >= -60))) {
+		static uint32_t last_diag_ms;
+		uint32_t now = k_uptime_get_32();
+		if (last_diag_ms == 0u || (now - last_diag_ms) >= 2000u) {
+			last_diag_ms = now;
+			char addr_str[BT_ADDR_LE_STR_LEN];
+			bt_addr_le_to_str(addr, addr_str, sizeof(addr_str));
+			LOG_WRN("SCAN_DIAG: type=%u rssi=%d ftms=%d addr=%s name=\"%s\"",
+				adv_type, rssi, ctx.has_ftms_1826 ? 1 : 0, addr_str,
+				ctx.found ? ctx.name : "");
 		}
 	}
 }

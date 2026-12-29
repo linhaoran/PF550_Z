@@ -6,6 +6,9 @@ releases/
 src/ant_key_local.h
 tools/.secrets.local.json
 tools/.garth_tokens/
+tools/.clasp/
+.clasp.json
+.clasprc.json
 tools/.venv/
 tools/__pycache__/
 .pytest_cache/

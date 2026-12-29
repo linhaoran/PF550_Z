@@ -625,6 +625,18 @@
         <a class="btn-link hidden" id="btnOpenCoachAfter" href="#" target="_blank" rel="noopener">🏆 打开私人教练</a>
       </div>
 
+      <div id="geminiNextStepsBox" style="padding:8px 10px; border-radius:8px; background:rgba(56,189,248,0.08); border:1px solid rgba(56,189,248,0.28); font-size:11.5px; line-height:1.55;">
+        <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; margin-bottom:4px;">
+          <b style="color:#7dd3fc;">✨ 下一步：0 AGY 额度 · Gemini App 3 步复盘</b>
+          <button class="sm" id="btnCopyGeminiSteps" type="button">📋 复制命令</button>
+        </div>
+        <div style="color:#cbd5e1;">
+          1. 电脑端同步/提取后复制精简包：<code>.\tools\dev.ps1 ai-brief -Copy</code><span class="muted">（刚传 Drive 时电脑先 <code>pull</code> 或 <code>extract</code>）</span><br>
+          2. 打开 Gemini Skill，<code>Ctrl+V</code> 粘贴并发送，点复制返回的 JSON<br>
+          3. 回到电脑一键回写看板并同步 Drive：<code>.\tools\dev.ps1 ai-merge</code>
+        </div>
+      </div>
+
       <div style="border-top:1px solid rgba(52,211,153,0.22); padding-top:9px;">
         <div class="curve-controls" style="margin-bottom:6px;">
           <span style="font-weight:700; color:#cbd5e1;">📈 即时力曲线抽查（确认传感器波形无异常）</span>
@@ -1450,7 +1462,11 @@
     setTimeout(() => { if (state.activePullSid === sid) { setPullProgress(false); state.activePullSid = null; } }, 1200);
 
     const startedIso = epochToIsoWithTz(hdr.start_time, hdr.tz_qhr);
-    const fileDateObj = (hdr.start_time >= EPOCH_MIN) ? new Date(hdr.start_time * 1000) : new Date();
+    const isUnchecked = (hdr.start_time >= EPOCH_MIN && hdr.tz_qhr === -127);
+    const clockStatus = isUnchecked ? 'unchecked' : (hdr.start_time >= EPOCH_MIN ? 'trusted' : 'unsynced');
+    const fileStamp = (hdr.start_time >= EPOCH_MIN)
+      ? (tsStamp(new Date(hdr.start_time * 1000)) + (isUnchecked ? '_unchecked' : ''))
+      : 'notime';
     const sKey = sessionKey(state.hwId, { boot: hdr.boot_seq, id: sid, m: hdr.meters, strokes: totalRecs });
 
     if (isCoach !== 1) {
@@ -1468,7 +1484,7 @@
           ].join(','));
         }
       }
-      const csvName = `pf550_debug_B${String(hdr.boot_seq).padStart(3, '0')}_S${String(sid).padStart(3, '0')}_${tsStamp(fileDateObj)}.csv`;
+      const csvName = `pf550_debug_B${String(hdr.boot_seq).padStart(3, '0')}_S${String(sid).padStart(3, '0')}_${fileStamp}.csv`;
       downloadBlob(new Blob([rows.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' }), csvName);
       markSyncHistory(sKey, { pulledAt: new Date().toISOString(), downloadedAt: new Date().toISOString() });
       renderSessionTable();
@@ -1512,7 +1528,7 @@
     if (anyFlags & 0x10) activeLinks.push('ANT+ FE-C');
     if (hdr.max_hr > 0) activeLinks.push('心率 HR');
 
-    const rawFilename = `pf550_ble_B${String(hdr.boot_seq).padStart(3, '0')}_S${String(sid).padStart(3, '0')}_${tsStamp(fileDateObj)}.json`;
+    const rawFilename = `pf550_ble_B${String(hdr.boot_seq).padStart(3, '0')}_S${String(sid).padStart(3, '0')}_${fileStamp}.json`;
     const rawObj = {
       exportedAt: new Date().toISOString(),
       tool: 'PF550_Z Sync v2 (BLE PF550-Sync)',
@@ -1521,6 +1537,7 @@
         hw_id: state.hwId || undefined,
         started_at: startedIso || undefined,
         start_epoch_s: hdr.start_time >= EPOCH_MIN ? hdr.start_time : 0,
+        clock_status: clockStatus,
         tz_qhr: hdr.tz_qhr,
         meters: hdr.meters, duration_s: hdr.duration_s, strokes_total: hdr.strokes_total,
         avg_watts: hdr.avg_watts, calories: hdr.calories, avg_hr: hdr.avg_hr, max_hr: hdr.max_hr,
@@ -1914,6 +1931,13 @@
   };
   $('btnUploadDrive').onclick = uploadToDrive;
   $('btnUploadAllDrive').onclick = uploadAllToDrive;
+  if ($('btnCopyGeminiSteps')) {
+    $('btnCopyGeminiSteps').onclick = async () => {
+      const cmd = '.\\tools\\dev.ps1 ai-brief -Copy\n# 贴进 Gemini Skill 后复制返回的 JSON，再运行：\n.\\tools\\dev.ps1 ai-merge';
+      try { await navigator.clipboard.writeText(cmd); showToast('已复制 Gemini 3 步复盘命令'); }
+      catch { showToast('复制失败，请手动选中命令复制'); }
+    };
+  }
   $('btnPrevStroke').onclick = () => { state.previewIdx--; drawPreviewCurve(); };
   $('btnNextStroke').onclick = () => { state.previewIdx++; drawPreviewCurve(); };
   $('btnWorstStroke').onclick = () => { if (state.lastPulled) { state.previewIdx = state.lastPulled.worstIdx; drawPreviewCurve(); } };

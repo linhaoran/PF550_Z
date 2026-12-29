@@ -2384,36 +2384,60 @@ def main() -> int:
         rep = extract_sport_report_from_bundle(bundle, force_sport=force_sp)
         out = Path(args.out) if args.out else (DEFAULT_REPORTS_DIR / f"report_{rep['session_id']}.json")
         out.parent.mkdir(parents=True, exist_ok=True)
+        ai_note = " (preserved existing AI review)" if ra.preserve_existing_ai(out, rep) else ""
         out.write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
         print(
             f"[OK] Extracted {rep['sport']} {rep['session_id']} "
             f"({rep['summary'].get('distance_m', 0)}m, {rep['summary'].get('duration_str', '')}, "
-            f"baseline={rep['scores_baseline'].get('overall')}) -> {out}"
+            f"baseline={rep['scores_baseline'].get('overall')}) -> {out}{ai_note}"
         )
         if args.rebuild_index:
             idx = ra.rebuild_index(out.parent)
             print(f"[OK] Rebuilt index ({idx['count']} reports)")
+        try:
+            import importlib.util
+            cb_path = Path(__file__).resolve().parent / "coach_brief.py"
+            cb_spec = importlib.util.spec_from_file_location("coach_brief", cb_path)
+            if cb_spec and cb_spec.loader:
+                cb_mod = importlib.util.module_from_spec(cb_spec)
+                cb_spec.loader.exec_module(cb_mod)
+                brief_path = cb_mod.write_ai_brief_for_report(rep)
+                print(f"[OK] Generated AI brief -> {brief_path} ({brief_path.stat().st_size / 1024:.1f} KB)")
+        except Exception as exc:
+            print(f"[WRN] Skipped AI brief generation: {exc}")
         return 0
 
     if args.cmd == "extract-overall":
         rep = extract_overall_report(days=args.days, end_date_str=args.end_date or None)
         out = Path(args.out) if args.out else (DEFAULT_REPORTS_DIR / f"report_{rep['session_id']}.json")
         out.parent.mkdir(parents=True, exist_ok=True)
+        ai_note = " (preserved existing AI review)" if ra.preserve_existing_ai(out, rep) else ""
         out.write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
         print(
             f"[OK] Extracted overall {rep['session_id']} "
             f"({rep['summary']['total_sessions']} sessions, {rep['summary']['total_hours']}h, "
-            f"TSB={rep['summary'].get('tsb')}) -> {out}"
+            f"TSB={rep['summary'].get('tsb')}) -> {out}{ai_note}"
         )
         if args.rebuild_index:
             idx = ra.rebuild_index(out.parent)
             print(f"[OK] Rebuilt index ({idx['count']} reports)")
+        try:
+            import importlib.util
+            cb_path = Path(__file__).resolve().parent / "coach_brief.py"
+            cb_spec = importlib.util.spec_from_file_location("coach_brief", cb_path)
+            if cb_spec and cb_spec.loader:
+                cb_mod = importlib.util.module_from_spec(cb_spec)
+                cb_spec.loader.exec_module(cb_mod)
+                brief_path = cb_mod.write_ai_brief_for_report(rep)
+                print(f"[OK] Generated AI brief -> {brief_path} ({brief_path.stat().st_size / 1024:.1f} KB)")
+        except Exception as exc:
+            print(f"[WRN] Skipped AI brief generation: {exc}")
         return 0
 
     if args.cmd == "merge-ai":
         rp = Path(args.report)
         rep = json.loads(rp.read_text(encoding="utf-8"))
-        ai_obj = json.loads(Path(args.ai).read_text(encoding="utf-8"))
+        ai_obj = ra.load_ai_json_payload(Path(args.ai))
         editions = ra.get_report_editions(rep)
 
         if isinstance(ai_obj, dict) and (isinstance(ai_obj.get("standard"), dict) or isinstance(ai_obj.get("strict"), dict)):

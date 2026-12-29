@@ -7,6 +7,14 @@ Branch & board policy:
 
 ---
 
+## [Unreleased] - 2026-12-29
+### Added
+- **三级校时可信度与防倒流（零结构体膨胀）**：复用 64B `fl_sess_hdr.tz_qhr`（`-127` = `FL_TZ_UNCHECKED`，`-128` = `FL_TZ_UNKNOWN`）；新增船道 App `0x23` 校时帧（P1 可信锁定，同 `PF550-Sync TIME`）与物理表头 `FEC2` 水位线校验兜底（P2），表头时间倒流或跳变 >1 年时标记 `_unchecked` 且不污染水位线。
+- **确定性防重文件名 + 重拉保留既有 AI 点评**：`pull_board.py`、`pf550_sync.html`、`studio/device_sync.js` 统一以训练开始时间（`YYYYMMDD_HHMMSS` / `*_unchecked` / `notime`）命名，彻底消除重复副本；`rowing_analyzer.preserve_existing_ai()` 确保重拉/重提取自动保留既有 `standard+strict` 双版本点评。
+- **AI 精简摘要包闭环与 Token 直降 ~94%**：新增 `tools/coach_brief.py`（~6–11 KB，确定性 `strict_audit` + 最新恢复基线 + 历史横向/跨项对比），挂入 `pull` / `extract` / `extract-overall` 自动生成；新增 `.\tools\dev.ps1 ai-brief`（`-Copy`）与 `ai-merge`（UTF-8 BOM / 代码块安全 + 自动 `sync-coach`）；全部 6 个 AI 教练 Skill 强制仅读取精简包；三大拉取入口增加「0 AGY 额度 · Gemini App 3 步复盘」提示。
+- **Google Drive 私人在线教练升级**：`gas_wellness_sync.gs` 默认切换 `gemini-flash-latest`（503/429 快速降级 `gemini-flash-lite-latest`）、单次请求输出完整 5 维双版本（`maxOutputTokens: 4096` + `elapsed_ms`）、新增 `raw_logs_meta.json` 增量缓存、`extractRowingReportInGas_()` + `analyzeRawLogInCloud()`（`⚡ 云端` 一键提取+点评）、`enqueueAgyReview()`（`🤖 AGY` 本地队列 `agy_queue.json`）；`gas_coach_ui.html` 支持短日期+`HH:mm`、悬停副信息与 3 级主键/指纹实时对齐。
+- **`clasp` CLI 云端部署与 BLE 扫描加固**：`tools/dev.ps1 gas`（push/deploy/status）；`prj.conf` 与 `src/rower_central.c` 增大可丢弃事件与扫描缓冲、`src/ble_sync.c` 开机 15s 静默窗口。
+
 ## [Unreleased] - 2026-12-27
 ### Added
 - **COACH v2 黑匣子与无线 `PF550-Sync`**：128 KB 逐桨 64B 二阶 4-bit DPCM2（最高 78 点力曲线）+ 第 4 路 BLE 无线拉取（IEEE CRC32 校验 + 8s 防中断倒计时保护）。

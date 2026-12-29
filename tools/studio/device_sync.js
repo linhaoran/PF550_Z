@@ -690,7 +690,12 @@
     setTimeout(() => { if (bleSync.activePullSid === sid) { setBlePullProgress(false); bleSync.activePullSid = null; } }, 1200);
 
     const startedIso = epochToIsoWithTz(hdr.start_time, hdr.tz_qhr);
+    const isUnchecked = (hdr.start_time >= EPOCH_MIN && hdr.tz_qhr === -127);
+    const clockStatus = isUnchecked ? 'unchecked' : (hdr.start_time >= EPOCH_MIN ? 'trusted' : 'unsynced');
     const fileDateObj = (hdr.start_time >= EPOCH_MIN) ? new Date(hdr.start_time * 1000) : new Date();
+    const fileStamp = (hdr.start_time >= EPOCH_MIN)
+      ? (tsStampFromDate(fileDateObj) + (isUnchecked ? '_unchecked' : ''))
+      : 'notime';
     const sKey = sessionKey(bleSync.hwId, { boot: hdr.boot_seq, id: sid, m: hdr.meters, strokes: recCount });
     if (isCoach !== 1) {
       const dv = new DataView(ordered.buffer);
@@ -707,7 +712,7 @@
           ].join(','));
         }
       }
-      const csvName = `pf550_debug_B${String(hdr.boot_seq).padStart(3, '0')}_S${String(sid).padStart(3, '0')}_${tsStampFromDate(fileDateObj)}.csv`;
+      const csvName = `pf550_debug_B${String(hdr.boot_seq).padStart(3, '0')}_S${String(sid).padStart(3, '0')}_${fileStamp}.csv`;
       S.downloadBlob(new Blob([rows.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' }), csvName);
       markSyncHistory(sKey, { pulledAt: new Date().toISOString(), exportedAt: new Date().toISOString() });
       renderSessionTable();
@@ -748,7 +753,7 @@
     if (hdr.max_hr > 0) activeLinks.push('心率 HR');
 
     const datePart = `${fileDateObj.getFullYear()}${String(fileDateObj.getMonth() + 1).padStart(2, '0')}${String(fileDateObj.getDate()).padStart(2, '0')}`;
-    const rawFilename = `pf550_ble_B${String(hdr.boot_seq).padStart(3, '0')}_S${String(sid).padStart(3, '0')}_${tsStampFromDate(fileDateObj)}.json`;
+    const rawFilename = `pf550_ble_B${String(hdr.boot_seq).padStart(3, '0')}_S${String(sid).padStart(3, '0')}_${fileStamp}.json`;
     const rawObj = {
       exportedAt: new Date().toISOString(),
       tool: 'PF550_Z Studio (BLE PF550-Sync v2)',
@@ -756,6 +761,7 @@
         session_id: hdr.session_id, boot_seq: hdr.boot_seq, version: hdr.version, end_reason: hdr.end_reason,
         hw_id: bleSync.hwId || undefined,
         started_at: startedIso || undefined,
+        clock_status: clockStatus,
         start_epoch_s: hdr.start_time >= EPOCH_MIN ? hdr.start_time : 0,
         tz_qhr: hdr.tz_qhr,
         meters: hdr.meters, duration_s: hdr.duration_s, strokes_total: hdr.strokes_total,

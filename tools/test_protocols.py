@@ -1468,6 +1468,7 @@ def test_multisport_skills_and_studio_ui_markers():
         assert p.exists(), f"Missing skill {sk}"
         txt = p.read_text(encoding="utf-8")
         assert '"standard"' in txt and '"strict"' in txt
+        assert "ai_brief_" in txt, f"Skill {sk} must enforce compact ai_brief_ input"
 
     html = (repo / "tools" / "pf550_studio.html").read_text(encoding="utf-8")
     for marker in ("sportFilterBar", "cntSportCycling", "cntSportRunning", "cntSportSwimming", "cntSportOther", "cntSportOverall", "multisportExtraPanels"):
@@ -1491,9 +1492,31 @@ def test_gdrive_private_coach_and_pages_sync_architecture(tmp_path):
 
     # 1. GitHub Pages minimal nRF52840 log downloader (no personal coach_reports bundle)
     sync_html = (repo / "tools" / "pf550_sync.html").read_text(encoding="utf-8")
-    for marker in ("7bc45900-23e8-4a1c-9f20-50463535305a", "COACH_DPCM2_LUT", "crc32Ieee", "uploadToDrive", "previewCanvas"):
+    for marker in ("7bc45900-23e8-4a1c-9f20-50463535305a", "COACH_DPCM2_LUT", "crc32Ieee", "uploadToDrive", "previewCanvas", "ai-brief -Copy", "ai-merge", "'notime'"):
         assert marker in sync_html
     assert "reports_bundle.js" not in sync_html
+
+    dev_sync_js = (repo / "tools" / "studio" / "device_sync.js").read_text(encoding="utf-8")
+    assert "'notime'" in dev_sync_js
+
+    spec_pb = importlib.util.spec_from_file_location("pull_board", repo / "tools" / "pull_board.py")
+    pb = importlib.util.module_from_spec(spec_pb)
+    spec_pb.loader.exec_module(pb)
+    assert pb.session_file_stamp(0) == "notime"
+    assert pb.session_file_stamp(1798500000, 32).startswith("202612")
+    assert not pb.session_file_stamp(1798500000, 32).endswith("_unchecked")
+    assert pb.session_file_stamp(1798500000, -127).endswith("_unchecked")
+
+    fl_c = (repo / "src" / "flight_log.c").read_text(encoding="utf-8")
+    pf_c = (repo / "src" / "pf550_service.c").read_text(encoding="utf-8")
+    pm_c = (repo / "src" / "pm5_service.c").read_text(encoding="utf-8")
+    assert "FL_TZ_UNCHECKED" in fl_c and "flight_log_set_clock_from_rower" in fl_c
+    assert "0x23" in pf_c and "flight_log_set_clock(" in pf_c
+    assert "flight_log_set_clock_from_rower(" in pm_c
+
+    studio_html = (repo / "tools" / "pf550_studio.html").read_text(encoding="utf-8")
+    for marker in ("studioGeminiNextSteps", "ai-brief -Copy", "ai-merge"):
+        assert marker in studio_html
 
     pages_yml = (repo / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
     assert "tools/pf550_sync.html" in pages_yml
@@ -1505,6 +1528,8 @@ def test_gdrive_private_coach_and_pages_sync_architecture(tmp_path):
     for marker in (
         "function doGet", "getCoachBootstrap", "syncWellnessNow", "uploadRowingLog",
         "runCloudGeminiReview", "DEFAULT_COACH_REPORTS_FOLDER", "findFolderCached_", "reports_bundle.json",
+        "gemini-flash-latest", "callGeminiWithRetry_", "buildCloudAiBrief_", "elapsed_ms",
+        "raw_logs_meta.json", "agy_queue.json", "analyzeRawLogInCloud", "enqueueAgyReview", "extractRowingReportInGas_",
     ):
         assert marker in gas_src
 
@@ -1512,6 +1537,7 @@ def test_gdrive_private_coach_and_pages_sync_architecture(tmp_path):
     for marker in (
         "google.script.run", "getCoachBootstrap", "readinessBar", "cycling", "running",
         "swimming", "overall", "btnEdStrict", "hydrateFromCache", "pf550_gas_coach_cache_v1",
+        "fmtShortDate", "analyzeRawLogInCloud", "enqueueAgyReview",
     ):
         assert marker in gas_ui
 
@@ -1536,6 +1562,183 @@ def test_gdrive_private_coach_and_pages_sync_architecture(tmp_path):
     assert (dst_dir / "report_20261227_TEST.json").exists()
     assert (dst_dir / "reports_index.json").exists()
     assert (dst_dir / "reports_bundle.json").exists()
+
+
+def test_coach_brief_compaction_and_strict_audit(tmp_path):
+    """Verify coach_brief strips raw curve/series arrays and computes deterministic strict_audit."""
+    import importlib.util
+    import json
+
+    repo = Path(__file__).resolve().parent.parent
+    spec = importlib.util.spec_from_file_location("coach_brief", repo / "tools" / "coach_brief.py")
+    cb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cb)
+
+    # Synthetic rowing report with zero-watt stroke, dip streak (>=3 strokes >=3.0%), and bulky raw points
+    stroke_series = [
+        {"id": 1, "m": 2, "w": 0, "spm": 0, "pace": 0, "hr": 110, "peak": 500.0, "ratio": 1.6, "peakPos": 0.0, "dip": 0.0, "rms": 0.3},
+        {"id": 2, "m": 12, "w": 170, "spm": 20, "pace": 128, "hr": 120, "peak": 600.0, "ratio": 1.5, "peakPos": 34.0, "dip": 0.5, "rms": 0.4},
+        {"id": 3, "m": 22, "w": 180, "spm": 21, "pace": 126, "hr": 122, "peak": 610.0, "ratio": 1.5, "peakPos": 36.0, "dip": 4.2, "rms": 0.9},
+        {"id": 4, "m": 32, "w": 175, "spm": 21, "pace": 127, "hr": 124, "peak": 605.0, "ratio": 1.5, "peakPos": 38.0, "dip": 6.5, "rms": 1.2},
+        {"id": 5, "m": 42, "w": 185, "spm": 21, "pace": 125, "hr": 126, "peak": 615.0, "ratio": 1.5, "peakPos": 40.0, "dip": 3.5, "rms": 0.8},
+        {"id": 6, "m": 52, "w": 0, "spm": 0, "pace": 0, "hr": 125, "peak": 0.0, "ratio": 0.0, "peakPos": 0.0, "dip": 0.0, "rms": 0.0},
+        {"id": 7, "m": 52, "w": 0, "spm": 0, "pace": 0, "hr": 124, "peak": 0.0, "ratio": 0.0, "peakPos": 0.0, "dip": 0.0, "rms": 0.0},
+    ]
+    rowing_report = {
+        "session_id": "20261229_TEST_ROW",
+        "sport": "rowing",
+        "sport_label": "划船 Rowing",
+        "date": "2026-12-29",
+        "summary": {"distance_m": 5000, "avg_watts": 175.0},
+        "biomechanics": {"smooth_rate_pct": 75.0},
+        "splits": [{"label": "0-500m", "avg_watts": 175.0}],
+        "firmware_health": {"health_grade": "EXCELLENT"},
+        "scores_baseline": {"overall": 85},
+        "featured_curves": [
+            {
+                "role": "best",
+                "id": 2,
+                "meters": 12,
+                "watts": 170,
+                "max_dip_pct": 0.5,
+                "raw_pts": list(range(78)),
+                "pm5_pts": list(range(78)),
+                "valleys": [{"pos": 40, "depth": 0.5}],
+            }
+        ],
+        "stroke_series": stroke_series,
+    }
+    wellness_ctx = {
+        "synced_at": "2026-12-29T10:00:00",
+        "current_readiness": {"tsb": -5.2, "hrv": 52},
+        "recent_activities": [
+            {"date": "2026-12-28", "start_local": "2026-12-28T08:00:00", "type": "VirtualRide", "name": "Z2", "moving_min": 45, "distance_m": 25000, "load": 40, "hr_zone_secs": [100, 200]},
+            {"date": "2026-12-01", "start_local": "2026-12-01T08:00:00", "type": "Run", "name": "Old", "moving_min": 30},
+        ],
+    }
+    wellness_base = {
+        "generated_at": "2026-12-29T09:00:00",
+        "windows": {
+            "d30": {"total_hours": 20.0, "total_load": 1200, "rhr": {"median": 55}, "by_sport": {"huge": 1}},
+            "d90": {"total_hours": 80.0, "total_load": 5000, "hrv": {"median": 50}, "by_sport": {"huge": 1}},
+            "d365": {"total_hours": 300.0},
+        },
+        "monthly_rollups": [{"m": "2026-11"}],
+    }
+    index_data = {
+        "reports": [
+            {"session_id": "20261229_TEST_ROW", "sport": "rowing", "date": "2026-12-29"},
+            {"session_id": "20261228_PREV_ROW", "sport": "rowing", "date": "2026-12-28", "avg_watts": 170.0, "overall_score": 88},
+            {"session_id": "20261228_CYC_1", "sport": "cycling", "date": "2026-12-28", "avg_watts": 200.0},
+        ]
+    }
+
+    brief = cb.build_ai_brief(rowing_report, wellness_ctx, wellness_base, index_data, history_limit=5)
+    assert brief["schema_version"] == "pf550_ai_brief_v1"
+    assert "stroke_series" not in brief
+    assert "featured_curves" not in brief
+    assert "time_series" not in brief
+
+    audit = brief["strict_audit"]
+    assert audit["total_strokes"] == 7
+    assert audit["active_strokes"] == 4
+    assert audit["zero_watt_count"] == 3
+    assert audit["zero_watt_ranges"] == ["1", "6-7"]
+    assert len(audit["dip_streaks"]) == 1
+    assert audit["dip_streaks"][0] == {"start_id": 3, "end_id": 5, "count": 3, "max_dip_pct": 6.5}
+    assert audit["worst_dip_strokes"][0]["id"] == 4
+    assert audit["worst_dip_strokes"][0]["dip"] == 6.5
+    assert "raw_pts" not in audit["featured_strokes"][0]
+    assert "pm5_pts" not in audit["featured_strokes"][0]
+    assert "valleys" not in audit["featured_strokes"][0]
+    assert audit["featured_strokes"][0]["id"] == 2
+
+    # Wellness compaction keeps only recent 7d activity and strips by_sport / d365 / monthly_rollups
+    assert len(brief["wellness"]["recent_7d_activities"]) == 1
+    assert "hr_zone_secs" not in brief["wellness"]["recent_7d_activities"][0]
+    assert "by_sport" not in brief["wellness"]["baseline"]["d30"]
+    assert "d365" not in brief["wellness"]["baseline"]
+    assert [r["session_id"] for r in brief["recent_same_sport"]] == ["20261228_PREV_ROW"]
+
+    # Synthetic cycling report with time_series
+    cyc_report = {
+        "session_id": "20261229_TEST_CYC",
+        "sport": "cycling",
+        "date": "2026-12-29",
+        "summary": {"distance_km": 30.0},
+        "sport_metrics": {"normalized_power": 210},
+        "time_series": [
+            {"t_min": 0.0, "w": 200, "hr": 130, "cad": 85},
+            {"t_min": 1.0, "w": 0, "hr": 132, "cad": 0},
+            {"t_min": 2.0, "w": 220, "hr": 140, "cad": 88},
+            {"t_min": 3.0, "w": 220, "hr": 144, "cad": 90},
+        ],
+    }
+    cyc_brief = cb.build_ai_brief(cyc_report)
+    assert "time_series" not in cyc_brief
+    ca = cyc_brief["strict_audit"]
+    assert ca["samples"] == 4
+    assert ca["first_half_avg_hr"] == 131.0
+    assert ca["second_half_avg_hr"] == 142.0
+    assert ca["zero_power_pct"] == 25.0
+    assert ca["zero_cadence_pct"] == 25.0
+    encoded = json.dumps(brief, ensure_ascii=False, separators=(",", ":"))
+    assert len(encoded.encode("utf-8")) < 4096
+
+    # Overall report keeps cross-sport recent specialist entries with sport tag
+    overall_report = {
+        "session_id": "20261229_ALL_14D",
+        "sport": "overall",
+        "date": "2026-12-29",
+        "summary": {"total_sessions": 3},
+    }
+    overall_brief = cb.build_ai_brief(overall_report, wellness_ctx, wellness_base, index_data, history_limit=5)
+    assert [r["session_id"] for r in overall_brief["recent_same_sport"]] == [
+        "20261229_TEST_ROW",
+        "20261228_PREV_ROW",
+        "20261228_CYC_1",
+    ]
+    assert overall_brief["recent_same_sport"][2]["sport"] == "cycling"
+
+    # Helper write_ai_brief_for_report writes valid compact UTF-8 JSON
+    out_file = tmp_path / "ai_brief_20261229_TEST_ROW.json"
+    written = cb.write_ai_brief_for_report(rowing_report, out_path=out_file)
+    assert written == out_file and out_file.exists()
+    loaded = json.loads(out_file.read_text(encoding="utf-8"))
+    assert loaded["schema_version"] == "pf550_ai_brief_v1"
+    assert "stroke_series" not in loaded
+
+    # preserve_existing_ai keeps both ai_coach and ai_coach_editions on re-extraction / re-pull
+    spec_ra = importlib.util.spec_from_file_location("rowing_analyzer", repo / "tools" / "rowing_analyzer.py")
+    ra = importlib.util.module_from_spec(spec_ra)
+    spec_ra.loader.exec_module(ra)
+    rep_path = tmp_path / "report_20261229_TEST_ROW.json"
+    rep_path.write_text(
+        json.dumps(
+            {
+                "session_id": "20261229_TEST_ROW",
+                "ai_coach": {"engine": "AGY Coach", "headline": "标准点评"},
+                "ai_coach_editions": {
+                    "standard": {"engine": "AGY Coach", "headline": "标准点评"},
+                    "strict": {"engine": "AGY Coach (Strict)", "headline": "严肃点评"},
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    fresh_rep = {"session_id": "20261229_TEST_ROW", "summary": {"distance_m": 5000}}
+    assert ra.preserve_existing_ai(rep_path, fresh_rep) is True
+    assert fresh_rep["ai_coach"]["headline"] == "标准点评"
+    assert set(fresh_rep["ai_coach_editions"].keys()) == {"standard", "strict"}
+    assert ra.preserve_existing_ai(tmp_path / "missing.json", {"session_id": "X"}) is False
+
+    # load_ai_json_payload accepts UTF-8 BOM and markdown code fences
+    bom_file = tmp_path / "ai_bom.json"
+    bom_file.write_bytes("\ufeff```json\n{\"standard\":{\"headline\":\"ok\"}}\n```\n".encode("utf-8"))
+    parsed_ai = ra.load_ai_json_payload(bom_file)
+    assert parsed_ai["standard"]["headline"] == "ok"
+
 
 
 

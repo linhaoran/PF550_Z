@@ -248,7 +248,7 @@ git commit -m "chore: bump version to vX.Y.Z"
 | **板子意外重启** | `pf log events` | 看 `BOOT #N ... rst=0x... [FAULT:MCU_RESET]`，确认是否看门狗（10s WDT）或供电瞬间跌落 |
 | **怀疑 ErgData 力曲线异常/锯齿** | `.\tools\dev.ps1 lab` | 连上串口自动开启 `pf curve on` 实测，核对：<br>• `gap` 与 `interp`：是否蓝牙丢片触发了线性插值<br>• `pm5MaxDiff`：转换误差应为 `0`<br>• 打开页面顶部「放大镜」切 `ErgData 手机比例 (1.5:1)` + `中上段放大`，区分真实生理双峰与传输问题 |
 | **ErgData 完赛未保存或卡住** | `pf stat` / `pf log events` | 确认完赛时出现 `GLOBAL STOP` 与 `PM5 SUMMARY SENT`；若未同步，检查 ErgData 是否订阅 `0x0080` Mux |
-| **三路蓝牙/ANT+ 自动化回归验证** | `.\tools\dev.ps1 test-unit`<br>`.\tools\dev.ps1 test-ble` | `test-unit` 跑 31 项离线协议/UF2/全项教练分析器/FIT解析/体能同步/Drive私有教练架构单测；`test-ble` 在 Windows 上自动扫描校验三路 BLE 服务与并发数据（需板子开启 `pf sim on` 或连接真机） |
+| **三路蓝牙/ANT+ 自动化回归验证** | `.\tools\dev.ps1 test-unit`<br>`.\tools\dev.ps1 test-ble` | `test-unit` 跑 32 项离线协议/UF2/全项教练分析器/FIT解析/体能同步/Drive私有教练架构/`coach_brief`精简包单测；`test-ble` 在 Windows 上自动扫描校验三路 BLE 服务与并发数据（需板子开启 `pf sim on` 或连接真机） |
 
 ### 5.4 Web 工具分工：本地完整版 `PF550_Z Studio` vs GitHub Pages 精简拉取器 vs Google Drive 私人教练
 
@@ -280,7 +280,7 @@ PC 本地 `PF550_Z Studio` 三大功能 Tab 一览：
 板子通电处于**非运动态**时会自动开启低频蓝牙同步通道 **`PF550-Sync`**（独立第 4 路 MAC，服务 UUID `7bc45900-23e8-4a1c-9f20-50463535305a`，运动时自动关闭、零射频干扰）：
 
 - **3 种自动进入条件**：
-  1. **模式 1（无表头待机）**：物理表头未连接（且不在建连、非 10s 宽限、非 `WAIT_OFF` 熄屏检测期）；
+  1. **模式 1（无表头待机）**：开机静默扫描满 **15 秒**后若物理表头仍未连接（且不在建连、非 10s 宽限、非 `WAIT_OFF` 熄屏检测期），自动开启同步广播（前 15 秒保留纯净射频窗口优先秒连真划船机）；
   2. **模式 2（课后 30s）**：收到任意一端课程结束信号（`GLOBAL STOP`）且停桨满 **30 秒**、无新 `START` 帧；
   3. **模式 3（久歇 60s）**：未收到结束信号但距上次拉桨或 `START` 帧已满 **60 秒**（*此模式不强行落盘 RAM，不切分当前课程*）。
 - **退出机制与 8 秒倒计时保护**：
@@ -329,8 +329,8 @@ PC 本地 `PF550_Z Studio` 三大功能 Tab 一览：
 
 脚本会自动完成：
 1. 打印 `COACH-128K` 占用情况（如 `1 sessions, 7/32 pages = 21%`），便于评估空间余量；
-2. 逐场导出原始曲线 JSON 至 `logs/pulled/pf550_board_Bxxx_Sxxx_*.json`（或 `pf550_ble_*.json`，均可直接拖入 `PF550_Z Studio` 查看）；
-3. 自动运行 [rowing_analyzer.py](file:///c:/Users/linha/Codex/PF550_Z/tools/rowing_analyzer.py) 生成定量复盘报告至 `tools/coach_reports/` 并刷新看板索引。
+2. 逐场导出原始曲线 JSON 至 `logs/pulled/pf550_board_Bxxx_Sxxx_<训练时间|_unchecked|notime>.json`（BLE 拉取为 `pf550_ble_Bxxx_Sxxx_<训练时间|_unchecked|notime>.json`）。**三级校时优先级**：① **船道 App `0x23` 校时帧 / `PF550-Sync TIME` 指令**（最高可信并锁定）→ ② **物理表头 `FEC2` 时间戳**（须 `>=` 历史最晚可信水位线且不超前 1 年）→ ③ **异常/归零兜底**（表头时间倒流或跳变时保留表头时间并标 `tz_qhr=-127` / 文件名后缀 **`_unchecked`**，归零时后缀 **`notime`**；反复拉取自动覆盖同名文件而不产生重复副本）；
+3. 自动运行 [rowing_analyzer.py](file:///c:/Users/linha/Codex/PF550_Z/tools/rowing_analyzer.py) 生成完整定量复盘报告至 `tools/coach_reports/`、刷新看板索引，并自动顺手生成 ~6–11 KB 的精简 AI 摘要包 `logs/ai_brief_<SESSION_ID>.json`（保留完整日志与曲线数据供实验室与后续深度分析）。
 
 > **清理板载存储**：确认数据已拉取归档后，如需释放 Flash，可在串口执行 `pf log clear coach`（或无线执行 `.\tools\dev.ps1 pull -Ble -ClearTarget coach`）。即使不手动清理，128 KB 环形仓满后也会自动按页循环覆盖最老的场次。
 
@@ -380,7 +380,11 @@ PC 本地 `PF550_Z Studio` 三大功能 Tab 一览：
 .\tools\dev.ps1 sport-list [-Sport all|cycling|running|swimming|rowing|other] [-Days 30]
 .\tools\dev.ps1 sport-extract -Sport cycling|running|swimming|other [-Latest | -ActivityId i12345 | -FitFile path\to\file.fit]
 .\tools\dev.ps1 sport-overall [-Days 14]
+.\tools\dev.ps1 ai-brief [-Sport all|rowing|cycling|running|swimming|other|overall] [-ReportId <id> | -ReportFile <path>] [-Copy] [-Pretty]
+.\tools\dev.ps1 ai-merge [-Sport all|...] [-ReportId <id> | -ReportFile <path>] [-AiFile <path>] [-NoSync]
 ```
+
+> **AI 精简摘要包（`coach_brief.py`）**：`pull`（USB / BLE）、`rowing_analyzer.py extract` 与 `multisport_analyzer.py extract / extract-overall` 都会在**完整保留原始日志与 `report_<SESSION_ID>.json`** 的前提下，自动在 `logs/ai_brief_<SESSION_ID>.json` 生成约 **6–11 KB**（约省 **94%** 体积）的紧凑摘要包：剔除 `stroke_series` / `raw_pts` / `pm5_pts` / `valleys` / `time_series` 等前端绘图原始数组，自动融合最新 `wellness_context.json`（近 7 天活动 + 当前就绪度）、`wellness_baseline.json`（30/90 天基线）与最近同项目历史（综合复盘则带最近跨项报告摘要），并用确定性 `strict_audit` 预提取停桨范围、连续凹陷串、最差桨及前后半程漂移。**全部 6 个 AI 教练 Skill 均强制仅读取 `logs/ai_brief_<SESSION_ID>.json`**（若恢复数据已更新或需粘贴给 Gemini App，运行 `.\tools\dev.ps1 ai-brief -ReportId <SESSION_ID> -Copy` 一键刷新并复制到剪贴板）。
 
 结果反传看板的两种方式：
 1. **方式 A：AGY 本地自动深度分析与回写（推荐主力，零 API 费用）** — 对 Antigravity 下达上述自然语言指令，AGY 会自动提取定量指标、产出 `standard` + `strict` 双版本报告写入 `tools/coach_reports/report_*.json` 并重建 `reports_bundle.js`，**刷新浏览器即可切换查看**。
@@ -412,18 +416,37 @@ PC 本地 `PF550_Z Studio` 三大功能 Tab 一览：
 3. 进入「项目设置 → 脚本属性」添加：
    - `INTERVALS_API_KEY`、`INTERVALS_ATHLETE_ID`（`0`）、`GARMIN_API_KEY`、`GARMIN_IS_CN`（`false`）
    - `DRIVE_FOLDER_PATH`（默认 `中转/划船机/wellness`）、`COACH_ROOT_FOLDER`（默认 `中转/划船机`）、`COACH_REPORTS_FOLDER`（默认 `中转/划船机/coach_reports`）
-   - `GEMINI_API_KEY`（**可选**，填写后可在私人教练页内一键云端生成双版本点评并写回 Drive，Key 永不暴露给前端）
+   - `GEMINI_API_KEY`（**可选**，填写后可在私人教练页内单次请求同时生成双版本点评并写回 Drive；默认模型 `gemini-flash-latest`，自动携带 `strict_audit` / `wellness_baseline` / 近 5 场历史精简包，遇 HTTP `503/429` 自动退避重试并降级至 `gemini-flash-lite-latest`，Toast 展示模型名与精确耗时 `elapsed_ms`，Key 永不暴露给前端）
 4. 切回编辑器运行一次 `testRunNow` 完成授权测试，再运行一次 `setupDailyTrigger` 安装每天 **07:30 / 21:30** 定时体能同步；
 5. 点击右上角 **「部署 → 新建部署 → Web 应用」**：
    - **执行身份**：我（Me）
    - **谁可以访问**：**仅我自己（Only myself）** ← 核心隐私保护，需 Google 账号登录方可打开
-   - 复制生成的 Web App URL 收藏到手机/电脑浏览器，即可随时浏览全部 5 项运动（划船/骑行/跑步/游泳/综合复盘）的双版本 AI 报告、实时体能/恢复条、力曲线对比与历史趋势；
+   - 复制生成的 Web App URL 收藏到手机/电脑浏览器，即可随时浏览全部 5 项运动（划船/骑行/跑步/游泳/综合复盘）的双版本 AI 报告、实时体能/恢复条、力曲线对比与历史趋势；「Drive 待分析原始日志」面板基于 `raw_logs_meta.json` 增量缓存直接展示短日期（今天/昨天/前天/MM-DD）+ 核心指标（悬停查看完整文件名、桨数、RPE 与备注），并提供 **`⚡ 云端`**（一键云端定量提取 + Gemini 双版本点评写回 Drive）与 **`🤖 AGY`**（写入本地队列 `agy_queue.json` 并复制复盘指令）两个按钮；
 6. **同步本地 AGY 生成的报告到 Drive**：在本地完成复盘后执行一行命令即可将 `tools/coach_reports/` 镜像到 Google Drive，私人在线教练刷新立即可见：
    ```powershell
    .\tools\dev.ps1 sync-coach
    ```
 7. **（可选）为 GitHub Pages 蓝牙拉取器开通“一键直传 Google Drive”**：
    - 如希望手机蓝牙拉完后免手动保存、一键落盘到 Drive，可另建一个独立极简 GAS 项目，粘贴 [tools/gas_log_upload.gs](tools/gas_log_upload.gs)，在脚本属性设置 `UPLOAD_TOKEN`（至少 12 位强口令），部署为 `Execute as: Me / Who has access: Anyone`，并将该 URL + 口令填入 `https://linhaoran.github.io/PF550_Z/` 右上角「☁️ 云端配置」。该桥接脚本**严格只写不读（Write-Only）**，仅校验口令并接收 `pf550_*.json/csv/log`，永不读取或返回任何个人报告。
+8. **通过 `clasp` 命令行一键推送与原地部署（推荐，免手动粘贴网页端）**：
+   - 已集成 `@google/clasp` 到 `.\tools\dev.ps1 gas`，所有绑定 ID 与本地暂存均位于 `.gitignore` 忽略的 `tools/.clasp/`，不会污染 Git 仓库，且不会修改原有 `tools/gas_*.gs` 源码路径。
+   - **首次一次性配置**：
+     1. 打开 `https://script.google.com/home/usersettings` 开启 **Google Apps Script API**；
+     2. 登录授权：`.\tools\dev.ps1 gas -GasAction login`；
+     3. 绑定现有项目（`ScriptId` 可在 GAS 编辑器「项目设置」中复制；省略 `-DeploymentId` 会自动列出现有部署 ID 供原地更新）：
+        ```powershell
+        .\tools\dev.ps1 gas -GasAction bind -GasTarget coach -ScriptId <COACH_SCRIPT_ID> [-DeploymentId <DEPLOYMENT_ID>]
+        .\tools\dev.ps1 gas -GasAction bind -GasTarget upload -ScriptId <UPLOAD_SCRIPT_ID> [-DeploymentId <DEPLOYMENT_ID>]
+        ```
+   - **日常更新（自动保持 Web App URL 不变）**：
+     ```powershell
+     .\tools\dev.ps1 gas -GasAction status                          # 查看 clasp 版本、登录态与绑定状态
+     .\tools\dev.ps1 gas -GasAction push -GasTarget coach           # 仅推送代码到云端编辑器
+     .\tools\dev.ps1 gas -GasAction deploy -GasTarget coach         # 推送并原地更新部署 (-Message "说明")
+     .\tools\dev.ps1 gas -GasAction deploy -GasTarget upload        # 推送并原地更新只写上传桥
+     .\tools\dev.ps1 gas -GasAction deployments -GasTarget coach    # 查看云端部署 ID 列表
+     .\tools\dev.ps1 gas -GasAction open -GasTarget coach           # 浏览器打开对应 GAS 编辑器
+     ```
 
 ### 7.4 关键生物力学指标怎么看？
 
@@ -453,7 +476,7 @@ PC 本地 `PF550_Z Studio` 三大功能 Tab 一览：
 # --- 调试与验证 ---
 .\tools\dev.ps1 monitor                            # 打开串口日志与 pf550> 交互终端
 .\tools\dev.ps1 studio                             # 打开统一 PF550_Z Studio（默认 #lab，含采集与复盘）
-.\tools\dev.ps1 test-unit                          # 运行 31 项离线单元测试
+.\tools\dev.ps1 test-unit                          # 运行 32 项离线单元测试
 .\tools\dev.ps1 test-ble -Seconds 8                # 运行 Windows 三路 BLE 自动化验证
 
 # --- 离线拉取与全项耐力 AI 训练复盘 ---
@@ -467,6 +490,11 @@ PC 本地 `PF550_Z Studio` 三大功能 Tab 一览：
 .\tools\dev.ps1 sport-extract -Sport cycling|running|swimming|other [-Latest | -FitFile x.fit]
                                                    # 提取骑行/跑步/游泳/其他运动确定性量化报告到看板
 .\tools\dev.ps1 sport-overall [-Days 14]           # 生成跨项综合耐力与恢复周期复盘报告
+.\tools\dev.ps1 ai-brief [-Sport all|rowing|cycling|running|swimming|other|overall] [-Copy]
+                                                   # 生成 ~5–8 KB AI 专用精简摘要包 (logs/ai_brief_*.json)
+.\tools\dev.ps1 ai-merge [-ReportId <id>]          # 从剪贴板读取 AI 双版本 JSON（兼容 BOM/代码块）合并并同步 Drive
 .\tools\dev.ps1 coach                              # 直接打开 PC 本地 PF550_Z Studio 复盘看板 (:8765/#coach)
 .\tools\dev.ps1 sync-coach                         # 重建索引并将本地 coach_reports/ 同步到 Google Drive 私人教练目录
+.\tools\dev.ps1 gas -GasAction status              # 查看 clasp 版本、登录态与 GAS 项目绑定状态
+.\tools\dev.ps1 gas -GasAction deploy -GasTarget coach  # 一键推送并原地更新私人教练 GAS 部署（保持 URL 不变）
 ```

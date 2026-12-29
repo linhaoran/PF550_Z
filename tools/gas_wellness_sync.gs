@@ -38,7 +38,8 @@ const DEFAULT_DAYS = 14;
 const DEFAULT_FOLDER_PATH = '中转/划船机/wellness';
 const DEFAULT_COACH_ROOT_FOLDER = '中转/划船机';
 const DEFAULT_COACH_REPORTS_FOLDER = '中转/划船机/coach_reports';
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_GEMINI_MODEL = 'gemini-flash-latest';
+const FALLBACK_GEMINI_MODELS = ['gemini-flash-latest', 'gemini-flash-lite-latest'];
 const DEFAULT_TZ = 'Asia/Shanghai';
 
 function testRunNow() {
@@ -839,20 +840,109 @@ function getCoachBootstrap() {
 
   const rawLogs = [];
   if (rootFolder) {
+    const metaFileObj = readJsonFileIfPresent_(rootFolder, 'raw_logs_meta.json');
+    const metaCache = (metaFileObj && metaFileObj.items && typeof metaFileObj.items === 'object') ? metaFileObj.items : {};
+    let metaDirty = false;
+
+    const queueObj = readJsonFileIfPresent_(rootFolder, 'agy_queue.json');
+    const queueByFile = {};
+    const queueBySid = {};
+    if (queueObj && Array.isArray(queueObj.items)) {
+      queueObj.items.forEach(function (qi) {
+        if (!qi || typeof qi !== 'object') return;
+        const qs = String(qi.status || '');
+        if (qi.filename) queueByFile[String(qi.filename)] = qs;
+        if (qi.session_id) queueBySid[String(qi.session_id)] = qs;
+      });
+    }
+
+    const rawCandidates = [];
     const it = rootFolder.getFiles();
     while (it.hasNext()) {
       const f = it.next();
       const name = f.getName();
       if (!/^pf550_(ble|curves)_.*\.json$/i.test(name)) continue;
-      rawLogs.push({
+      rawCandidates.push({
+        file: f,
+        id: f.getId(),
         name: name,
         size_kb: Math.round(f.getSize() / 1024),
+        mtime: f.getLastUpdated().getTime(),
         updated_at: Utilities.formatDate(f.getLastUpdated(), tz, 'yyyy-MM-dd HH:mm'),
       });
     }
-    rawLogs.sort(function (a, b) {
-      return String(b.updated_at).localeCompare(String(a.updated_at)) || String(b.name).localeCompare(String(a.name));
+    rawCandidates.sort(function (a, b) {
+      return (b.mtime - a.mtime) || String(b.name).localeCompare(String(a.name));
     });
+
+    rawCandidates.slice(0, 20).forEach(function (rc) {
+      const cached = metaCache[rc.id];
+      let meta = null;
+      if (cached && cached.mtime === rc.mtime && cached.summary) {
+        meta = cached.summary;
+      } else {
+        try {
+          const rawObj = JSON.parse(rc.file.getBlob().getDataAsString('UTF-8'));
+          meta = summarizeRawLogObj_(rawObj, rc.name, rc.updated_at, tz);
+          metaCache[rc.id] = { mtime: rc.mtime, name: rc.name, summary: meta };
+          metaDirty = true;
+        } catch (e) {
+          meta = summarizeRawLogObj_(null, rc.name, rc.updated_at, tz);
+        }
+      }
+
+      const sid = meta && meta.session_id ? String(meta.session_id) : '';
+      const matchedRep = findMatchedReport_(meta, rc.name, reports);
+      const matchedSid = matchedRep ? String(matchedRep.session_id || '') : '';
+      let reportStatus = 'pending';
+      let aiEngine = '';
+      if (matchedRep) {
+        const hasEd = matchedRep.ai_coach_editions && (matchedRep.ai_coach_editions.standard || matchedRep.ai_coach_editions.strict);
+        const hasAi = Boolean(matchedRep.ai_coach && typeof matchedRep.ai_coach === 'object' && Object.keys(matchedRep.ai_coach).length);
+        if (hasEd || hasAi) {
+          reportStatus = 'reviewed';
+          const aiObj = (matchedRep.ai_coach_editions && (matchedRep.ai_coach_editions.standard || matchedRep.ai_coach_editions.strict)) || matchedRep.ai_coach || {};
+          aiEngine = String(aiObj.engine || 'AI');
+        } else {
+          reportStatus = 'quant_only';
+        }
+      }
+      const qStatus = queueByFile[rc.name] || (sid ? queueBySid[sid] : '') || (matchedSid ? queueBySid[matchedSid] : '') || '';
+
+      rawLogs.push({
+        name: rc.name,
+        size_kb: rc.size_kb,
+        updated_at: rc.updated_at,
+        session_id: sid,
+        matched_session_id: matchedSid,
+        started_at: meta.started_at || rc.updated_at,
+        started_date: meta.started_date || rc.updated_at.slice(0, 10),
+        started_hm: meta.started_hm || rc.updated_at.slice(11, 16),
+        clock_status: meta.clock_status || (/_unchecked\.json$/i.test(rc.name) ? 'unchecked' : (/_notime\.json$/i.test(rc.name) ? 'unsynced' : 'trusted')),
+        distance_m: meta.distance_m || 0,
+        duration_s: meta.duration_s || 0,
+        duration_str: meta.duration_str || '',
+        avg_watts: meta.avg_watts || 0,
+        avg_pace_str: meta.avg_pace_str || '',
+        avg_hr: meta.avg_hr || 0,
+        avg_spm: meta.avg_spm || 0,
+        stroke_count: meta.stroke_count || 0,
+        rpe: meta.rpe !== undefined ? meta.rpe : null,
+        user_note: meta.user_note || '',
+        report_status: reportStatus,
+        ai_engine: aiEngine,
+        agy_queue_status: qStatus,
+      });
+    });
+
+    if (metaDirty) {
+      try {
+        upsertJsonFile_(rootFolder, 'raw_logs_meta.json', {
+          updated_at: Utilities.formatDate(new Date(), tz, "yyyy-MM-dd'T'HH:mm:ss"),
+          items: metaCache,
+        });
+      } catch (e) {}
+    }
   }
 
   return {
@@ -915,21 +1005,774 @@ function uploadRowingLog(filename, contentText) {
   return { ok: true, folder: targetPath, filename: safeName, bytes: body.length, is_report: isReport };
 }
 
+function compactObj_(obj, keys) {
+  const out = {};
+  if (!obj || typeof obj !== 'object') return out;
+  keys.forEach(function (k) {
+    const v = obj[k];
+    if (v !== null && v !== undefined && v !== '') out[k] = v;
+  });
+  return out;
+}
+
+function compressRanges_(ids, maxRanges) {
+  if (!Array.isArray(ids) || !ids.length) return [];
+  const uniq = Array.from(new Set(ids)).sort(function (a, b) { return a - b; });
+  const ranges = [];
+  let start = uniq[0], prev = uniq[0];
+  for (let i = 1; i < uniq.length; i++) {
+    const cur = uniq[i];
+    if (cur === prev + 1) { prev = cur; continue; }
+    ranges.push(start === prev ? String(start) : (start + '-' + prev));
+    start = cur; prev = cur;
+  }
+  ranges.push(start === prev ? String(start) : (start + '-' + prev));
+  return ranges.slice(0, maxRanges || 15);
+}
+
+function auditRowingStrokes_(strokeSeries, featuredCurves) {
+  const total = strokeSeries.length;
+  const zeroIds = [];
+  const activeWatts = [];
+  const peakPosVals = [];
+  const dipStreaks = [];
+  const dipCandidates = [];
+  let curStart = null, curEnd = null, curCount = 0, curMaxDip = 0;
+
+  for (let i = 0; i < total; i++) {
+    const st = strokeSeries[i];
+    if (!st || typeof st !== 'object') continue;
+    const sid = isFinite(Number(st.id)) ? Number(st.id) : (i + 1);
+    const w = num_(st.w);
+    if (w === null || w <= 0) {
+      zeroIds.push(sid);
+    } else {
+      activeWatts.push(w);
+      const pp = num_(st.peakPos);
+      if (pp !== null && pp > 0) peakPosVals.push(pp);
+    }
+    const dip = num_(st.dip) || 0;
+    if (dip > 0) {
+      dipCandidates.push({
+        id: sid, m: st.m, w: st.w, spm: st.spm, hr: st.hr,
+        peakPos: st.peakPos, dip: round_(dip, 2), rms: st.rms,
+      });
+    }
+    if (dip >= 3.0) {
+      if (curStart === null) {
+        curStart = sid; curEnd = sid; curCount = 1; curMaxDip = dip;
+      } else {
+        curEnd = sid; curCount++;
+        if (dip > curMaxDip) curMaxDip = dip;
+      }
+    } else {
+      if (curCount >= 3) {
+        dipStreaks.push({ start_id: curStart, end_id: curEnd, count: curCount, max_dip_pct: round_(curMaxDip, 2) });
+      }
+      curStart = null; curEnd = null; curCount = 0; curMaxDip = 0;
+    }
+  }
+  if (curCount >= 3) {
+    dipStreaks.push({ start_id: curStart, end_id: curEnd, count: curCount, max_dip_pct: round_(curMaxDip, 2) });
+  }
+  dipStreaks.sort(function (a, b) {
+    return (b.count - a.count) || (b.max_dip_pct - a.max_dip_pct) || (a.start_id - b.start_id);
+  });
+  dipCandidates.sort(function (a, b) { return (b.dip - a.dip) || (a.id - b.id); });
+
+  const audit = {
+    total_strokes: total,
+    active_strokes: activeWatts.length,
+    zero_watt_count: zeroIds.length,
+    zero_watt_ranges: compressRanges_(zeroIds, 15),
+  };
+  if (activeWatts.length >= 2) {
+    const meanW = activeWatts.reduce(function (a, b) { return a + b; }, 0) / activeWatts.length;
+    const varW = activeWatts.reduce(function (a, b) { return a + Math.pow(b - meanW, 2); }, 0) / activeWatts.length;
+    const stdW = Math.sqrt(varW);
+    audit.active_watts_std = round_(stdW, 1);
+    if (meanW > 0) audit.active_watts_cv_pct = round_((stdW / meanW) * 100, 1);
+  }
+  if (peakPosVals.length) {
+    audit.peak_pos_p10_p50_p90 = [
+      round_(pct_(peakPosVals, 10), 1),
+      round_(pct_(peakPosVals, 50), 1),
+      round_(pct_(peakPosVals, 90), 1),
+    ];
+  }
+  if (dipStreaks.length) audit.dip_streaks = dipStreaks.slice(0, 8);
+  if (dipCandidates.length) audit.worst_dip_strokes = dipCandidates.slice(0, 5);
+  if (Array.isArray(featuredCurves) && featuredCurves.length) {
+    const fcKeys = ['role', 'id', 'meters', 'watts', 'spm', 'hr', 'peak', 'ratio', 'peak_pos_pct', 'mid_rms_pct', 'max_dip_pct', 'max_dip_pos_pct', 'gap', 'interp'];
+    audit.featured_strokes = featuredCurves
+      .filter(function (fc) { return fc && typeof fc === 'object'; })
+      .map(function (fc) { return compactObj_(fc, fcKeys); });
+  }
+  return audit;
+}
+
+function auditTimeSeries_(timeSeries) {
+  const n = timeSeries.length;
+  const audit = { samples: n };
+  if (!n) return audit;
+  const mid = Math.floor(n / 2);
+  const first = timeSeries.slice(0, mid);
+  const second = timeSeries.slice(mid);
+  function avgKey(arr, k) {
+    return avg_(arr.map(function (r) { return r && typeof r === 'object' ? num_(r[k]) : null; }));
+  }
+  const fhHr = avgKey(first, 'hr'), shHr = avgKey(second, 'hr');
+  const fhW = avgKey(first, 'w'), shW = avgKey(second, 'w');
+  if (fhHr !== null) audit.first_half_avg_hr = round_(fhHr, 1);
+  if (shHr !== null) audit.second_half_avg_hr = round_(shHr, 1);
+  if (fhW !== null) audit.first_half_avg_w = round_(fhW, 1);
+  if (shW !== null) audit.second_half_avg_w = round_(shW, 1);
+
+  const wVals = timeSeries.map(function (r) { return r && typeof r === 'object' ? num_(r.w) : null; }).filter(function (v) { return v !== null; });
+  if (wVals.length) {
+    const zW = wVals.filter(function (v) { return v <= 0; }).length;
+    audit.zero_power_pct = round_((zW / wVals.length) * 100, 1);
+    const activeW = wVals.filter(function (v) { return v > 0; });
+    if (activeW.length >= 2) {
+      const mW = activeW.reduce(function (a, b) { return a + b; }, 0) / activeW.length;
+      const vW = activeW.reduce(function (a, b) { return a + Math.pow(b - mW, 2); }, 0) / activeW.length;
+      audit.active_watts_std = round_(Math.sqrt(vW), 1);
+    }
+  }
+  const cVals = timeSeries.map(function (r) { return r && typeof r === 'object' ? num_(r.cad) : null; }).filter(function (v) { return v !== null; });
+  if (cVals.length) {
+    const zC = cVals.filter(function (v) { return v <= 0; }).length;
+    audit.zero_cadence_pct = round_((zC / cVals.length) * 100, 1);
+  }
+  return audit;
+}
+
+function buildCloudAiBrief_(rep, wellnessCtx, wellnessBase, indexObj) {
+  const sport = String(rep.sport || 'rowing');
+  const sid = String(rep.session_id || '');
+  const brief = {
+    schema_version: 'pf550_ai_brief_v1',
+    session: compactObj_(rep, ['session_id', 'sport', 'sport_label', 'date', 'time_range', 'activity_name', 'data_source']),
+  };
+  if (!brief.session.sport) brief.session.sport = sport;
+  if (rep.summary) brief.summary = rep.summary;
+  ['biomechanics', 'sport_metrics', 'firmware_health', 'scores_baseline'].forEach(function (k) {
+    if (rep[k] !== undefined && rep[k] !== null) brief[k] = rep[k];
+  });
+  if (Array.isArray(rep.splits) && rep.splits.length) brief.splits = rep.splits.slice(0, 24);
+
+  if (Array.isArray(rep.stroke_series) && rep.stroke_series.length) {
+    brief.strict_audit = auditRowingStrokes_(rep.stroke_series, rep.featured_curves);
+  } else if (Array.isArray(rep.time_series) && rep.time_series.length) {
+    brief.strict_audit = auditTimeSeries_(rep.time_series);
+  }
+
+  const wOut = {};
+  if (wellnessCtx && typeof wellnessCtx === 'object') {
+    if (wellnessCtx.synced_at) wOut.synced_at = wellnessCtx.synced_at;
+    if (wellnessCtx.current_readiness) wOut.current_readiness = wellnessCtx.current_readiness;
+    if (Array.isArray(wellnessCtx.recent_activities) && wellnessCtx.recent_activities.length) {
+      const refStr = String(rep.date || '').slice(0, 10);
+      const refMs = refStr ? Date.parse(refStr + 'T00:00:00Z') : NaN;
+      const filtered = wellnessCtx.recent_activities.filter(function (a) {
+        if (!a || typeof a !== 'object') return false;
+        if (!isFinite(refMs) || !a.date) return true;
+        const aMs = Date.parse(String(a.date).slice(0, 10) + 'T00:00:00Z');
+        if (!isFinite(aMs)) return true;
+        const d = (refMs - aMs) / 86400000;
+        return d >= -1 && d <= 7;
+      }).sort(function (a, b) {
+        return String(b.start_local || b.date || '').localeCompare(String(a.start_local || a.date || ''));
+      });
+      const actKeys = ['date', 'type', 'name', 'moving_min', 'distance_m', 'avg_hr', 'avg_watts', 'load', 'calories'];
+      if (filtered.length) {
+        wOut.recent_7d_activities = filtered.slice(0, 10).map(function (a) { return compactObj_(a, actKeys); });
+      }
+    }
+  }
+  if (wellnessBase && wellnessBase.windows && typeof wellnessBase.windows === 'object') {
+    const bKeys = ['total_hours', 'total_load', 'rhr', 'hrv', 'sleep_h', 'steps', 'body_battery_high_avg', 'ctl', 'weight_kg'];
+    const bOut = {};
+    ['d30', 'd90'].forEach(function (wk) {
+      if (wellnessBase.windows[wk] && typeof wellnessBase.windows[wk] === 'object') {
+        const cw = compactObj_(wellnessBase.windows[wk], bKeys);
+        if (Object.keys(cw).length) bOut[wk] = cw;
+      }
+    });
+    if (Object.keys(bOut).length) wOut.baseline = bOut;
+  }
+  if (Object.keys(wOut).length) brief.wellness = wOut;
+
+  if (indexObj && Array.isArray(indexObj.reports)) {
+    const isOverall = sport === 'overall';
+    const limit = isOverall ? 8 : 5;
+    const hKeys = ['sport', 'date', 'session_id', 'distance_m', 'duration_str', 'avg_watts', 'avg_pace_str', 'avg_spm', 'avg_hr', 'watts_per_hr', 'smooth_rate_pct', 'training_load', 'overall_score', 'strict_score', 'headline'];
+    const matches = [];
+    for (let i = 0; i < indexObj.reports.length; i++) {
+      const it = indexObj.reports[i];
+      if (!it || typeof it !== 'object') continue;
+      const iSp = String(it.sport || 'rowing');
+      const iSid = String(it.session_id || '');
+      if (iSid === sid) continue;
+      if (!isOverall && iSp !== sport) continue;
+      const row = compactObj_(it, hKeys);
+      if (!row.sport) row.sport = iSp;
+      matches.push(row);
+      if (matches.length >= limit) break;
+    }
+    if (matches.length) brief.recent_same_sport = matches;
+  }
+  return brief;
+}
+
+function callGeminiWithRetry_(apiKey, candidateModels, prompt) {
+  const seen = {};
+  const models = [];
+  candidateModels.forEach(function (m) {
+    const clean = String(m || '').trim().replace(/^models\//i, '');
+    if (clean && !seen[clean]) { seen[clean] = true; models.push(clean); }
+  });
+
+  const errors = [];
+  let totalAttempts = 0;
+  for (let mi = 0; mi < models.length; mi++) {
+    const model = models[mi];
+    const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(apiKey);
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      totalAttempts++;
+      const resp = UrlFetchApp.fetch(url, {
+        method: 'post',
+        contentType: 'application/json',
+        payload: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: 'application/json', temperature: 0.4, maxOutputTokens: 4096 },
+        }),
+        muteHttpExceptions: true,
+      });
+      const code = resp.getResponseCode();
+      const rawText = resp.getContentText() || '';
+      if (code >= 200 && code < 300) {
+        const body = JSON.parse(rawText);
+        const text = body && body.candidates && body.candidates[0] && body.candidates[0].content && body.candidates[0].content.parts && body.candidates[0].content.parts[0]
+          ? String(body.candidates[0].content.parts[0].text || '').trim()
+          : '';
+        if (!text) {
+          errors.push(model + ': empty response');
+          break;
+        }
+        return { text: text, model: model, attempts: totalAttempts };
+      }
+
+      let detail = '';
+      try {
+        const errBody = JSON.parse(rawText);
+        detail = (errBody && errBody.error && errBody.error.message) ? String(errBody.error.message) : '';
+      } catch (e) {
+        detail = rawText.replace(/\s+/g, ' ').trim();
+      }
+      if (detail.length > 180) detail = detail.slice(0, 180) + '...';
+      errors.push('HTTP ' + code + ' (' + model + ')' + (detail ? ': ' + detail : ''));
+
+      if ((code === 503 || code === 429) && mi < models.length - 1) {
+        Utilities.sleep(1500);
+        break;
+      }
+      if ((code === 503 || code === 429) && attempt < 2) {
+        Utilities.sleep(2000);
+        continue;
+      }
+      break;
+    }
+  }
+  throw new Error('Gemini 失败 — ' + errors.join(' | '));
+}
+
+function getSportScoreKeys_(sport, scoresBaseline) {
+  const map = {
+    rowing: ['overall', 'catch', 'smoothness', 'pacing', 'efficiency'],
+    cycling: ['overall', 'power_discipline', 'aerobic_efficiency', 'cadence_control', 'pacing'],
+    running: ['overall', 'pacing', 'aerobic_efficiency', 'cadence_form', 'zone_discipline'],
+    swimming: ['overall', 'efficiency', 'pacing', 'stroke_stability', 'density'],
+    other: ['overall', 'zone_control', 'duration_volume', 'hr_stability', 'recovery_fit'],
+    overall: ['overall', 'load_balance', 'recovery', 'polarization', 'consistency'],
+  };
+  const sp = String(sport || 'rowing');
+  if (map[sp]) return map[sp];
+  if (scoresBaseline && typeof scoresBaseline === 'object') {
+    const ks = Object.keys(scoresBaseline);
+    if (ks.length) return ks;
+  }
+  return map.rowing;
+}
+
+function stripJsonFence_(text) {
+  let s = String(text || '').trim();
+  if (s.indexOf('```') === 0) {
+    const nl = s.indexOf('\n');
+    if (nl >= 0) s = s.slice(nl + 1).trim();
+    if (s.slice(-3) === '```') s = s.slice(0, -3).trim();
+  }
+  return s;
+}
+
+function fmtPace_(sec) {
+  if (!sec || !isFinite(sec) || sec <= 0) return '';
+  const s = Math.round(sec);
+  return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2);
+}
+
+function fmtDur_(sec) {
+  if (!sec || !isFinite(sec) || sec <= 0) return '';
+  const s = Math.round(sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  return h > 0 ? (h + ':' + ('0' + m).slice(-2) + ':' + ('0' + rem).slice(-2)) : (m + ':' + ('0' + rem).slice(-2));
+}
+
+function pad3_(n) {
+  const s = String(Math.max(0, Math.floor(Number(n) || 0)));
+  return s.length >= 3 ? s : ('000' + s).slice(-3);
+}
+
+function extractBoardKey_(str) {
+  const m = String(str || '').match(/B(\d+)_S(\d+)/i);
+  if (!m) return '';
+  return 'B' + pad3_(m[1]) + '_S' + pad3_(m[2]);
+}
+
+function findMatchedReport_(meta, fileName, reportsList) {
+  if (!Array.isArray(reportsList) || !reportsList.length) return null;
+  const sid = meta && meta.session_id ? String(meta.session_id) : '';
+  const bk = extractBoardKey_(sid || fileName);
+  const dM = Number((meta && meta.distance_m) || 0);
+  const sCnt = Number((meta && meta.stroke_count) || 0);
+  const dtStr = String((meta && meta.started_date) || '');
+
+  // Tier 1: exact session_id match
+  if (sid) {
+    for (let i = 0; i < reportsList.length; i++) {
+      if (String(reportsList[i].session_id || '') === sid) return reportsList[i];
+    }
+  }
+  // Tier 2: hardware monotonic Bxxx_Sxxx primary key match (guard with distance if both present)
+  if (bk) {
+    for (let i = 0; i < reportsList.length; i++) {
+      const r = reportsList[i];
+      const rBk = extractBoardKey_(r.session_id || (r.source_files && r.source_files.json));
+      if (rBk !== bk) continue;
+      const rDist = Number((r.summary && r.summary.distance_m) || 0);
+      if (dM > 0 && rDist > 0 && Math.abs(dM - rDist) > 20) continue;
+      return r;
+    }
+  }
+  // Tier 3: exact source filename OR same-day rowing distance+strokes fingerprint
+  for (let i = 0; i < reportsList.length; i++) {
+    const r = reportsList[i];
+    if (r.source_files && r.source_files.json && String(r.source_files.json) === String(fileName)) return r;
+    if (String(r.sport || 'rowing') !== 'rowing') continue;
+    const rDist = Number((r.summary && r.summary.distance_m) || 0);
+    const rStrokes = Number((r.summary && r.summary.stroke_count) || 0);
+    if (dtStr && String(r.date || '') === dtStr && dM > 0 && Math.abs(rDist - dM) <= 5 && sCnt > 0 && Math.abs(rStrokes - sCnt) <= 2) {
+      return r;
+    }
+  }
+  return null;
+}
+
+function parseStampFromFilename_(fileName) {
+  const m = String(fileName || '').match(/(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/);
+  if (!m) return null;
+  return {
+    datePart: m[1] + m[2] + m[3],
+    dateIso: m[1] + '-' + m[2] + '-' + m[3],
+    hm: m[4] + ':' + m[5],
+    full: m[1] + '-' + m[2] + '-' + m[3] + ' ' + m[4] + ':' + m[5],
+  };
+}
+
+function summarizeRawLogObj_(rawObj, fileName, fallbackUpdatedAt, tz) {
+  const fnStamp = parseStampFromFilename_(fileName);
+  const fb = String(fallbackUpdatedAt || '');
+  let startedDate = fnStamp ? fnStamp.dateIso : fb.slice(0, 10);
+  let startedHm = fnStamp ? fnStamp.hm : fb.slice(11, 16);
+  let startedAt = (startedDate && startedHm) ? (startedDate + ' ' + startedHm) : fb;
+  let datePart = startedDate.replace(/-/g, '');
+
+  const bs = (rawObj && rawObj.board_session && typeof rawObj.board_session === 'object') ? rawObj.board_session : {};
+  const strokes = (rawObj && Array.isArray(rawObj.strokes)) ? rawObj.strokes : [];
+
+  const startEpoch = Number(bs.start_epoch_s || bs.started_at || 0);
+  if (isFinite(startEpoch) && startEpoch >= 1700000000) {
+    const dtObj = new Date(startEpoch * 1000);
+    startedDate = Utilities.formatDate(dtObj, tz || DEFAULT_TZ, 'yyyy-MM-dd');
+    startedHm = Utilities.formatDate(dtObj, tz || DEFAULT_TZ, 'HH:mm');
+    startedAt = startedDate + ' ' + startedHm;
+    datePart = Utilities.formatDate(dtObj, tz || DEFAULT_TZ, 'yyyyMMdd');
+  }
+
+  let sessionId = '';
+  if (bs.boot_seq !== undefined && bs.session_id !== undefined && Number(bs.session_id) > 0) {
+    sessionId = datePart + '_B' + pad3_(bs.boot_seq) + '_S' + pad3_(bs.session_id);
+  } else {
+    const mBs = String(fileName || '').match(/B(\d+)_S(\d+)/i);
+    if (mBs) {
+      sessionId = datePart + '_B' + pad3_(mBs[1]) + '_S' + pad3_(mBs[2]);
+    } else {
+      sessionId = String(fileName || '').replace(/^pf550_(ble|curves)_/i, '').replace(/\.json$/i, '').slice(0, 48);
+    }
+  }
+
+  const distM = num_(bs.meters) || (strokes.length ? (num_((strokes[strokes.length - 1].meta || {}).meters) || 0) : 0);
+  const durS = num_(bs.duration_s) || 0;
+  let avgWatts = num_(bs.avg_watts) || 0;
+  let avgHr = num_(bs.avg_hr) || 0;
+  const strokeCnt = num_(bs.strokes_total) || strokes.length || 0;
+
+  let avgSpm = 0;
+  if (strokes.length) {
+    const spmArr = strokes.map(function (s) { return num_((s.meta || {}).spm); }).filter(function (v) { return v !== null && v > 0; });
+    if (spmArr.length) avgSpm = round_(avg_(spmArr), 1);
+    if (!avgWatts) {
+      const wArr = strokes.map(function (s) { return num_((s.meta || {}).watts); }).filter(function (v) { return v !== null && v > 0; });
+      if (wArr.length) avgWatts = Math.round(avg_(wArr));
+    }
+    if (!avgHr) {
+      const hrArr = strokes.map(function (s) { return num_((s.meta || {}).hr); }).filter(function (v) { return v !== null && v > 0; });
+      if (hrArr.length) avgHr = Math.round(avg_(hrArr));
+    }
+  }
+  const paceSec = (distM > 0 && durS > 0) ? (durS / (distM / 500)) : 0;
+
+  const fbObj = (rawObj && rawObj.user_feedback && typeof rawObj.user_feedback === 'object') ? rawObj.user_feedback : {};
+  const rpe = num_(fbObj.rpe !== undefined ? fbObj.rpe : (rawObj && rawObj.rpe !== undefined ? rawObj.rpe : null));
+  const userNote = String(fbObj.note || (rawObj && (rawObj.user_note || rawObj.note)) || '').trim();
+
+  const clockStatus = String(
+    bs.clock_status ||
+    (Number(bs.tz_qhr) === -127 || /_unchecked\.json$/i.test(fileName) ? 'unchecked' :
+      ((startEpoch >= 1700000000 || fnStamp) ? 'trusted' : 'unsynced'))
+  );
+
+  return {
+    session_id: sessionId,
+    clock_status: clockStatus,
+    started_at: startedAt,
+    started_date: startedDate,
+    started_hm: startedHm,
+    distance_m: Math.round(distM),
+    duration_s: Math.round(durS),
+    duration_str: fmtDur_(durS),
+    avg_watts: Math.round(avgWatts),
+    avg_pace_str: fmtPace_(paceSec),
+    avg_hr: Math.round(avgHr),
+    avg_spm: avgSpm,
+    stroke_count: Math.round(strokeCnt),
+    rpe: rpe,
+    user_note: userNote,
+  };
+}
+
+function analyzeStrokePts_(pts) {
+  if (!Array.isArray(pts) || pts.length < 4) {
+    return { peak: 0, ratio: 0, peak_pos_pct: 0, catch_50_pct: 0, max_dip_pct: 0, max_dip_pos_pct: 0, mid_rms_pct: 0 };
+  }
+  let peak = 0, peakIdx = 0, sum = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const v = Number(pts[i]) || 0;
+    sum += v;
+    if (v > peak) { peak = v; peakIdx = i; }
+  }
+  const avg = sum / pts.length;
+  const ratio = avg > 0 ? round_(peak / avg, 2) : 0;
+  const denom = Math.max(1, pts.length - 1);
+  const peakPosPct = round_((peakIdx / denom) * 100, 1);
+
+  let catchIdx = 0;
+  for (let i = 0; i < pts.length; i++) {
+    if ((Number(pts[i]) || 0) >= peak * 0.5) { catchIdx = i; break; }
+  }
+  const catch50Pct = round_((catchIdx / denom) * 100, 1);
+
+  // Mid-stroke dip scan across [10%, 90%]
+  let runMax = 0, maxDip = 0, maxDipIdx = 0;
+  const iLo = Math.floor(pts.length * 0.1), iHi = Math.ceil(pts.length * 0.9);
+  for (let i = iLo; i < iHi; i++) {
+    const v = Number(pts[i]) || 0;
+    if (v > runMax) runMax = v;
+    else if (peak > 0) {
+      const dip = ((runMax - v) / peak) * 100;
+      if (dip > maxDip) { maxDip = dip; maxDipIdx = i; }
+    }
+  }
+  // Rough mid-segment smoothness RMS (2nd difference normalized by peak)
+  let sqSum = 0, cnt = 0;
+  for (let i = Math.max(1, iLo); i < Math.min(pts.length - 1, iHi); i++) {
+    const d2 = ((Number(pts[i + 1]) || 0) - 2 * (Number(pts[i]) || 0) + (Number(pts[i - 1]) || 0)) / Math.max(1, peak);
+    sqSum += d2 * d2; cnt++;
+  }
+  const rmsPct = cnt > 0 ? round_(Math.sqrt(sqSum / cnt) * 100, 2) : 0;
+
+  return {
+    peak: round_(peak, 1),
+    ratio: ratio,
+    peak_pos_pct: peakPosPct,
+    catch_50_pct: catch50Pct,
+    max_dip_pct: round_(maxDip, 2),
+    max_dip_pos_pct: round_((maxDipIdx / denom) * 100, 1),
+    mid_rms_pct: rmsPct,
+  };
+}
+
+function extractRowingReportInGas_(rawObj, fileName, fallbackUpdatedAt, tz) {
+  const sum = summarizeRawLogObj_(rawObj, fileName, fallbackUpdatedAt, tz);
+  const bs = (rawObj && rawObj.board_session && typeof rawObj.board_session === 'object') ? rawObj.board_session : {};
+  const strokes = (rawObj && Array.isArray(rawObj.strokes)) ? rawObj.strokes : [];
+
+  const strokeSeries = [];
+  const analyzed = [];
+  let smoothCount = 0, deepDipCount = 0, slipCount = 0;
+  const peakPosArr = [], ratioArr = [], catchArr = [], rmsArr = [], dragArr = [];
+
+  for (let i = 0; i < strokes.length; i++) {
+    const st = strokes[i] || {};
+    const m = st.meta || {};
+    const pts = Array.isArray(st.rawPts) ? st.rawPts : (Array.isArray(st.pm5Pts) ? st.pm5Pts : []);
+    const a = analyzeStrokePts_(pts);
+    const id = Number(st.id || (i + 1));
+    const w = num_(m.watts) || 0;
+    const spm = num_(m.spm) || 0;
+    const hr = num_(m.hr) || 0;
+    const pace = num_(m.pace) || 0;
+    const meters = num_(m.meters) || 0;
+    const drag = num_(m.drag) || num_(bs.drag) || 0;
+    if (drag > 0) dragArr.push(drag);
+    if (a.max_dip_pct < 1.5 && w > 0) smoothCount++;
+    if (a.max_dip_pct >= 6.0) deepDipCount++;
+    if (w > 0 && a.peak <= 0) slipCount++;
+    if (w > 0) {
+      peakPosArr.push(a.peak_pos_pct);
+      ratioArr.push(a.ratio);
+      catchArr.push(a.catch_50_pct);
+      rmsArr.push(a.mid_rms_pct);
+    }
+    const row = {
+      id: id, m: meters, w: w, spm: spm, pace: pace, hr: hr,
+      peak: a.peak, ratio: a.ratio, peakPos: a.peak_pos_pct,
+      dip: a.max_dip_pct, rms: a.mid_rms_pct,
+      gap: num_(st.pm5Gap) || 0, interp: num_(st.pm5Interp) || 0,
+    };
+    strokeSeries.push(row);
+    analyzed.push({ row: row, a: a, rawPts: pts, pm5Pts: Array.isArray(st.pm5Pts) ? st.pm5Pts : null });
+  }
+
+  // 500m splits
+  const splits = [];
+  const maxM = sum.distance_m || (strokeSeries.length ? strokeSeries[strokeSeries.length - 1].m : 0);
+  if (maxM > 0 && strokeSeries.length) {
+    const nSplits = Math.min(24, Math.max(1, Math.ceil(maxM / 500)));
+    for (let si = 0; si < nSplits; si++) {
+      const lo = si * 500, hi = (si + 1) * 500;
+      const bucket = strokeSeries.filter(function (r) {
+        return si === 0 ? (r.m >= lo && r.m <= hi) : (r.m > lo && r.m <= hi);
+      });
+      if (!bucket.length) continue;
+      const bW = avg_(bucket.map(function (r) { return r.w > 0 ? r.w : null; })) || 0;
+      const bHr = avg_(bucket.map(function (r) { return r.hr > 0 ? r.hr : null; })) || 0;
+      const bPace = avg_(bucket.map(function (r) { return r.pace > 0 ? r.pace : null; })) || 0;
+      const bSpm = avg_(bucket.map(function (r) { return r.spm > 0 ? r.spm : null; })) || 0;
+      const dipCnt = bucket.filter(function (r) { return r.dip >= 1.5; }).length;
+      splits.push({
+        label: lo + '–' + Math.min(hi, maxM) + 'm',
+        strokes: bucket.length,
+        avg_spm: round_(bSpm, 1),
+        avg_watts: round_(bW, 1),
+        avg_pace_sec: round_(bPace, 1),
+        avg_pace_str: fmtPace_(bPace),
+        avg_hr: round_(bHr, 1),
+        watts_per_hr: bHr > 0 ? round_(bW / bHr, 2) : 0,
+        avg_peak: round_(avg_(bucket.map(function (r) { return r.peak; })) || 0, 1),
+        avg_ratio: round_(avg_(bucket.map(function (r) { return r.ratio; })) || 0, 2),
+        avg_peak_pos_pct: round_(avg_(bucket.map(function (r) { return r.peakPos; })) || 0, 1),
+        dip_rate_pct: round_((dipCnt / bucket.length) * 100, 1),
+        avg_dip_pct: round_(avg_(bucket.map(function (r) { return r.dip; })) || 0, 2),
+        avg_mid_rms: round_(avg_(bucket.map(function (r) { return r.rms; })) || 0, 2),
+      });
+    }
+  }
+
+  const activeCnt = Math.max(1, strokeSeries.filter(function (r) { return r.w > 0; }).length);
+  const smoothPct = round_((smoothCount / activeCnt) * 100, 1);
+  const avgWatts = sum.avg_watts || 0;
+  const avgHr = sum.avg_hr || 0;
+  const wPerHr = avgHr > 0 ? round_(avgWatts / avgHr, 2) : 0;
+
+  const sortedByDip = analyzed.filter(function (x) { return x.row.w > 0 && x.rawPts.length >= 4; }).slice();
+  sortedByDip.sort(function (x, y) { return (x.a.max_dip_pct - y.a.max_dip_pct) || (x.a.mid_rms_pct - y.a.mid_rms_pct); });
+  const best = sortedByDip.slice(0, 2).map(function (x) { return { role: 'exemplar', id: x.row.id, meters: x.row.m, watts: x.row.w, spm: x.row.spm, hr: x.row.hr, peak: x.a.peak, ratio: x.a.ratio, peak_pos_pct: x.a.peak_pos_pct, mid_rms_pct: x.a.mid_rms_pct, max_dip_pct: x.a.max_dip_pct, max_dip_pos_pct: x.a.max_dip_pos_pct, gap: x.row.gap, interp: x.row.interp, raw_pts: x.rawPts, pm5_pts: x.pm5Pts }; });
+  const worst = sortedByDip.slice(-2).reverse().map(function (x) { return { role: 'issue', id: x.row.id, meters: x.row.m, watts: x.row.w, spm: x.row.spm, hr: x.row.hr, peak: x.a.peak, ratio: x.a.ratio, peak_pos_pct: x.a.peak_pos_pct, mid_rms_pct: x.a.mid_rms_pct, max_dip_pct: x.a.max_dip_pct, max_dip_pos_pct: x.a.max_dip_pos_pct, gap: x.row.gap, interp: x.row.interp, raw_pts: x.rawPts, pm5_pts: x.pm5Pts }; });
+
+  const drops = (num_(bs.row_drops) || 0) + (num_(bs.aux_drops) || 0);
+  const faultMask = num_(bs.fault_mask) || 0;
+  const fwGrade = (faultMask === 0 && drops === 0) ? 'EXCELLENT' : (drops > 0 ? 'WARN' : 'FAIR');
+  const baseCatch = Math.max(50, Math.min(98, Math.round(96 - (avg_(catchArr) || 8) * 0.7)));
+  const baseSmooth = Math.max(45, Math.min(98, Math.round(55 + smoothPct * 0.43)));
+  const baseEff = wPerHr > 0 ? Math.max(50, Math.min(96, Math.round(60 + wPerHr * 24))) : 78;
+  const baseOverall = Math.round((baseCatch + baseSmooth + 82 + baseEff) / 4);
+
+  return {
+    schema_version: '1.0',
+    sport: 'rowing',
+    sport_label: '划船 Rowing',
+    session_id: sum.session_id,
+    date: sum.started_date,
+    time_range: sum.started_hm ? (sum.started_hm + ' (+ ' + sum.duration_str + ')') : '',
+    exported_at: Utilities.formatDate(new Date(), tz || DEFAULT_TZ, "yyyy-MM-dd'T'HH:mm:ss"),
+    source_files: { json: fileName, log: 'Cloud GAS Extract' },
+    summary: {
+      distance_m: sum.distance_m,
+      duration_sec: sum.duration_s,
+      duration_str: sum.duration_str,
+      stroke_count: sum.stroke_count,
+      avg_watts: avgWatts,
+      max_watts: strokeSeries.reduce(function (mx, r) { return Math.max(mx, r.w || 0); }, 0),
+      avg_pace_str: sum.avg_pace_str,
+      best_pace_str: fmtPace_(strokeSeries.reduce(function (mn, r) { return (r.pace > 0 && r.pace < mn) ? r.pace : mn; }, 9999) === 9999 ? 0 : strokeSeries.reduce(function (mn, r) { return (r.pace > 0 && r.pace < mn) ? r.pace : mn; }, 9999)),
+      avg_spm: sum.avg_spm,
+      avg_drag: dragArr.length ? Math.round(avg_(dragArr)) : (num_(bs.drag) || 0),
+      calories: num_(bs.calories) || 0,
+      avg_hr: avgHr,
+      max_hr: num_(bs.max_hr) || strokeSeries.reduce(function (mx, r) { return Math.max(mx, r.hr || 0); }, 0),
+      watts_per_hr: wPerHr,
+      rpe: sum.rpe,
+      user_note: sum.user_note,
+    },
+    biomechanics: {
+      smooth_rate_pct: smoothPct,
+      deep_dip_strokes: deepDipCount,
+      slip_strokes: slipCount,
+      avg_peak_pos_pct: round_(avg_(peakPosArr) || 0, 1),
+      avg_peak_avg_ratio: round_(avg_(ratioArr) || 0, 2),
+      avg_catch_50_pct: round_(avg_(catchArr) || 0, 1),
+      avg_mid_rms_pct: round_(avg_(rmsArr) || 0, 2),
+    },
+    splits: splits,
+    firmware_health: {
+      available: Boolean(bs && bs.fw_version),
+      fw_version: bs.fw_version || '',
+      boot_num: bs.boot_seq || 0,
+      health_grade: fwGrade,
+      active_links: Array.isArray(bs.active_links) ? bs.active_links : [],
+      rx_frames_delta: num_(bs.rx_total) || 0,
+      pf550_tx_max: num_(bs.tx_total) || 0,
+      drop_rx: num_(bs.row_drops) || 0,
+      drop_tx: num_(bs.aux_drops) || 0,
+      gap_strokes: num_(bs.gap_strokes) || 0,
+      interp_points: num_(bs.interp_points) || 0,
+      fault_mask: faultMask,
+    },
+    featured_curves: best.concat(worst),
+    stroke_series: strokeSeries,
+    scores_baseline: { overall: baseOverall, catch: baseCatch, smoothness: baseSmooth, pacing: 82, efficiency: baseEff },
+    ai_coach: null,
+    ai_coach_editions: {},
+  };
+}
+
+/**
+ * Frontend RPC: 1-tap cloud extract (raw pf550_ble_*.json -> report_*.json) + Gemini dual-edition review.
+ */
+function analyzeRawLogInCloud(fileName) {
+  const dirs = getCoachFolders_();
+  const rootFolder = findFolderCached_(dirs.rootPath);
+  const reportsFolder = ensureFolderPath_(dirs.reportsPath);
+  const tz = Session.getScriptTimeZone() || DEFAULT_TZ;
+  if (!rootFolder) throw new Error('未找到 Drive 目录: ' + dirs.rootPath);
+
+  const it = rootFolder.getFilesByName(String(fileName || ''));
+  if (!it.hasNext()) throw new Error('未在 Drive 中找到原始日志: ' + fileName);
+  const f = it.next();
+  const updatedAt = Utilities.formatDate(f.getLastUpdated(), tz, 'yyyy-MM-dd HH:mm');
+  const rawObj = JSON.parse(f.getBlob().getDataAsString('UTF-8'));
+  const rep = extractRowingReportInGas_(rawObj, f.getName(), updatedAt, tz);
+  const repFileName = 'report_' + rep.session_id + '.json';
+
+  // Preserve existing AI commentary if a report with the same session_id already exists
+  const exIt = reportsFolder.getFilesByName(repFileName);
+  if (exIt.hasNext()) {
+    try {
+      const existing = JSON.parse(exIt.next().getBlob().getDataAsString('UTF-8'));
+      if (existing && existing.ai_coach && !rep.ai_coach) rep.ai_coach = existing.ai_coach;
+      if (existing && existing.ai_coach_editions && typeof existing.ai_coach_editions === 'object') {
+        rep.ai_coach_editions = existing.ai_coach_editions;
+      }
+    } catch (e) {}
+  }
+  upsertJsonFile_(reportsFolder, repFileName, rep);
+
+  const gemRes = runCloudGeminiReview(rep.session_id, 'both');
+  gemRes.session_id = rep.session_id;
+  return gemRes;
+}
+
+/**
+ * Frontend RPC: enqueue a raw log into Drive `agy_queue.json` for local AGY consumption.
+ */
+function enqueueAgyReview(fileName, sessionId) {
+  const dirs = getCoachFolders_();
+  const rootFolder = ensureFolderPath_(dirs.rootPath);
+  const tz = Session.getScriptTimeZone() || DEFAULT_TZ;
+  const fname = String(fileName || '').trim();
+  if (!fname) throw new Error('缺少文件名');
+
+  const existing = readJsonFileIfPresent_(rootFolder, 'agy_queue.json') || { items: [] };
+  const items = Array.isArray(existing.items) ? existing.items : [];
+  const nowStr = Utilities.formatDate(new Date(), tz, "yyyy-MM-dd'T'HH:mm:ss");
+  let found = false;
+  for (let i = 0; i < items.length; i++) {
+    if (items[i] && String(items[i].filename) === fname) {
+      items[i].status = 'pending';
+      items[i].queued_at = nowStr;
+      if (sessionId) items[i].session_id = String(sessionId);
+      found = true;
+      break;
+    }
+  }
+  if (!found) {
+    items.unshift({
+      filename: fname,
+      session_id: String(sessionId || ''),
+      queued_at: nowStr,
+      status: 'pending',
+    });
+  }
+  const out = { updated_at: nowStr, items: items.slice(0, 50) };
+  upsertJsonFile_(rootFolder, 'agy_queue.json', out);
+  const pendingCnt = out.items.filter(function (x) { return x && x.status === 'pending'; }).length;
+  return { ok: true, filename: fname, session_id: String(sessionId || ''), queue_count: pendingCnt };
+}
+
 /**
  * Frontend RPC (Optional): call Gemini API server-side (key stays in Script Properties)
- * to generate standard/strict AI Coach commentary for an existing report in Google Drive.
+ * using the compact pf550_ai_brief_v1 payload (strict_audit + wellness baseline + recent history),
+ * returning BOTH standard and strict editions in a single request with retry/fallback.
  */
 function runCloudGeminiReview(sessionId, editionMode) {
+  const t0 = Date.now();
   const props = PropertiesService.getScriptProperties();
   const apiKey = (props.getProperty('GEMINI_API_KEY') || '').trim();
   if (!apiKey) {
     throw new Error('尚未在 Apps Script Properties 中配置 GEMINI_API_KEY');
   }
-  const model = (props.getProperty('GEMINI_MODEL') || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
+  const configuredModel = (props.getProperty('GEMINI_MODEL') || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
+  const candidateModels = [configuredModel].concat(FALLBACK_GEMINI_MODELS);
+
   const dirs = getCoachFolders_();
   const reportsFolder = ensureFolderPath_(dirs.reportsPath);
-  const wellnessFolder = findFolderPath_(dirs.wellnessPath);
+  const wellnessFolder = findFolderCached_(dirs.wellnessPath);
   const wellnessCtx = readJsonFileIfPresent_(wellnessFolder, 'wellness_context.json');
+  const wellnessBase = readJsonFileIfPresent_(wellnessFolder, 'wellness_baseline.json');
+  const indexObj = readJsonFileIfPresent_(reportsFolder, 'reports_index.json');
 
   // Locate target report file
   let targetFile = null;
@@ -951,61 +1794,82 @@ function runCloudGeminiReview(sessionId, editionMode) {
     throw new Error('未在 Drive coach_reports 目录中找到报告: ' + sessionId);
   }
 
-  // Strip bulky raw point arrays so prompt stays compact (~4-6 KB)
-  const compact = {
-    sport: rep.sport || 'rowing',
-    session_id: rep.session_id,
-    date: rep.date,
-    activity_name: rep.activity_name || '',
-    summary: rep.summary || {},
-    biomechanics: rep.biomechanics || {},
-    sport_metrics: rep.sport_metrics || {},
-    splits: (rep.splits || []).slice(0, 20),
-    firmware_health: rep.firmware_health || {},
-    current_readiness: wellnessCtx ? wellnessCtx.current_readiness : null,
-  };
+  const brief = buildCloudAiBrief_(rep, wellnessCtx, wellnessBase, indexObj);
+  const briefStr = JSON.stringify(brief);
+  const isBoth = !editionMode || editionMode === 'both';
+  const singleMode = editionMode === 'strict' ? 'strict' : 'standard';
 
-  const modes = editionMode === 'both' ? ['standard', 'strict'] : [editionMode === 'strict' ? 'strict' : 'standard'];
   if (!rep.ai_coach_editions || typeof rep.ai_coach_editions !== 'object') {
     rep.ai_coach_editions = {};
   }
 
-  modes.forEach(function (mode) {
-    const style = mode === 'strict'
-      ? '你是一位极其严格、毒舌但数据严谨的职业耐力教练：直指硬伤、不给客套分、用数据戳破水分，训练处方必须硬核可执行。'
-      : '你是一位专业、温和且数据驱动的私人耐力教练：肯定进步、精准指出关键短板、结合体能恢复给出循序渐进的下一课方案。';
-    const prompt =
-      style +
-      '\n请基于以下 JSON 训练与恢复数据，严格返回合法 JSON（不要 Markdown 代码块），字段与本地 Coach 报告完全对齐：' +
-      '\n{"headline":"24字内核心标题","executive_summary":"120字内复盘总结","scores":{"overall":80},"strengths":["亮点1（含数据）","亮点2"],"focus_areas":["问题/硬伤1（含具体数据证据与改法）","问题2"],"next_session_drills":["可执行练习/下课处方1","处方2"],"pacing_analysis":"2~3句分段节奏与负荷分析","biomechanics_analysis":"2~3句技术与恢复分析"}' +
-      '\n数据:\n' + JSON.stringify(compact);
+  const sport = String(rep.sport || 'rowing');
+  const scoreKeys = getSportScoreKeys_(sport, rep.scores_baseline);
+  const scoreTplStd = {};
+  const scoreTplStrict = {};
+  scoreKeys.forEach(function (k) { scoreTplStd[k] = 85; scoreTplStrict[k] = 72; });
+  const scoreTplStdStr = JSON.stringify(scoreTplStd);
+  const scoreTplStrictStr = JSON.stringify(scoreTplStrict);
 
-    const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(apiKey);
-    const resp = UrlFetchApp.fetch(url, {
-      method: 'post',
-      contentType: 'application/json',
-      payload: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json', temperature: 0.4 },
-      }),
-      muteHttpExceptions: true,
-    });
-    const code = resp.getResponseCode();
-    if (code < 200 || code >= 300) {
-      throw new Error('Gemini HTTP ' + code);
+  const depthRules =
+    '【深度与证据硬性要求】\n' +
+    '1. 100% 严格基于下方 pf550_ai_brief_v1 精简 JSON 分析，严禁编造或臆测不存在的数字。\n' +
+    '2. scores 必须完整输出全部 5 个维度键名（' + scoreKeys.join(' / ') + '），且 strict 评分必须显著严于 standard、不得打客套高分。\n' +
+    '3. executive_summary：120~200 字，串联核心实测指标、recent_same_sport 历史横向对比，以及 wellness（HRV/RHR 相对 baseline.d30&d90、睡眠时长/质量、Body Battery、近 7 天跨项训练负荷）。\n' +
+    '4. strengths / focus_areas / next_session_drills：每条 40~90 字，禁止空泛套话，必须引用 splits 具体分段与 strict_audit 精确证据（如划船引用具体桨号 #id、凹陷%、active_watts_cv_pct、peak_pos_p10_p50_p90、停桨或连坑区间；骑行引用 VI/Pw:Hr/空踩%；跑步引用 Pa:Hr/掉速%/步频/GCT；游泳引用 SWOLF/划次/游休密度）。\n' +
+    '5. pacing_analysis 与 biomechanics_analysis 各 80~140 字，给出分段演变、效率洼地、发力曲线/姿势分布与恢复状态的因果诊断。\n' +
+    '6. strict.next_session_drills 必须包含具体可执行的「Zone 1-2 主动恢复/减脂替代方案」（明确时长/心率区间/踏频或方式）以及明确的「纯休息触发红线」（如 HRV/RHR 较基线变化或睡眠门槛）。\n' +
+    '7. 划船机必填 firmware_assessment（40~80 字，引用帧数、丢包、断连及插值桨数/点数）；非划船机可省略或简述设备完整度。\n';
+
+  let prompt = '';
+  if (isBoth) {
+    prompt =
+      '你是 PF550_Z 私人多运动耐力教练（覆盖划船机、骑行、跑步、游泳、力量/其他交叉训练及周期综合复盘）。\n' +
+      depthRules +
+      '一次请求同时输出 standard（专业温和、肯定进步、循序渐进处方）与 strict（竞技队内硬标准零客套审计，直指硬伤、波动、技术松懈与恢复负债）两个版本。\n' +
+      '严格只输出单个合法 JSON（不要 Markdown 代码块，不要在 JSON 前后添加任何文字）：\n' +
+      '{"standard":{"headline":"<=28字常规一句话总结","executive_summary":"120~200字总评","scores":' + scoreTplStdStr + ',"strengths":["亮点1（40~90字，带精确数据）","亮点2","亮点3"],"focus_areas":["改进点1（40~90字，带分段/桨号/百分比证据）","改进点2"],"next_session_drills":["可执行处方1（含时长/心率或功率/桨频目标）","处方2","处方3"],"pacing_analysis":"80~140字分段节奏与有氧效率分析","biomechanics_analysis":"80~140字技术与恢复关联分析","firmware_assessment":"40~80字固件与BLE健康审计"},"strict":{"headline":"<=28字直击硬伤总结","executive_summary":"120~200字零客套硬核诊断","scores":' + scoreTplStrictStr + ',"strengths":["客观过硬底子1（40~90字）","底子2"],"focus_areas":["硬伤1（40~90字，精确桨号/连坑/CV%/基线差值）","硬伤2","硬伤3"],"next_session_drills":["主动恢复与减脂替代方案（40~90字）","纯休息触发红线","下次考核硬指标红线"],"pacing_analysis":"80~140字配速纪律与效率基线审计","biomechanics_analysis":"80~140字技术短板与负荷风险审计","firmware_assessment":"40~80字固件链路与插值率审计"}}\n' +
+      '数据:\n' + briefStr;
+  } else {
+    const style = singleMode === 'strict'
+      ? '你是极其严格、数据严谨的竞技耐力教练（Strict 版）：零客套审计，直指硬伤、波动、技术松懈与恢复负债。'
+      : '你是专业温和、数据驱动的私人耐力教练（Standard 版）：肯定进步、精准指出短板、结合恢复状态给出循序渐进的下一课方案。';
+    const tplStr = singleMode === 'strict' ? scoreTplStrictStr : scoreTplStdStr;
+    prompt =
+      style + '\n' + depthRules +
+      '严格只输出单个合法 JSON（不要 Markdown 代码块，不要在 JSON 前后添加任何文字）：\n' +
+      '{"headline":"<=28字","executive_summary":"120~200字","scores":' + tplStr + ',"strengths":["亮点1（40~90字，带精确数据）","亮点2"],"focus_areas":["问题/硬伤1（40~90字，带精确证据）","问题2"],"next_session_drills":["可执行处方1（含时长/强度/目标指标）","处方2","处方3"],"pacing_analysis":"80~140字","biomechanics_analysis":"80~140字","firmware_assessment":"40~80字，非划船机可省略"}\n' +
+      '数据:\n' + briefStr;
+  }
+
+  const res = callGeminiWithRetry_(apiKey, candidateModels, prompt);
+  const parsed = JSON.parse(stripJsonFence_(res.text));
+  const stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || DEFAULT_TZ, "yyyy-MM-dd'T'HH:mm:ss");
+
+  if (isBoth && (parsed.standard || parsed.strict)) {
+    if (parsed.standard && typeof parsed.standard === 'object') {
+      parsed.standard.engine = 'Cloud Gemini (' + res.model + ')';
+      parsed.standard.generated_at = stamp;
+      rep.ai_coach_editions.standard = parsed.standard;
     }
-    const body = JSON.parse(resp.getContentText());
-    const text = body && body.candidates && body.candidates[0] && body.candidates[0].content && body.candidates[0].content.parts && body.candidates[0].content.parts[0]
-      ? String(body.candidates[0].content.parts[0].text || '').trim()
-      : '';
-    const cleaned = text.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-    const aiObj = JSON.parse(cleaned);
-    aiObj.engine = mode === 'strict' ? ('Cloud Gemini (' + model + ', Strict)') : ('Cloud Gemini (' + model + ')');
-    aiObj.generated_at = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || DEFAULT_TZ, "yyyy-MM-dd'T'HH:mm:ss");
-    rep.ai_coach_editions[mode] = aiObj;
-  });
+    if (parsed.strict && typeof parsed.strict === 'object') {
+      parsed.strict.engine = 'Cloud Gemini (' + res.model + ', Strict)';
+      parsed.strict.generated_at = stamp;
+      rep.ai_coach_editions.strict = parsed.strict;
+    }
+  } else {
+    parsed.engine = singleMode === 'strict' ? ('Cloud Gemini (' + res.model + ', Strict)') : ('Cloud Gemini (' + res.model + ')');
+    parsed.generated_at = stamp;
+    rep.ai_coach_editions[singleMode] = parsed;
+  }
 
   rep.ai_coach = rep.ai_coach_editions.standard || rep.ai_coach_editions.strict || rep.ai_coach;
   targetFile.setContent(JSON.stringify(rep, null, 2));
-  return { ok: true, report: rep };
+  return {
+    ok: true,
+    report: rep,
+    elapsed_ms: Date.now() - t0,
+    model_used: res.model,
+    brief_kb: round_(briefStr.length / 1024, 1),
+  };
 }

@@ -592,18 +592,202 @@
     ].join('');
   }
 
+  function fmtShortDate(dateStr) {
+    const s = String(dateStr || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const p = s.split('-').map(Number);
+    const target = new Date(p[0], p[1] - 1, p[2]);
+    const diff = Math.round((today - target) / 86400000);
+    if (diff === 0) return '今天';
+    if (diff === 1) return '昨天';
+    if (diff === 2) return '前天';
+    if (p[0] === now.getFullYear()) return s.slice(5);
+    return s.slice(2);
+  }
+
+  function extractBoardKey(str) {
+    const m = String(str || '').match(/B(\d+)_S(\d+)/i);
+    if (!m) return '';
+    const p = n => String(Math.max(0, parseInt(n, 10) || 0)).padStart(3, '0');
+    return `B${p(m[1])}_S${p(m[2])}`;
+  }
+
+  function extractReportHm(r) {
+    if (!r || getSport(r) === 'overall') return '';
+    const tr = String(r.time_range || '').trim();
+    const mWall = tr.match(/^(\d{2}:\d{2})(?::\d{2})?(?!\s*[–-])/);
+    if (mWall) return mWall[1];
+    const srcJson = (r.source_files && r.source_files.json) || '';
+    const mFn = String(srcJson).match(/_(\d{8})_(\d{2})(\d{2})\d{2}\.json/i);
+    if (mFn) return `${mFn[2]}:${mFn[3]}`;
+    const mExp = String(r.exported_at || '').match(/(\d{2}):(\d{2})/);
+    if (mExp) return `${mExp[1]}:${mExp[2]}`;
+    return '';
+  }
+
+  function findMatchedReport(f) {
+    if (!f || !st.reports.length) return null;
+    const sid = String(f.matched_session_id || f.session_id || '');
+    const bk = extractBoardKey(f.session_id || f.name);
+    const dM = Number(f.distance_m || 0);
+    const sCnt = Number(f.stroke_count || 0);
+    const dtStr = String(f.started_date || '');
+
+    if (sid) {
+      const exact = st.reports.find(r => String(r.session_id || '') === sid);
+      if (exact) return exact;
+    }
+    if (bk) {
+      const byBk = st.reports.find(r => {
+        const rBk = extractBoardKey(r.session_id || (r.source_files && r.source_files.json));
+        if (rBk !== bk) return false;
+        const rDist = Number((r.summary && r.summary.distance_m) || 0);
+        return !(dM > 0 && rDist > 0 && Math.abs(dM - rDist) > 20);
+      });
+      if (byBk) return byBk;
+    }
+    return st.reports.find(r => {
+      if (r.source_files && r.source_files.json && String(r.source_files.json) === String(f.name)) return true;
+      if (getSport(r) !== 'rowing') return false;
+      const rDist = Number((r.summary && r.summary.distance_m) || 0);
+      const rStrokes = Number((r.summary && r.summary.stroke_count) || 0);
+      return Boolean(dtStr && String(r.date || '') === dtStr && dM > 0 && Math.abs(rDist - dM) <= 5 && sCnt > 0 && Math.abs(rStrokes - sCnt) <= 2);
+    }) || null;
+  }
+
   function renderRawLogs() {
     $('rawCountPill').textContent = st.rawLogs.length;
     if (!st.rawLogs.length) {
       $('rawLogsList').innerHTML = '暂无待分析的 <code>pf550_ble_*.json</code> 日志。';
       return;
     }
-    $('rawLogsList').innerHTML = st.rawLogs.slice(0, 8).map(f =>
-      `<div style="display:flex; justify-content:space-between; gap:6px; padding:4px 0; border-bottom:1px solid rgba(35,49,72,0.5);">
-        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#cbd5e1;" title="${esc(f.name)}">${esc(f.name)}</span>
-        <span style="white-space:nowrap;">${f.size_kb}KB · ${esc(f.updated_at.slice(5))}</span>
-      </div>`
-    ).join('');
+    $('rawLogsList').innerHTML = st.rawLogs.slice(0, 10).map((f, idx) => {
+      const sd = fmtShortDate(f.started_date || (f.updated_at || '').slice(0, 10));
+      const hm = f.started_hm || (f.updated_at || '').slice(11, 16);
+      const whenRaw = [sd, hm].filter(Boolean).join(' ');
+      const when = (f.clock_status === 'unchecked' ? '⚠' : '') + whenRaw;
+      const parts = [];
+      if (f.distance_m) parts.push(`${f.distance_m}m`);
+      if (f.duration_str) parts.push(f.duration_str);
+      if (f.avg_watts) parts.push(`${f.avg_watts}W${f.avg_pace_str ? ' (' + f.avg_pace_str + ')' : ''}`);
+      if (f.avg_hr) parts.push(`${f.avg_hr}bpm`);
+      const mainTitle = parts.length ? `${when} · 🚣 ${parts.join(' · ')}` : `${when} · ${f.name}`;
+
+      // Reconcile status live against the top reports library (`st.reports`)
+      const matched = findMatchedReport(f);
+      let repStatus = 'pending';
+      let aiEngine = f.ai_engine || '';
+      if (matched) {
+        const res = resolveCoach(matched);
+        if (res.hasStd || res.hasStrict) {
+          repStatus = 'reviewed';
+          aiEngine = (res.ai && res.ai.engine) || aiEngine || 'AI';
+        } else {
+          repStatus = 'quant_only';
+        }
+      } else if (f.report_status === 'reviewed' || f.report_status === 'quant_only') {
+        repStatus = f.report_status;
+      }
+
+      let stPill = '<span class="pill warn" style="padding:0 5px; font-size:10px;">待分析</span>';
+      if (f.agy_queue_status === 'pending' && repStatus !== 'reviewed') {
+        stPill = '<span class="pill info" style="padding:0 5px; font-size:10px;">AGY排队</span>';
+      } else if (repStatus === 'reviewed') {
+        stPill = '<span class="pill ok" style="padding:0 5px; font-size:10px;">已复盘</span>';
+      } else if (repStatus === 'quant_only') {
+        stPill = '<span class="pill" style="padding:0 5px; font-size:10px;">仅量化</span>';
+      }
+
+      const tipLines = [
+        `文件：${f.name} (${f.size_kb}KB)`,
+        `训练时间：${f.started_at || f.updated_at || '—'}`,
+        `上传时间：${f.updated_at || '—'}`,
+      ];
+      if (matched) tipLines.push(`匹配报告：${matched.session_id}`);
+      if (f.clock_status === 'unchecked') tipLines.push('⚠️ 时间状态：表头时间早于历史最晚时间或异常跳变，尚未核验 (unchecked)');
+      if (f.stroke_count) tipLines.push(`桨数/桨频：${f.stroke_count} 桨${f.avg_spm ? ' · ' + f.avg_spm + ' spm' : ''}`);
+      if (f.rpe !== null && f.rpe !== undefined) tipLines.push(`主观 RPE：${f.rpe}`);
+      if (f.user_note) tipLines.push(`备注：${f.user_note}`);
+      if (aiEngine) tipLines.push(`已复盘引擎：${aiEngine}`);
+      const tip = tipLines.join('\n');
+
+      const jumpAttr = matched ? `data-jump-sid="${esc(matched.session_id)}"` : '';
+      return `<div style="display:flex; align-items:center; justify-content:space-between; gap:6px; padding:5px 0; border-bottom:1px solid rgba(35,49,72,0.5);">
+        <span ${jumpAttr} style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#cbd5e1; cursor:${matched ? 'pointer' : 'help'};" title="${esc(tip)}">${esc(mainTitle)}</span>
+        <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+          ${stPill}
+          <button type="button" data-raw-idx="${idx}" data-action="cloud" style="padding:2px 6px; font-size:10.5px;" ${st.hasGeminiKey ? '' : 'disabled title="请先在脚本属性配置 GEMINI_API_KEY"'}>⚡ 云端</button>
+          <button type="button" data-raw-idx="${idx}" data-action="agy" style="padding:2px 6px; font-size:10.5px;">🤖 AGY</button>
+        </div>
+      </div>`;
+    }).join('');
+
+    $('rawLogsList').querySelectorAll('span[data-jump-sid]').forEach(sp => {
+      sp.onclick = () => {
+        st.selectedId = sp.dataset.jumpSid;
+        st.view = 'session';
+        renderAll();
+      };
+    });
+
+    $('rawLogsList').querySelectorAll('button[data-action]').forEach(btn => {
+      btn.onclick = async () => {
+        const f = st.rawLogs[Number(btn.dataset.rawIdx)];
+        if (!f) return;
+        const action = btn.dataset.action;
+        if (action === 'cloud') {
+          btn.disabled = true;
+          const oldTxt = btn.textContent;
+          btn.textContent = '分析中...';
+          showToast(`正在云端解析并调用 Gemini 分析 ${f.name}...`, 4000);
+          google.script.run
+            .withSuccessHandler(res => {
+              const idx = st.reports.findIndex(x => x.session_id === res.report.session_id);
+              if (idx >= 0) st.reports[idx] = res.report;
+              else st.reports.unshift(res.report);
+              st.selectedId = res.report.session_id;
+              f.report_status = 'reviewed';
+              f.session_id = res.report.session_id;
+              f.ai_engine = (res.report.ai_coach && res.report.ai_coach.engine) || 'Cloud Gemini';
+              saveCache({ loaded_at: new Date().toISOString(), has_gemini_key: st.hasGeminiKey, wellness_context: st.wellness, raw_logs: st.rawLogs, reports: st.reports });
+              renderAll();
+              const sec = res.elapsed_ms ? (res.elapsed_ms / 1000).toFixed(1) + 's' : '';
+              const meta = [res.model_used || '', sec, res.brief_kb ? res.brief_kb + 'KB' : ''].filter(Boolean).join(' · ');
+              showToast('云端分析完成' + (meta ? ' (' + meta + ')' : '') + '，已写入 Drive 报告库', 5000);
+            })
+            .withFailureHandler(err => {
+              showToast(`云端分析失败：${err.message || err}`, 6000);
+              btn.disabled = false;
+              btn.textContent = oldTxt;
+            })
+            .analyzeRawLogInCloud(f.name);
+        } else if (action === 'agy') {
+          btn.disabled = true;
+          const prompt = `请按 rowing-coach-analysis skill 复盘 G:\\我的云端硬盘\\中转\\划船机\\${f.name} 并同步到 Google Drive`;
+          let copied = false;
+          try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              await navigator.clipboard.writeText(prompt);
+              copied = true;
+            }
+          } catch (e) {}
+          google.script.run
+            .withSuccessHandler(res => {
+              f.agy_queue_status = 'pending';
+              saveCache({ loaded_at: new Date().toISOString(), has_gemini_key: st.hasGeminiKey, wellness_context: st.wellness, raw_logs: st.rawLogs, reports: st.reports });
+              renderRawLogs();
+              showToast(`已加入 AGY 本地队列（当前 ${res.queue_count} 条）${copied ? '，并已复制复盘指令到剪贴板' : ''}`, 4500);
+            })
+            .withFailureHandler(err => {
+              showToast(`入队失败：${err.message || err}`, 5000);
+              btn.disabled = false;
+            })
+            .enqueueAgyReview(f.name, f.session_id || '');
+        }
+      };
+    });
   }
 
   function getFiltered() {
@@ -642,9 +826,11 @@
             ? `${(s.activity_subtype || '其他').split(' ')[0]} · ${s.duration_str || '—'}${s.distance_km ? ' · ' + s.distance_km + 'km' : ''}${s.avg_hr ? ' · HR ' + s.avg_hr : ''}`
             : `${s.distance_km ? s.distance_km + 'km' : (s.distance_m || 0) + 'm'} · ${s.duration_str || '—'} · ${s.avg_pace_str || (s.avg_watts ? s.avg_watts + 'W' : '')}`;
       const edTag = res.hasStd && res.hasStrict ? '双版' : (res.hasStrict ? '严肃版' : (res.hasStd ? '常规版' : '量化'));
+      const hm = extractReportHm(r);
+      const dateLbl = r.date ? `${fmtShortDate(r.date)}${hm ? ' ' + hm : ''}` : r.session_id;
       return `<div class="sess-item ${r.session_id === st.selectedId ? 'active' : ''}" data-id="${esc(r.session_id)}">
         <div class="sess-top">
-          <span>${sm.icon} ${esc(r.date || r.session_id)} <span class="pill" style="padding:0 5px; font-size:10px;">${edTag}</span></span>
+          <span title="${esc((r.date || '') + ' ' + (r.time_range || ''))}">${sm.icon} ${esc(dateLbl)} <span class="pill" style="padding:0 5px; font-size:10px;">${edTag}</span></span>
           <span style="color:${getScoreColor(sc)}">${sc} 分</span>
         </div>
         <div class="sess-meta">${esc(meta)}</div>
@@ -1165,11 +1351,13 @@
         if (idx >= 0) st.reports[idx] = res.report;
         saveCache({ loaded_at: new Date().toISOString(), has_gemini_key: st.hasGeminiKey, wellness_context: st.wellness, raw_logs: st.rawLogs, reports: st.reports });
         renderAll();
-        showToast('云端 Gemini 双版本点评已生成并写回 Google Drive');
+        const sec = res.elapsed_ms ? (res.elapsed_ms / 1000).toFixed(1) + 's' : '';
+        const meta = [res.model_used || '', sec, res.brief_kb ? res.brief_kb + 'KB' : ''].filter(Boolean).join(' · ');
+        showToast('云端 Gemini 双版本点评完成' + (meta ? ' (' + meta + ')' : '') + '，已写回 Drive', 4500);
         btn.disabled = false; btn.textContent = '⚡ 云端 Gemini 补充点评';
       })
       .withFailureHandler(err => {
-        showToast(`Gemini 失败：${err.message || err}`, 4000);
+        showToast(`Gemini 失败：${err.message || err}`, 6000);
         btn.disabled = false; btn.textContent = '⚡ 云端 Gemini 补充点评';
       })
       .runCloudGeminiReview(st.selectedId, 'both');

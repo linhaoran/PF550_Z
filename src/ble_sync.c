@@ -40,6 +40,7 @@ LOG_MODULE_REGISTER(ble_sync, LOG_LEVEL_INF);
 #define SYNC_ST_FORBIDDEN   6u
 
 /* ---------- State Machine Timings ---------- */
+#define SYNC_MODE1_BOOT_DELAY_MS  15000u  /* 15s clean-radio boot window for instant rower discovery */
 #define SYNC_MODE2_STOP_DELAY_MS  30000u  /* 30s post-workout stop -> enter sync */
 #define SYNC_EXIT_WARN_MS         8000u   /* 8s exit countdown when connected */
 #define SYNC_HELD_IDLE_MS         60000u  /* 60s idle timeout while held */
@@ -948,7 +949,7 @@ void ble_sync_tick(const struct ble_sync_tick_ctx *ctx)
 	uint8_t want_mode = 0u;
 	if (!ctx->flash_busy && !ctx->rower_conn_busy && !ctx->grace_active && !ctx->wait_off) {
 		if (!ctx->rower_sub) {
-			if (!ctx->sim_active) {
+			if (!ctx->sim_active && now >= SYNC_MODE1_BOOT_DELAY_MS) {
 				want_mode = 1u;
 			}
 		} else {

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     PF550_Z Unified Developer, Release & Dual-Board Toolchain CLI
 
@@ -22,6 +22,9 @@
       sport-list    List recent Cycling/Running/Swimming/Rowing activities from Intervals.icu / Garmin
       sport-extract Extract deterministic Cycling/Running/Swimming report from API or local .FIT file
       sport-overall Extract holistic multi-sport & recovery period review (default 14d) into coach_reports/
+      ai-brief      Build compact ~5-8KB AI-ready brief JSON from a coach report (logs/ai_brief_*.json)
+      ai-merge      Merge AI coach JSON (from clipboard or -AiFile) into a report and sync to Google Drive
+      gas           Manage Google Apps Script projects via clasp (status/login/bind/push/deploy/deployments/open)
       test-ble    Run Windows PC BLE automated tri-identity verification (scan/gatt/data/concurrent/all)
       test-unit   Run offline pytest suite (tools\test_protocols.py)
       help        Show usage examples
@@ -30,7 +33,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("setup", "build", "verify", "board", "release", "releases", "flash", "monitor", "studio", "lab", "coach", "sync-coach", "pull", "wellness", "wellness-init", "sport-list", "sport-extract", "sport-overall", "test-ble", "test-unit", "help")]
+    [ValidateSet("setup", "build", "verify", "board", "release", "releases", "flash", "monitor", "studio", "lab", "coach", "sync-coach", "pull", "wellness", "wellness-init", "sport-list", "sport-extract", "sport-overall", "ai-brief", "ai-merge", "gas", "test-ble", "test-unit", "help")]
     [string]$Command = "help",
 
     # build / release options
@@ -84,6 +87,23 @@ param(
     [string]$ActivityId = "",
     [string]$FitFile = "",
     [switch]$Latest,
+
+    # ai-brief / ai-merge options
+    [string]$ReportFile = "",
+    [string]$ReportId = "",
+    [string]$AiFile = "",
+    [switch]$Copy,
+    [switch]$Pretty,
+    [switch]$NoSync,
+
+    # gas (clasp) options
+    [ValidateSet("status", "login", "bind", "push", "deploy", "deployments", "open")]
+    [string]$GasAction = "status",
+    [ValidateSet("coach", "upload")]
+    [string]$GasTarget = "coach",
+    [string]$ScriptId = "",
+    [string]$DeploymentId = "",
+    [string]$Message = "",
 
     # test-ble options
     [ValidateSet("all", "scan", "gatt", "data", "concurrent")]
@@ -842,6 +862,349 @@ function Invoke-SportOverall {
     exit $LASTEXITCODE
 }
 
+function Invoke-AiBrief {
+    Ensure-Venv
+    $pyArgs = @(
+        (Join-Path $ToolsDir "coach_brief.py"),
+        "--sport", $Sport
+    )
+    if ($ReportFile) { $pyArgs += @("--report", $ReportFile) }
+    elseif ($ReportId) { $pyArgs += @("--session-id", $ReportId) }
+    else { $pyArgs += @("--latest") }
+    if ($OutDir) { $pyArgs += @("--out", $OutDir) }
+    if ($Pretty) { $pyArgs += @("--pretty") }
+    if ($Copy) { $pyArgs += @("--copy") }
+    & $VenvPython @pyArgs
+    exit $LASTEXITCODE
+}
+
+function Invoke-AiMerge {
+    Ensure-Venv
+    $reportsDir = Join-Path $ToolsDir "coach_reports"
+    $targetReport = ""
+    if ($ReportFile) {
+        $targetReport = $ReportFile
+    } elseif ($ReportId) {
+        $rid = $ReportId.Trim()
+        if ($rid -like "report_*.json") {
+            $targetReport = Join-Path $reportsDir $rid
+        } else {
+            $targetReport = Join-Path $reportsDir "report_${rid}.json"
+        }
+    } else {
+        $candidates = Get-ChildItem -Path $reportsDir -Filter "report_*.json" -File | Sort-Object LastWriteTime -Descending
+        foreach ($cand in $candidates) {
+            if ($Sport -eq "all") {
+                $targetReport = $cand.FullName
+                break
+            }
+            try {
+                $meta = Get-Content -LiteralPath $cand.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+                $sp = if ($meta.sport) { [string]$meta.sport } else { "rowing" }
+                if ($sp -eq $Sport) {
+                    $targetReport = $cand.FullName
+                    break
+                }
+            } catch {}
+        }
+    }
+    if (-not $targetReport -or -not (Test-Path -LiteralPath $targetReport)) {
+        Write-Err "Target report not found (sport=$Sport, reportId=$ReportId, reportFile=$ReportFile)."
+        exit 1
+    }
+
+    $aiPath = ""
+    if ($AiFile) {
+        $aiPath = $AiFile
+        if (-not (Test-Path -LiteralPath $aiPath)) {
+            Write-Err "AI JSON file not found: $aiPath"
+            exit 1
+        }
+    } else {
+        $clip = Get-Clipboard -Raw
+        if (-not $clip -or -not $clip.Trim()) {
+            Write-Err "Clipboard is empty. Copy the AI JSON response first, or pass -AiFile <path>."
+            exit 1
+        }
+        New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
+        $aiPath = Join-Path $LogsDir "ai_coach_clipboard.json"
+        [System.IO.File]::WriteAllText($aiPath, $clip, [System.Text.UTF8Encoding]::new($false))
+    }
+
+    Write-Info "Merging AI review into $(Split-Path -Leaf $targetReport)..."
+    & $VenvPython (Join-Path $ToolsDir "rowing_analyzer.py") "merge-ai" "--report" $targetReport "--ai" $aiPath
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if (-not $NoSync) {
+        Invoke-SyncCoach
+    }
+    exit 0
+}
+
+function Write-Utf8NoBom([string]$Path, [string]$Content) {
+    $parent = Split-Path -Parent $Path
+    if ($parent) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+    [System.IO.File]::WriteAllText($Path, $Content, [System.Text.UTF8Encoding]::new($false))
+}
+
+function Get-GasConfigPath {
+    return (Join-Path $ToolsDir ".clasp\config.json")
+}
+
+function Read-GasConfig {
+    $cfg = @{
+        coach  = @{ scriptId = ""; deploymentId = "" }
+        upload = @{ scriptId = ""; deploymentId = "" }
+    }
+    $cfgPath = Get-GasConfigPath
+    if (Test-Path $cfgPath) {
+        try {
+            $raw = Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($k in @("coach", "upload")) {
+                if ($raw.PSObject.Properties.Name -contains $k -and $raw.$k) {
+                    if ($raw.$k.PSObject.Properties.Name -contains "scriptId" -and $raw.$k.scriptId) {
+                        $cfg[$k].scriptId = [string]$raw.$k.scriptId
+                    }
+                    if ($raw.$k.PSObject.Properties.Name -contains "deploymentId" -and $raw.$k.deploymentId) {
+                        $cfg[$k].deploymentId = [string]$raw.$k.deploymentId
+                    }
+                }
+            }
+        } catch {
+            Write-Warn "Failed to parse $cfgPath; starting from empty config."
+        }
+    }
+    return $cfg
+}
+
+function Save-GasConfig($Cfg) {
+    $cfgPath = Get-GasConfigPath
+    $json = $Cfg | ConvertTo-Json -Depth 6
+    Write-Utf8NoBom -Path $cfgPath -Content ($json + "`n")
+}
+
+function Assert-ClaspAvailable {
+    $cmd = Get-Command clasp -ErrorAction SilentlyContinue
+    if (-not $cmd) {
+        Write-Err "clasp is not installed or not on PATH. Install with: npm install -g @google/clasp"
+        exit 1
+    }
+    return $cmd.Source
+}
+
+function Get-ClaspVersion {
+    $out = (& clasp --version 2>&1 | Out-String).Trim()
+    return $out
+}
+
+function Get-GasStageDir([string]$TargetName) {
+    return (Join-Path $ToolsDir ".clasp\$TargetName")
+}
+
+function Sync-GasStage([string]$TargetName, [string]$BoundScriptId, [switch]$ResetManifest) {
+    $stageDir = Get-GasStageDir $TargetName
+    New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+
+    if ($TargetName -eq "coach") {
+        Copy-Item -LiteralPath (Join-Path $ToolsDir "gas_wellness_sync.gs") -Destination (Join-Path $stageDir "Code.gs") -Force
+        Copy-Item -LiteralPath (Join-Path $ToolsDir "gas_coach_ui.html") -Destination (Join-Path $stageDir "CoachUI.html") -Force
+        $access = "MYSELF"
+    } else {
+        Copy-Item -LiteralPath (Join-Path $ToolsDir "gas_log_upload.gs") -Destination (Join-Path $stageDir "Code.gs") -Force
+        $access = "ANYONE_ANONYMOUS"
+    }
+
+    $manifestPath = Join-Path $stageDir "appsscript.json"
+    if ($ResetManifest -or -not (Test-Path $manifestPath)) {
+        $manifest = @{
+            timeZone         = "Asia/Shanghai"
+            dependencies     = @{}
+            exceptionLogging = "STACKDRIVER"
+            runtimeVersion   = "V8"
+            webapp           = @{
+                executeAs = "USER_DEPLOYING"
+                access    = $access
+            }
+        }
+        Write-Utf8NoBom -Path $manifestPath -Content (($manifest | ConvertTo-Json -Depth 6) + "`n")
+        Write-Info "Wrote default appsscript.json ($access) -> $manifestPath"
+    }
+
+    if ($BoundScriptId) {
+        $claspJsonPath = Join-Path $stageDir ".clasp.json"
+        $claspObj = [ordered]@{
+            scriptId = $BoundScriptId
+            rootDir  = "."
+        }
+        Write-Utf8NoBom -Path $claspJsonPath -Content (($claspObj | ConvertTo-Json -Depth 4) + "`n")
+    }
+
+    return $stageDir
+}
+
+function Invoke-GasPushStage([string]$TargetName, [string]$BoundScriptId) {
+    $stageDir = Sync-GasStage -TargetName $TargetName -BoundScriptId $BoundScriptId -ResetManifest:$Force
+    Write-Info "Pushing GAS target '$TargetName' from $stageDir ..."
+    Push-Location $stageDir
+    try {
+        & clasp push --force | Out-Host
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    } finally {
+        Pop-Location
+    }
+    Write-Ok "Pushed GAS target '$TargetName' ($BoundScriptId)."
+}
+
+function Invoke-Gas {
+    $null = Assert-ClaspAvailable
+    $cfg = Read-GasConfig
+    $rcPath = Join-Path $HOME ".clasprc.json"
+    $loggedIn = Test-Path $rcPath
+    $prevOutEnc = [Console]::OutputEncoding
+
+    try {
+        [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+        switch ($GasAction) {
+        "status" {
+            $ver = Get-ClaspVersion
+            Write-Info "clasp version: $ver"
+            if ($loggedIn) {
+                Write-Ok "Auth file found: $rcPath"
+            } else {
+                Write-Warn "Not logged in ($rcPath missing). Enable Apps Script API at https://script.google.com/home/usersettings then run: .\tools\dev.ps1 gas -GasAction login"
+            }
+            Write-Info ("Config file: " + (Get-GasConfigPath))
+            foreach ($t in @("coach", "upload")) {
+                $sid = if ($cfg[$t].scriptId) { $cfg[$t].scriptId } else { "(unbound)" }
+                $did = if ($cfg[$t].deploymentId) { $cfg[$t].deploymentId } else { "(unset)" }
+                Write-Host ("  [{0}] scriptId={1}  deploymentId={2}" -f $t, $sid, $did)
+            }
+            exit 0
+        }
+        "login" {
+            Write-Info "Before logging in, ensure 'Google Apps Script API' is ON at:"
+            Write-Host "  https://script.google.com/home/usersettings" -ForegroundColor Yellow
+            & clasp login
+            exit $LASTEXITCODE
+        }
+        "bind" {
+            $entry = $cfg[$GasTarget]
+            $newSid = if ($ScriptId) { $ScriptId.Trim() } else { $entry.scriptId }
+            if (-not $newSid) {
+                Write-Err "Missing -ScriptId. Usage: .\tools\dev.ps1 gas -GasAction bind -GasTarget $GasTarget -ScriptId <YOUR_SCRIPT_ID> [-DeploymentId <YOUR_DEPLOYMENT_ID>]"
+                exit 1
+            }
+            $entry.scriptId = $newSid
+            if ($DeploymentId) {
+                $entry.deploymentId = $DeploymentId.Trim()
+            }
+            $cfg[$GasTarget] = $entry
+            Save-GasConfig $cfg
+            $stageDir = Sync-GasStage -TargetName $GasTarget -BoundScriptId $newSid -ResetManifest:$Force
+            Write-Ok "Bound GAS target '$GasTarget' -> scriptId=$newSid, deploymentId=$(if ($entry.deploymentId) { $entry.deploymentId } else { '(unset)' })"
+
+            if ($loggedIn -and -not $DeploymentId) {
+                Write-Info "Fetching existing deployments for '$GasTarget'..."
+                Push-Location $stageDir
+                try {
+                    & clasp deployments
+                } finally {
+                    Pop-Location
+                }
+                Write-Info "To update an existing Web App URL in-place, run: .\tools\dev.ps1 gas -GasAction bind -GasTarget $GasTarget -DeploymentId <ID>"
+            }
+            exit 0
+        }
+        "push" {
+            $sid = $cfg[$GasTarget].scriptId
+            if (-not $sid) {
+                Write-Err "GAS target '$GasTarget' is not bound yet. Run: .\tools\dev.ps1 gas -GasAction bind -GasTarget $GasTarget -ScriptId <YOUR_SCRIPT_ID>"
+                exit 1
+            }
+            Invoke-GasPushStage -TargetName $GasTarget -BoundScriptId $sid
+            exit 0
+        }
+        "deploy" {
+            $sid = $cfg[$GasTarget].scriptId
+            if (-not $sid) {
+                Write-Err "GAS target '$GasTarget' is not bound yet. Run: .\tools\dev.ps1 gas -GasAction bind -GasTarget $GasTarget -ScriptId <YOUR_SCRIPT_ID>"
+                exit 1
+            }
+            Invoke-GasPushStage -TargetName $GasTarget -BoundScriptId $sid
+            $stageDir = Get-GasStageDir $GasTarget
+            $desc = if ($Message) { $Message } else { "PF550_Z $GasTarget $(Get-Date -Format 'yyyy-MM-dd HH:mm')" }
+            $depId = if ($DeploymentId) { $DeploymentId.Trim() } else { $cfg[$GasTarget].deploymentId }
+
+            Push-Location $stageDir
+            try {
+                if ($depId) {
+                    Write-Info "Updating existing deployment $depId ($desc)..."
+                    & clasp deploy -i $depId -d $desc
+                    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                    Write-Ok "Updated GAS deployment '$GasTarget' in-place ($depId)."
+                } else {
+                    Write-Info "Creating new deployment ($desc)..."
+                    $outLines = & clasp deploy -d $desc 2>&1
+                    $code = $LASTEXITCODE
+                    foreach ($line in $outLines) { Write-Host $line }
+                    if ($code -ne 0) { exit $code }
+                    $joined = ($outLines | Out-String)
+                    if ($joined -match '(?:Deployed\s+|-\s+)(AKfyc[A-Za-z0-9_-]+)') {
+                        $detectedId = $Matches[1]
+                        $cfg[$GasTarget].deploymentId = $detectedId
+                        Save-GasConfig $cfg
+                        Write-Ok "Saved deploymentId=$detectedId for '$GasTarget' (future deploys will update in-place)."
+                    } else {
+                        Write-Warn "Could not auto-detect deploymentId. Run '.\tools\dev.ps1 gas -GasAction deployments -GasTarget $GasTarget' and bind it with -DeploymentId."
+                    }
+                }
+            } finally {
+                Pop-Location
+            }
+            exit 0
+        }
+        "deployments" {
+            $sid = $cfg[$GasTarget].scriptId
+            if (-not $sid) {
+                Write-Err "GAS target '$GasTarget' is not bound yet. Run: .\tools\dev.ps1 gas -GasAction bind -GasTarget $GasTarget -ScriptId <YOUR_SCRIPT_ID>"
+                exit 1
+            }
+            $stageDir = Sync-GasStage -TargetName $GasTarget -BoundScriptId $sid
+            Push-Location $stageDir
+            try {
+                & clasp deployments
+                exit $LASTEXITCODE
+            } finally {
+                Pop-Location
+            }
+        }
+        "open" {
+            $sid = $cfg[$GasTarget].scriptId
+            if (-not $sid) {
+                Write-Err "GAS target '$GasTarget' is not bound yet. Run: .\tools\dev.ps1 gas -GasAction bind -GasTarget $GasTarget -ScriptId <YOUR_SCRIPT_ID>"
+                exit 1
+            }
+            $stageDir = Sync-GasStage -TargetName $GasTarget -BoundScriptId $sid
+            $ver = Get-ClaspVersion
+            $major = 2
+            if ($ver -match '^(\d+)\.') { $major = [int]$Matches[1] }
+            Push-Location $stageDir
+            try {
+                if ($major -ge 3) {
+                    & clasp open-script
+                } else {
+                    & clasp open
+                }
+                exit $LASTEXITCODE
+            } finally {
+                Pop-Location
+            }
+        }
+        }
+    } finally {
+        [Console]::OutputEncoding = $prevOutEnc
+    }
+}
+
 function Invoke-TestBle {
     Ensure-Venv
     New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
@@ -895,6 +1258,12 @@ Debug & Testing:
   .\tools\dev.ps1 sport-extract -Sport cycling|running|swimming|other [-ActivityId i123 | -FitFile x.fit | -Latest]
                                                  Extract deterministic Cycling/Running/Swimming/Other report into coach_reports/
   .\tools\dev.ps1 sport-overall [-Days 14]       Extract holistic multi-sport & recovery review into coach_reports/
+  .\tools\dev.ps1 ai-brief [-Sport all|rowing|cycling|running|swimming|other|overall] [-ReportId <id> | -ReportFile <path>] [-Copy] [-Pretty]
+                                                 Build compact ~5-8KB AI-ready brief JSON in logs/ai_brief_*.json
+  .\tools\dev.ps1 ai-merge [-Sport all|...] [-ReportId <id> | -ReportFile <path>] [-AiFile <path>] [-NoSync]
+                                                 Merge AI JSON (clipboard or -AiFile, BOM/fence safe) and sync to Drive
+  .\tools\dev.ps1 gas [-GasAction status|login|bind|push|deploy|deployments|open] [-GasTarget coach|upload] [-ScriptId <id>] [-DeploymentId <id>] [-Message <desc>]
+                                                 Push and deploy Google Apps Script projects locally via clasp
   .\tools\dev.ps1 test-unit                      Run offline protocol + UF2 unit tests (pytest)
   .\tools\dev.ps1 test-ble [-Mode all] [-BleTarget all] [-Seconds 6]
   .\tools\dev.ps1 setup                          Create/update tools\.venv
@@ -920,6 +1289,9 @@ switch ($Command) {
     "sport-list"    { Invoke-SportList }
     "sport-extract" { Invoke-SportExtract }
     "sport-overall" { Invoke-SportOverall }
+    "ai-brief"      { Invoke-AiBrief }
+    "ai-merge"      { Invoke-AiMerge }
+    "gas"           { Invoke-Gas }
     "test-ble"      { Invoke-TestBle }
     "test-unit" { Invoke-TestUnit }
     default     { Show-Help }

@@ -1,6 +1,7 @@
 #include "pm5_service.h"
 #include "app_config.h"
 #include "dual_adv.h"
+#include "flight_log.h"
 
 #include <string.h>
 #include <zephyr/kernel.h>
@@ -1691,6 +1692,7 @@ void pm5_service_on_fec2_frame(const uint8_t *p, uint8_t len)
 		last_rower_ts = (uint32_t)p[3] | ((uint32_t)p[4] << 8) |
 				((uint32_t)p[5] << 16) | ((uint32_t)p[6] << 24);
 		last_rower_ts_ms = k_uptime_get_32();
+		(void)flight_log_set_clock_from_rower(last_rower_ts);
 		if (erg_conn != NULL) {
 			/* Only re-arm from WORKOUTLOGGED; never flip op=2 before ErgData's op=1 handshake! */
 			if (state == 0x00 && workout_terminated) {

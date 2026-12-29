@@ -1,6 +1,7 @@
 #include "pf550_service.h"
 #include "app_config.h"
 #include "dual_adv.h"
+#include "flight_log.h"
 
 #include <string.h>
 #include <zephyr/kernel.h>
@@ -154,6 +155,15 @@ static ssize_t on_write_fec1(struct bt_conn *conn, const struct bt_gatt_attr *at
 		return BT_GATT_ERR(BT_ATT_ERR_ATTRIBUTE_NOT_FOUND);
 	}
 	log_hex("PF-R550 RX FEC1", buf, len);
+	/* Priority 1 trusted time-sync from Chuandao App: 7B frame 0x23 <0x00|0x0B> <unix_ts_le4> ... */
+	if (buf && len >= 6) {
+		const uint8_t *p = (const uint8_t *)buf;
+		if (p[0] == 0x23 && (p[1] == 0x00 || p[1] == 0x0B)) {
+			uint32_t ts = (uint32_t)p[2] | ((uint32_t)p[3] << 8) |
+				      ((uint32_t)p[4] << 16) | ((uint32_t)p[5] << 24);
+			(void)flight_log_set_clock(ts, 32);
+		}
+	}
 	if (upstream_write_cb && len > 0) {
 		upstream_write_cb(PF550_CHAR_FEC1, buf, len);
 	}

@@ -119,10 +119,13 @@ bool flight_log_is_flushing(void);
  */
 bool flight_log_is_active(void);
 
-/* ---------- Wall-Clock Sync (PF550-Sync v2 TIME command) ---------- */
-#define FL_EPOCH_MIN 1700000000u /* >= this value in fl_sess_hdr.start_time means UTC Unix epoch */
+/* ---------- Wall-Clock Sync (3-tier priority: App/PF550-Sync > Rower FEC2 > unchecked/notime) ---------- */
+#define FL_EPOCH_MIN        1700000000u       /* >= this value in fl_sess_hdr.start_time means UTC Unix epoch */
+#define FL_TZ_UNKNOWN       ((int8_t)-128)    /* unsynced wall clock (start_time holds uptime_s or 0) */
+#define FL_TZ_UNCHECKED     ((int8_t)-127)    /* rower console epoch failed watermark check -> *_unchecked */
 
 int  flight_log_set_clock(uint32_t unix_s, int8_t tz_qhr);
+int  flight_log_set_clock_from_rower(uint32_t unix_s);
 bool flight_log_get_clock(uint32_t *epoch_out, int8_t *tz_out);
 
 /* ---------- Lightweight Persisted Runtime Config (A-Zone CFG record, zero DTS change) ---------- */

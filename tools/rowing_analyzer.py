@@ -865,6 +865,43 @@ def get_report_editions(rep: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     return editions
 
 
+def preserve_existing_ai(rep_path: Path, rep: Dict[str, Any]) -> bool:
+    """Carry over existing ai_coach / ai_coach_editions when overwriting a report."""
+    if not rep_path.is_file():
+        return False
+    try:
+        existing = json.loads(rep_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(existing, dict):
+        return False
+
+    preserved = False
+    if existing.get("ai_coach") and not rep.get("ai_coach"):
+        rep["ai_coach"] = existing["ai_coach"]
+        preserved = True
+    ex_ed = existing.get("ai_coach_editions")
+    if isinstance(ex_ed, dict) and ex_ed and not rep.get("ai_coach_editions"):
+        rep["ai_coach_editions"] = ex_ed
+        preserved = True
+    return preserved
+
+
+def load_ai_json_payload(path: Path) -> Dict[str, Any]:
+    """Load AI coach JSON payload safely (tolerates UTF-8 BOM and markdown code fences)."""
+    raw = path.read_text(encoding="utf-8-sig").strip()
+    if raw.startswith("```"):
+        nl = raw.find("\n")
+        if nl != -1:
+            raw = raw[nl + 1 :].strip()
+        if raw.endswith("```"):
+            raw = raw[:-3].strip()
+    obj = json.loads(raw)
+    if not isinstance(obj, dict):
+        raise ValueError(f"Expected JSON object in {path}, got {type(obj).__name__}")
+    return obj
+
+
 def rebuild_index(reports_dir: Path) -> Dict[str, Any]:
     reports_dir.mkdir(parents=True, exist_ok=True)
     report_files = sorted(reports_dir.glob("report_*.json"))
@@ -989,17 +1026,29 @@ def main() -> int:
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)
         rep = extract_session_report(jp, lp)
+        ai_note = " (preserved existing AI review)" if preserve_existing_ai(out, rep) else ""
         out.write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"[OK] Extracted {rep['session_id']} ({rep['summary']['distance_m']}m, {rep['summary']['stroke_count']} strokes) -> {out}")
+        print(f"[OK] Extracted {rep['session_id']} ({rep['summary']['distance_m']}m, {rep['summary']['stroke_count']} strokes) -> {out}{ai_note}")
         if args.rebuild_index:
             idx = rebuild_index(out.parent)
             print(f"[OK] Rebuilt index ({idx['count']} reports)")
+        try:
+            import importlib.util
+            cb_path = Path(__file__).resolve().parent / "coach_brief.py"
+            cb_spec = importlib.util.spec_from_file_location("coach_brief", cb_path)
+            if cb_spec and cb_spec.loader:
+                cb_mod = importlib.util.module_from_spec(cb_spec)
+                cb_spec.loader.exec_module(cb_mod)
+                brief_path = cb_mod.write_ai_brief_for_report(rep)
+                print(f"[OK] Generated AI brief -> {brief_path} ({brief_path.stat().st_size / 1024:.1f} KB)")
+        except Exception as exc:
+            print(f"[WRN] Skipped AI brief generation: {exc}")
         return 0
 
     if args.cmd == "merge-ai":
         rp = Path(args.report)
         rep = json.loads(rp.read_text(encoding="utf-8"))
-        ai_obj = json.loads(Path(args.ai).read_text(encoding="utf-8"))
+        ai_obj = load_ai_json_payload(Path(args.ai))
         editions = get_report_editions(rep)
 
         if isinstance(ai_obj, dict) and (isinstance(ai_obj.get("standard"), dict) or isinstance(ai_obj.get("strict"), dict)):

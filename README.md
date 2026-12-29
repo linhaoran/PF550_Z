@@ -24,7 +24,7 @@
   - **Google Drive 私人在线 AI 教练**（[tools/gas_wellness_sync.gs](tools/gas_wellness_sync.gs) + [tools/gas_coach_ui.html](tools/gas_coach_ui.html)）：部署为 Google Apps Script Web App（`Only myself` 仅自己登录可见），跨设备随时查看全项双版本 AI 复盘报告、实时 Intervals+Garmin 体能恢复条、力曲线对比与历史趋势，本地运行 `.\tools\dev.ps1 sync-coach` 一键同步；
   - **PC 本地完整工作台**（`.\tools\dev.ps1 studio` / `lab` / `coach`）：[tools/pf550_studio.html](tools/pf550_studio.html) 完整保留力曲线深度实验室（3 模板理想基准曲线 + 串口分片体检）、硬件调试终端与离线复盘看板。
 - **六位 AGY 教练 Skill + Intervals.icu & Garmin 全景体能/恢复联动**：
-  - 内置 5 个单项/分类教练 Skill（[rowing-coach-analysis](.agents/skills/rowing-coach-analysis/SKILL.md)、[cycling-coach-analysis](.agents/skills/cycling-coach-analysis/SKILL.md)、[running-coach-analysis](.agents/skills/running-coach-analysis/SKILL.md)、[swimming-coach-analysis](.agents/skills/swimming-coach-analysis/SKILL.md)、[other-sport-coach-analysis](.agents/skills/other-sport-coach-analysis/SKILL.md) 覆盖步行/徒步/椭圆机/力量等）与 1 个跨项总教练 Skill（[endurance-overall-coach](.agents/skills/endurance-overall-coach/SKILL.md)），分别通过 `tools/rowing_analyzer.py` 与 `tools/multisport_analyzer.py` 产出确定性指标与**常规/严肃双版本**报告，在 `PF550_Z Studio (#coach)` 与私有 Google Drive 教练看板（`gas_coach_ui.html`）按项目一键筛选查看；
+  - 内置 5 个单项/分类教练 Skill（[rowing-coach-analysis](.agents/skills/rowing-coach-analysis/SKILL.md)、[cycling-coach-analysis](.agents/skills/cycling-coach-analysis/SKILL.md)、[running-coach-analysis](.agents/skills/running-coach-analysis/SKILL.md)、[swimming-coach-analysis](.agents/skills/swimming-coach-analysis/SKILL.md)、[other-sport-coach-analysis](.agents/skills/other-sport-coach-analysis/SKILL.md) 覆盖步行/徒步/椭圆机/力量等）与 1 个跨项总教练 Skill（[endurance-overall-coach](.agents/skills/endurance-overall-coach/SKILL.md)），分别通过 `tools/rowing_analyzer.py` 与 `tools/multisport_analyzer.py` 产出完整报告（保留画图/排障数据）并自动生成 ~6–11 KB 的精简 AI 摘要包（`logs/ai_brief_*.json`，via `tools/coach_brief.py`）；所有教练 Skill 仅读取精简包以节省约 94% Token，输出**常规/严肃双版本**报告，在 `PF550_Z Studio (#coach)` 与私有 Google Drive 教练看板（`gas_coach_ui.html`）按项目一键筛选查看；
   - 支持接入 **Intervals.icu**（多年 `CTL/ATL/TSB` + 跨项运动）与 **Garmin 官方个人 API**（Body Battery、睡眠分期、HRV 状态、压力），提供本地多年初始化回溯（`wellness-init`）及 **Google Apps Script 24/7 云端定时同步**（[tools/gas_wellness_sync.gs](tools/gas_wellness_sync.gs)）。
 
 ---
@@ -46,7 +46,7 @@
 | [src/status_led.c](src/status_led.c) | 11 态高区分度硬件 PWM 柔光状态蓝灯 |
 | [src/main.c](src/main.c) | 主分发循环（`row_frame_q` + `aux_frame_q`）、四路同步 STOP、15m 休眠生命周期、USB Shell (`pf`) |
 | `boards/` | `nice!nano v2` DTS/分区覆盖（保留 UF2 + S340 6.1.1，App 基址 `0x00031000`）、`log_coach.conf`、`log_debug.conf`、`boards.json` |
-| [tools/](tools/README.md) | `dev.ps1`、`pf550_sync.html`（GitHub Pages 极简蓝牙拉取器）、`pf550_studio.html`（本地完整工作台）、`gas_wellness_sync.gs` + `gas_coach_ui.html`（Google Drive 私人在线教练）、`gas_log_upload.gs`（只写上传桥）、`pull_board.py`、`rowing_analyzer.py`、`multisport_analyzer.py`、`sync_wellness.py`、`init_wellness_history.py`、`serial_monitor.py`、`ble_verify.py`、`test_protocols.py` |
+| [tools/](tools/README.md) | `dev.ps1`、`pf550_sync.html`（GitHub Pages 极简蓝牙拉取器）、`pf550_studio.html`（本地完整工作台）、`gas_wellness_sync.gs` + `gas_coach_ui.html`（Google Drive 私人在线教练）、`gas_log_upload.gs`（只写上传桥）、`pull_board.py`、`rowing_analyzer.py`、`multisport_analyzer.py`、`coach_brief.py`、`sync_wellness.py`、`init_wellness_history.py`、`serial_monitor.py`、`ble_verify.py`、`test_protocols.py` |
 | [.github/workflows/pages.yml](.github/workflows/pages.yml) | GitHub Actions 自动部署极简 nRF52840 蓝牙日志拉取器 `pf550_sync.html` 至 GitHub Pages（仅 `main` 触发，不含个人报告） |
 | `.agents/skills/*-coach*` | 6 个 AGY 教练 Skill：划船 / 骑行 / 跑步 / 游泳 / 其他（步行·椭圆机·力量等）+ 跨项综合耐力总教练（全员双版本点评 + 多源恢复融合） |
 | [USER_MANUAL.md](USER_MANUAL.md) | **完整操作手册**（刷机、双板/双 Profile、连接、排障、GitHub Pages 手机抓取、Intervals+Garmin 云端同步与 AI 复盘） |
@@ -75,10 +75,13 @@
 .\tools\dev.ps1 sport-extract -Sport cycling|running|swimming|other [-Latest | -FitFile x.fit]
                                                    # 提取骑行/跑步/游泳/其他运动确定性量化报告并更新看板
 .\tools\dev.ps1 sport-overall [-Days 14]           # 生成跨项耐力与恢复全景周期复盘
+.\tools\dev.ps1 ai-brief [-Sport all|rowing|cycling|running|swimming|other|overall] [-Copy]
+                                                   # 按需刷新/复制 AI 专用精简摘要包 (logs/ai_brief_*.json)
+.\tools\dev.ps1 ai-merge [-ReportId <id>]          # 从剪贴板读取 AI 双版本 JSON（兼容 BOM/代码块）合并并同步 Drive
 
 # --- 串口监视与自动化测试 ---
 .\tools\dev.ps1 monitor                            # 智能 USB 串口日志监视与 pf550> 交互终端
-.\tools\dev.ps1 test-unit                          # 运行 31 项离线协议/UF2/全项教练/体能同步/Drive私有教练单测
+.\tools\dev.ps1 test-unit                          # 运行 32 项离线协议/UF2/全项教练/体能同步/Drive私有教练/精简包单测
 .\tools\dev.ps1 test-ble -Seconds 8                # 运行 Windows PC 三路 BLE 自动化验证
 ```
 
