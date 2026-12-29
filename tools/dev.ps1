@@ -94,7 +94,7 @@ param(
     [int]$GarminWellnessDays = 90,
     [ValidateSet("all", "intervals", "garmin")]
     [string]$Source = "all",
-    [ValidateSet("all", "auto", "cycling", "running", "swimming", "rowing", "other")]
+    [ValidateSet("all", "auto", "cycling", "running", "swimming", "rowing", "other", "overall")]
     [string]$Sport = "all",
     [string]$ActivityId = "",
     [string]$FitFile = "",
@@ -1008,7 +1008,19 @@ function Invoke-SportOverall {
         "--rebuild-index"
     )
     & $VenvPython @pyArgs
-    exit $LASTEXITCODE
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($Copy) {
+        $briefArgs = @(
+            (Join-Path $ToolsDir "coach_brief.py"),
+            "--sport", "overall",
+            "--latest",
+            "--copy"
+        )
+        if ($Pretty) { $briefArgs += @("--pretty") }
+        & $VenvPython @briefArgs
+        exit $LASTEXITCODE
+    }
+    exit 0
 }
 
 function Invoke-AiBrief {
@@ -1412,7 +1424,7 @@ Debug & Testing:
                                                  Extract deterministic Cycling/Running/Swimming/Other report into coach_reports/
   .\tools\dev.ps1 sport-sync [-Sport all|cycling|running|swimming|other] [-Days 14] [-Force] [-NoSync]
                                                  Batch-extract missing recent multi-sport workouts & briefs and mirror to Drive
-  .\tools\dev.ps1 sport-overall [-Days 14]       Extract holistic multi-sport & recovery review into coach_reports/
+  .\tools\dev.ps1 sport-overall [-Days 14] [-Copy] [-Pretty] Extract holistic multi-sport & recovery review (and optionally copy ai_brief)
   .\tools\dev.ps1 ai-brief [-Sport all|rowing|cycling|running|swimming|other|overall] [-ReportId <id> | -ReportFile <path>] [-Copy] [-Pretty]
                                                  Build compact ~5-8KB AI-ready brief JSON in logs/ai_brief_*.json
   .\tools\dev.ps1 ai-merge [-Sport all|...] [-ReportId <id> | -ReportFile <path>] [-AiFile <path>] [-NoSync]

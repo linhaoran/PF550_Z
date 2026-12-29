@@ -388,7 +388,7 @@ PC 本地 `PF550_Z Studio` 三大功能 Tab 一览：
 ```powershell
 .\tools\dev.ps1 sport-list [-Sport all|cycling|running|swimming|rowing|other] [-Days 30]
 .\tools\dev.ps1 sport-extract -Sport cycling|running|swimming|other [-Latest | -ActivityId i12345 | -FitFile path\to\file.fit]
-.\tools\dev.ps1 sport-overall [-Days 14]
+.\tools\dev.ps1 sport-overall [-Days 14] [-Copy] [-Pretty]
 .\tools\dev.ps1 ai-brief [-Sport all|rowing|cycling|running|swimming|other|overall] [-ReportId <id> | -ReportFile <path>] [-Copy] [-Pretty]
 .\tools\dev.ps1 ai-merge [-Sport all|...] [-ReportId <id> | -ReportFile <path>] [-AiFile <path>] [-NoSync]
 .\tools\dev.ps1 agy-queue [-QueueAction list|extract|sync|done] [-QueueFile <name> | -ReportId <id>] [-Copy] [-Reset]
@@ -396,7 +396,7 @@ PC 本地 `PF550_Z Studio` 三大功能 Tab 一览：
 
 > **AGY 本地队列闭环（`agy_queue.py`）**：在 Google Drive 私人教练页面点击 `🤖 AGY` 入队的原始划船日志会写入 `agy_queue.json`；回到 PC 运行 `.\tools\dev.ps1 agy-queue -QueueAction extract`（可选 `-Copy`）即可批量提取确定性报告并生成精简包 `logs/ai_brief_<SESSION_ID>.json`。后续执行 `.\tools\dev.ps1 ai-merge` 或 `.\tools\dev.ps1 sync-coach` 时会自动把已完成 AI 点评的条目回填为 `"done"`（含 `completed_at`），若 `G:\` 未挂载则静默跳过不报错。
 
-> **AI 精简摘要包（`coach_brief.py`）**：`pull`（USB / BLE）、`rowing_analyzer.py extract` 与 `multisport_analyzer.py extract / extract-overall` 都会在**完整保留原始日志与 `report_<SESSION_ID>.json`** 的前提下，自动在 `logs/ai_brief_<SESSION_ID>.json` 生成约 **6–11 KB**（约省 **94%** 体积）的紧凑摘要包：剔除 `stroke_series` / `raw_pts` / `pm5_pts` / `valleys` / `time_series` 等前端绘图原始数组，自动融合最新 `wellness_context.json`（近 7 天活动 + 当前就绪度）、`wellness_baseline.json`（30/90 天基线）与最近同项目历史（综合复盘则带最近跨项报告摘要），并用确定性 `strict_audit` 预提取停桨范围、连续凹陷串、最差桨及前后半程漂移。**全部 6 个 AI 教练 Skill 均强制仅读取 `logs/ai_brief_<SESSION_ID>.json`**（若恢复数据已更新或需粘贴给 Gemini App，运行 `.\tools\dev.ps1 ai-brief -ReportId <SESSION_ID> -Copy` 一键刷新并复制到剪贴板）。
+> **AI 精简摘要包（`coach_brief.py`）**：`pull`（USB / BLE）、`rowing_analyzer.py extract` 与 `multisport_analyzer.py extract / extract-overall` 都会在**完整保留原始日志与 `report_<SESSION_ID>.json`** 的前提下，自动在 `logs/ai_brief_<SESSION_ID>.json` 生成约 **6–11 KB**（约省 **94%** 体积）的紧凑摘要包：剔除 `stroke_series` / `raw_pts` / `pm5_pts` / `valleys` / `time_series` 等前端绘图原始数组（`overall` 综合复盘例外保留逐日精简表 `daily_trend`：`date/ctl/atl/tsb/hrv/rhr/sleep_h/bb_hi/load/sports`，最多近 31 天，并输出休息日/多场日/峰值负荷日/最低 HRV 日/短睡日等 `strict_audit` 摘要），自动融合最新 `wellness_context.json`（近 7 天活动 + 当前就绪度）、`wellness_baseline.json`（30/90 天基线）与最近同项目历史（综合复盘则带最近跨项报告摘要），并用确定性 `strict_audit` 预提取停桨范围、连续凹陷串、最差桨及前后半程漂移。**全部 6 个 AI 教练 Skill 均强制仅读取 `logs/ai_brief_<SESSION_ID>.json`**（若恢复数据已更新或需粘贴给 Gemini App，运行 `.\tools\dev.ps1 ai-brief -ReportId <SESSION_ID> -Copy` 一键刷新并复制到剪贴板）。
 
 结果反传看板的两种方式：
 1. **方式 A：AGY 本地自动深度分析与回写（推荐主力，零 API 费用）** — 对 Antigravity 下达上述自然语言指令，AGY 会自动提取定量指标、产出 `standard` + `strict` 双版本报告写入 `tools/coach_reports/report_*.json` 并重建 `reports_bundle.js`，**刷新浏览器即可切换查看**。
@@ -507,7 +507,7 @@ PC 本地 `PF550_Z Studio` 三大功能 Tab 一览：
                                                    # 提取骑行/跑步/游泳/其他运动确定性量化报告到看板
 .\tools\dev.ps1 sport-sync [-Sport all|cycling|running|swimming|other] [-Days 14] [-Force]
                                                    # 幂等批量补提取近期非划船跨项运动报告与精简包并镜像 Drive
-.\tools\dev.ps1 sport-overall [-Days 14]           # 生成跨项综合耐力与恢复周期复盘报告
+.\tools\dev.ps1 sport-overall [-Days 14] [-Copy]    # 生成跨项综合耐力与恢复周期复盘报告（-Copy 直接复制 ai_brief 到剪贴板）
 .\tools\dev.ps1 ai-brief [-Sport all|rowing|cycling|running|swimming|other|overall] [-Copy]
                                                    # 生成 ~5–8 KB AI 专用精简摘要包 (logs/ai_brief_*.json)
 .\tools\dev.ps1 ai-merge [-ReportId <id>]          # 从剪贴板读取 AI 双版本 JSON（兼容 BOM/代码块）合并并同步 Drive

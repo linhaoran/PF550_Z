@@ -1691,8 +1691,64 @@ def test_coach_brief_compaction_and_strict_audit(tmp_path):
         "sport": "overall",
         "date": "2026-12-29",
         "summary": {"total_sessions": 3},
+        "time_series": [
+            {
+                "date": "12-27",
+                "full_date": "2026-12-27",
+                "ctl": 43.0,
+                "atl": 35.0,
+                "tsb": 8.0,
+                "hrv": 42.0,
+                "rhr": 57.0,
+                "sleep_h": 6.4,
+                "bb_hi": 65.0,
+                "load": 0.0,
+                "sports": [],
+            },
+            {
+                "date": "12-28",
+                "full_date": "2026-12-28",
+                "ctl": 44.5,
+                "atl": 42.0,
+                "tsb": 2.5,
+                "hrv": 55.0,
+                "rhr": 53.0,
+                "sleep_h": 7.6,
+                "bb_hi": 88.0,
+                "load": 96.4,
+                "sports": ["cycling", "rowing"],
+            },
+            {
+                "date": "12-29",
+                "full_date": "2026-12-29",
+                "ctl": 44.2,
+                "atl": 40.0,
+                "tsb": 4.2,
+                "hrv": 58.0,
+                "rhr": 52.0,
+                "sleep_h": 7.2,
+                "bb_hi": 90.0,
+                "load": 35.0,
+                "sports": ["rowing"],
+            },
+        ],
     }
     overall_brief = cb.build_ai_brief(overall_report, wellness_ctx, wellness_base, index_data, history_limit=5)
+    assert "time_series" not in overall_brief
+    assert len(overall_brief["daily_trend"]) == 3
+    for row in overall_brief["daily_trend"]:
+        assert "full_date" not in row
+        assert set(row.keys()) == {"date", "ctl", "atl", "tsb", "hrv", "rhr", "sleep_h", "bb_hi", "load", "sports"}
+    oa = overall_brief["strict_audit"]
+    assert oa["days"] == 3
+    assert oa["rest_days"] == 1
+    assert oa["rest_dates"] == ["12-27"]
+    assert oa["multi_session_days"] == 1
+    assert oa["peak_load_day"] == {"date": "12-28", "load": 96.4, "sports": ["cycling", "rowing"]}
+    assert oa["lowest_hrv_day"] == {"date": "12-27", "hrv": 42.0, "rhr": 57.0, "bb_hi": 65.0}
+    assert oa["short_sleep_days"] == 1
+    assert oa["min_sleep_day"] == {"date": "12-27", "sleep_h": 6.4}
+    assert cb.validate_ai_brief(overall_brief) == []
     assert [r["session_id"] for r in overall_brief["recent_same_sport"]] == [
         "20261229_TEST_ROW",
         "20261228_PREV_ROW",

@@ -15,7 +15,7 @@
 | `pull_board.py` | 板载黑匣子拉取与无线运维 CLI（`.\tools\dev.ps1 pull [-Ble]`）：支持 USB 串口与无线 `PF550-Sync` 二进制拉取（含 CRC32 校验、COACH v2 78 点 DPCM2 解码、8s 保持保护与 A 区事件导出），以及 `--sys` / `--flush` / `--cfg` / `--cfg-set` / `--cfg-reset` / `--scan` / `--no-pull` 无线运维 |
 | `rowing_analyzer.py` | 划船定量分析与双版本 AI 报告合成 CLI（`extract` / `batch-extract` / `merge-ai` / `index`）：确定性提取分段、凹陷聚类与固件健康指标，支持幂等扫描目录补提取缺失报告与精简包（`.\tools\dev.ps1 sync-raw`），合并 `standard` + `strict` 双版本并重建多项目兼容的 `reports_index.json` / `reports_bundle.js` |
 | `multisport_analyzer.py` | 全项耐力量化分析器（`list` / `extract` / `sync-recent` / `extract-overall` / `merge-ai`）：纯 Python 标准库直连 Intervals.icu + Garmin Personal API 单场明细/分段/流数据，支持幂等批量补提取近期跨项运动（`.\tools\dev.ps1 sport-sync`），内置零依赖二进制 `.FIT` 解析器 |
-| `coach_brief.py` | AI 复盘精简摘要生成器（由 `extract` / `extract-overall` / `pull` 自动调用，也可通过 `.\tools\dev.ps1 ai-brief` 按需刷新）：输出 ~6–11 KB 紧凑 JSON（`logs/ai_brief_*.json`，体积直降 ~94%），并支持 `--check` Schema / 无原始大数组 / 体积预算自检 |
+| `coach_brief.py` | AI 复盘精简摘要生成器（由 `extract` / `extract-overall` / `pull` 自动调用，也可通过 `.\tools\dev.ps1 ai-brief` 按需刷新）：输出 ~6–11 KB 紧凑 JSON（`logs/ai_brief_*.json`，体积直降 ~94%；`overall` 综合复盘保留最多 31 天 `daily_trend` 逐日表与逐日 `strict_audit` 摘要），并支持 `--check` Schema / 无原始大数组 / 体积预算自检 |
 | `doctor.py` | 只读全链路健康体检（`.\tools\dev.ps1 doctor [-Strict]`）：校验 Git/NCS 工具链/`ant_key_local.h` 存在性/UF2 基址与容量/Python venv/`.secrets.local.json`（绝不打印密钥值）/Drive 挂载与体能时效/`reports_index` 一致性/报告同步差集/`agy_queue` 待办与 `clasp` 绑定 |
 | `agy_queue.py` | Google Drive `agy_queue.json` 本地消费与自动对账工具（`.\tools\dev.ps1 agy-queue`）：支持 `list` / `extract`（批量提取待办并生成 `ai_brief_*.json`）/ `sync`（`sync-coach` 与 `ai-merge` 后自动将已完成 AI 点评的条目标为 `done`）/ `done` |
 | `sync_wellness.py` | 日常多源体能与恢复同步工具（`.\tools\dev.ps1 wellness [-Status]`）：纯标准库读取本地 `.gitignore` 密钥同步最近 14 天 **Intervals.icu** 与 **Garmin** 数据，支持 `--status` 零联网离线查看最新就绪度快照 |
@@ -153,7 +153,7 @@
 # 骑行 / 跑步 / 游泳 / 其他运动 / 跨项综合复盘量化提取（支持 API 直连或离线 .FIT）
 .\tools\dev.ps1 sport-list [-Sport all|cycling|running|swimming|rowing|other] [-Days 30]
 .\tools\dev.ps1 sport-extract -Sport cycling|running|swimming|other [-Latest | -ActivityId i123 | -FitFile x.fit]
-.\tools\dev.ps1 sport-overall [-Days 14]
+.\tools\dev.ps1 sport-overall [-Days 14] [-Copy] [-Pretty]
 
 # 生成 ~5–8 KB AI 专用精简摘要包（logs/ai_brief_*.json，可选 -Copy 复制到剪贴板 / -Pretty 格式化）
 .\tools\dev.ps1 ai-brief [-Sport all|rowing|cycling|running|swimming|other|overall] [-ReportId <id> | -ReportFile <path>] [-Copy] [-Pretty]

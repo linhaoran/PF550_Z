@@ -1,6 +1,6 @@
 {
-  "updated_at": "2026-12-29T12:11:09",
-  "count": 18,
+  "updated_at": "2026-12-29T17:13:38",
+  "count": 19,
   "reports": [
     {
       "file": "report_20261229_B026_S003.json",
@@ -91,6 +91,36 @@
       "strict_headline": "518m 起步波动偏大（SD 29.8W），技术未达 85% 红线",
       "fw_grade": "EXCELLENT",
       "gap_strokes": 1
+    },
+    {
+      "file": "report_20261229_ALL_14D.json",
+      "sport": "overall",
+      "sport_label": "综合复盘 Overall",
+      "activity_name": "14天多项目全景耐力与恢复复盘",
+      "session_id": "20261229_ALL_14D",
+      "date": "2026-12-29",
+      "time_range": "12-16 ~ 12-29 (14天)",
+      "distance_m": 262874,
+      "duration_str": "11:33:30",
+      "stroke_count": 0,
+      "avg_watts": 0,
+      "avg_pace_str": "—",
+      "avg_spm": 0,
+      "avg_hr": 0,
+      "watts_per_hr": 0,
+      "smooth_rate_pct": 0,
+      "training_load": 769.2,
+      "overall_score": 90,
+      "strict_score": 75,
+      "editions": [
+        "standard",
+        "strict"
+      ],
+      "ai_engine": "Gemini Coach",
+      "headline": "14天出勤13天、83.7%极化稳健，5K破21:06显突破",
+      "strict_headline": "单日负荷暴冲233.8且41课极度碎片化，CTL反跌",
+      "fw_grade": "N/A",
+      "gap_strokes": 0
     },
     {
       "file": "report_20261228_CYC_ridezhiqi.json",

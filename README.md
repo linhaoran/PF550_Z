@@ -79,7 +79,7 @@
                                                    # 提取骑行/跑步/游泳/其他运动确定性量化报告并更新看板
 .\tools\dev.ps1 sport-sync [-Sport all|cycling|running|swimming|other] [-Days 14] [-Force]
                                                    # 幂等批量补提取近期跨项运动报告与精简包并镜像上云
-.\tools\dev.ps1 sport-overall [-Days 14]           # 生成跨项耐力与恢复全景周期复盘
+.\tools\dev.ps1 sport-overall [-Days 14] [-Copy]    # 生成跨项耐力与恢复全景周期复盘（-Copy 直接复制 ai_brief）
 .\tools\dev.ps1 ai-brief [-Sport all|rowing|cycling|running|swimming|other|overall] [-Copy]
                                                    # 按需刷新/复制 AI 专用精简摘要包 (logs/ai_brief_*.json)
 .\tools\dev.ps1 ai-merge [-ReportId <id>]          # 从剪贴板读取 AI 双版本 JSON（兼容 BOM/代码块）合并并同步 Drive

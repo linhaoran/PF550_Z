@@ -94,6 +94,19 @@ SESSION_KEEP_KEYS = (
     "data_source",
 )
 
+DAILY_TREND_KEEP_KEYS = (
+    "date",
+    "ctl",
+    "atl",
+    "tsb",
+    "hrv",
+    "rhr",
+    "sleep_h",
+    "bb_hi",
+    "load",
+    "sports",
+)
+
 
 def _compact_dict(d: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
     out: dict[str, Any] = {}
@@ -367,6 +380,77 @@ def _audit_time_series(time_series: list[dict[str, Any]]) -> dict[str, Any]:
     return audit
 
 
+def _audit_overall_daily(time_series: list[dict[str, Any]]) -> dict[str, Any]:
+    rows = [r for r in time_series if isinstance(r, dict)]
+    audit: dict[str, Any] = {"days": len(rows)}
+    if not rows:
+        return audit
+
+    rest_dates: list[str] = []
+    multi_session_days = 0
+    peak_load_day: dict[str, Any] | None = None
+    peak_load_val = 0.0
+    lowest_hrv_day: dict[str, Any] | None = None
+    lowest_hrv_val: float | None = None
+    short_sleep_days = 0
+    min_sleep_day: dict[str, Any] | None = None
+    min_sleep_val: float | None = None
+
+    for r in rows:
+        date_str = str(r.get("date") or "")
+        load_val = _num(r.get("load"))
+        sports = r.get("sports") if isinstance(r.get("sports"), list) else []
+
+        if (load_val is None or load_val <= 0) and not sports:
+            if date_str:
+                rest_dates.append(date_str)
+        if len(sports) >= 2:
+            multi_session_days += 1
+
+        if load_val is not None and load_val > 0 and load_val > peak_load_val:
+            peak_load_val = load_val
+            peak_load_day = {
+                "date": date_str,
+                "load": round(load_val, 1),
+                "sports": sports,
+            }
+
+        hrv_val = _num(r.get("hrv"))
+        if hrv_val is not None and hrv_val > 0:
+            if lowest_hrv_val is None or hrv_val < lowest_hrv_val:
+                lowest_hrv_val = hrv_val
+                cand: dict[str, Any] = {"date": date_str, "hrv": round(hrv_val, 1)}
+                rhr_val = _num(r.get("rhr"))
+                if rhr_val is not None:
+                    cand["rhr"] = round(rhr_val, 1)
+                bb_val = _num(r.get("bb_hi"))
+                if bb_val is not None:
+                    cand["bb_hi"] = round(bb_val, 1)
+                lowest_hrv_day = cand
+
+        sleep_val = _num(r.get("sleep_h"))
+        if sleep_val is not None and sleep_val > 0:
+            if sleep_val < 7.0:
+                short_sleep_days += 1
+            if min_sleep_val is None or sleep_val < min_sleep_val:
+                min_sleep_val = sleep_val
+                min_sleep_day = {"date": date_str, "sleep_h": round(sleep_val, 2)}
+
+    audit["rest_days"] = len(rest_dates)
+    if rest_dates:
+        audit["rest_dates"] = rest_dates
+    audit["multi_session_days"] = multi_session_days
+    if peak_load_day is not None:
+        audit["peak_load_day"] = peak_load_day
+    if lowest_hrv_day is not None:
+        audit["lowest_hrv_day"] = lowest_hrv_day
+    audit["short_sleep_days"] = short_sleep_days
+    if min_sleep_day is not None:
+        audit["min_sleep_day"] = min_sleep_day
+
+    return audit
+
+
 def _parse_iso_date(val: Any) -> dt.date | None:
     if not val:
         return None
@@ -413,7 +497,13 @@ def _compact_wellness(
                 filtered.append(a)
 
             filtered.sort(key=lambda x: str(x.get("start_local") or x.get("date") or ""), reverse=True)
-            compact_acts = [_compact_dict(a, ACTIVITY_KEEP_KEYS) for a in filtered[:10]]
+            compact_acts: list[dict[str, Any]] = []
+            for a in filtered[:10]:
+                ca = _compact_dict(a, ACTIVITY_KEEP_KEYS)
+                load_val = _num(ca.get("load"))
+                if load_val is not None:
+                    ca["load"] = round(load_val, 1)
+                compact_acts.append(ca)
             if compact_acts:
                 out["recent_7d_activities"] = compact_acts
 
@@ -497,7 +587,14 @@ def build_ai_brief(
 
     stroke_series = report.get("stroke_series")
     time_series = report.get("time_series")
-    if isinstance(stroke_series, list) and stroke_series:
+    if target_sport == "overall" and isinstance(time_series, list) and time_series:
+        brief["daily_trend"] = [
+            _compact_dict(row, DAILY_TREND_KEEP_KEYS)
+            for row in time_series[-31:]
+            if isinstance(row, dict)
+        ]
+        brief["strict_audit"] = _audit_overall_daily(time_series)
+    elif isinstance(stroke_series, list) and stroke_series:
         featured = report.get("featured_curves") if isinstance(report.get("featured_curves"), list) else None
         brief["strict_audit"] = _audit_rowing_strokes(stroke_series, featured)
     elif isinstance(time_series, list) and time_series:

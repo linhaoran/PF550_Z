@@ -42,7 +42,7 @@ While the five specialist skills (`rowing-coach-analysis`, `cycling-coach-analys
    `extract-overall` saves the full report (`tools/coach_reports/report_<SESSION_ID>.json`, **retained on disk for dashboards and deep debugging**) and **automatically generates `logs/ai_brief_<SESSION_ID>.json`**.
    - **MANDATORY (Token Conservation)**: For AI coach synthesis, **read ONLY `logs/ai_brief_<SESSION_ID>.json`** (if missing or wellness refreshed, run `.\tools\dev.ps1 ai-brief -ReportId <SESSION_ID>` first).
    - **DO NOT open or read** full `report_<SESSION_ID>.json`, `wellness_context.json`, `wellness_baseline.json`, `wellness_history.json`, or `reports_index.json` during routine coach review.
-   - Use `summary`, `sport_metrics`, `splits` (per-sport breakdown), `scores_baseline`, `strict_audit`, `wellness` (`current_readiness`, `recent_7d_activities`, `baseline.d30/d90`), and `recent_same_sport` (cross-sport specialist summaries for `overall`) inside `logs/ai_brief_<SESSION_ID>.json`.
+   - Use `summary`, `sport_metrics`, `splits` (per-sport breakdown), `daily_trend` (per-day `ctl/atl/tsb/hrv/rhr/sleep_h/bb_hi/load/sports`), `scores_baseline`, `strict_audit`, `wellness` (`current_readiness`, `recent_7d_activities`, `baseline.d30/d90`), and `recent_same_sport` (cross-sport specialist summaries for `overall`) inside `logs/ai_brief_<SESSION_ID>.json`.
 
 2. **Author BOTH report editions (`standard` + `strict`) in `<scratch>/ai_coach.json`**
    - **`standard`（常规总教练版 · `AGY Head Coach`）**：从大局视角肯定跨项坚持、体能构建（CTL 变化）与各项目协同亮点，指出恢复短板或强度结构失衡处，给出**清晰可执行、错峰防冲突的下周 7 天跨项排课与减脂/恢复建议**。
