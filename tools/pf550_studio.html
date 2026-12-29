@@ -1502,9 +1502,9 @@
         <div class="guide-step">
           <h4><span class="pill warn">🧭 跨项综合复盘</span> 周期负荷与排课</h4>
           <ul>
-            <li>对 Antigravity 说「<b>帮我做一次近 14 天整体耐力复盘</b>」（或运行 <code>.\tools\dev.ps1 sport-overall -Days 14</code>），自动汇总四项训练量、<code>CTL/ATL/TSB</code>、HRV/睡眠/Body Battery 并给出下周防过训排课。</li>
+            <li>对 Antigravity 说「<b>帮我做一次近 14 天整体耐力复盘</b>」（或运行 <code>.\tools\dev.ps1 sport-overall -Days 14 -Copy</code>），自动汇总四项训练量、<code>CTL/ATL/TSB</code>、HRV/睡眠/Body Battery 并给出下周防过训排课。</li>
             <li>所有报告均支持 <b>💬 常规版 / 🔥 严肃版</b> 双视角切换，并可拖拽 JSON 到本页即时导入。</li>
-            <li><b>0 AGY 额度（Gemini App 3 步复盘）</b>：<code>.\tools\dev.ps1 ai-brief -Copy</code> → 贴进 Gemini Skill 并复制返回 JSON → <code>.\tools\dev.ps1 ai-merge</code>（一键回写并同步 Drive）。</li>
+            <li><b>0 AGY 额度（Gemini App 2 步复盘）</b>：综合复盘 <code>.\tools\dev.ps1 sport-overall -Days 14 -Copy</code>（单场用 <code>ai-brief -Copy</code>）→ 贴进 Gemini 并复制返回 JSON → <code>.\tools\dev.ps1 ai-merge -Sport overall</code>（单场去掉 <code>-Sport overall</code>，一键回写并同步 Drive）。</li>
           </ul>
         </div>
       </div>
