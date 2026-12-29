@@ -502,6 +502,20 @@ void dual_adv_apply_radio_cfg(uint8_t out_mask,
 		out_enable_mask, adv_name_pf550, adv_name_pm5, adv_name_ftms);
 }
 
+bool dual_adv_is_id_enabled(enum pf550_ble_id id)
+{
+	if (id >= BLE_ID_COUNT) {
+		return false;
+	}
+	if (id == BLE_ID_SYNC) {
+		return true;
+	}
+	k_spinlock_key_t key = k_spin_lock(&conn_lock);
+	bool en = (out_enable_mask & BIT(id)) != 0u;
+	k_spin_unlock(&conn_lock, key);
+	return en;
+}
+
 void dual_adv_sync_set_enabled(bool enable)
 {
 	sync_adv_enabled = enable;

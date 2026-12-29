@@ -880,6 +880,7 @@
           <div class="btn-row" style="gap:5px;">
             <button class="sm" id="btnPrevStroke">◀ 上一桨</button>
             <button class="sm" id="btnNextStroke">下一桨 ▶</button>
+            <button class="sm" id="btnPeakStroke" title="跳转到峰值力最高的一桨">🏔 峰值最高桨</button>
             <button class="sm" id="btnWorstStroke">⚡ 看最大凹陷桨</button>
           </div>
         </div>
@@ -933,7 +934,10 @@
     <div style="margin-top:11px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
         <span class="muted" style="font-size:11.5px; font-weight:600;">传输日志</span>
-        <button class="sm" id="btnClearLog" style="padding:2px 8px; font-size:11px;">清空</button>
+        <div style="display:flex; gap:5px;">
+          <button class="sm" id="btnCopyLog" style="padding:2px 8px; font-size:11px;">📋 复制日志</button>
+          <button class="sm" id="btnClearLog" style="padding:2px 8px; font-size:11px;">清空</button>
+        </div>
       </div>
       <div class="status-log" id="syncLog">等待连接 PF550-Sync...</div>
     </div>
@@ -1259,6 +1263,18 @@
     $('btnFlushNow').classList.toggle('hidden', !(r.cnt > 0));
   }
 
+  function escHtmlStr(s) {
+    return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function fmtBleState(st) {
+    const v = String(st || '—').toUpperCase();
+    if (v === 'CONN') return '<span style="color:#86efac;">CONN</span>';
+    if (v === 'ADV') return '<span style="color:#7dd3fc;">ADV</span>';
+    if (v === 'DIS') return '<span style="color:#94a3b8;text-decoration:line-through;">DIS(禁)</span>';
+    return `<span style="color:#64748b;">${escHtmlStr(v)}</span>`;
+  }
+
   function renderSysGrid() {
     const el = $('sysGrid');
     const s = state.sysInfo;
@@ -1267,11 +1283,12 @@
     const rw = s.rower || {}, bl = s.ble || {}, ant = s.ant || {}, ld = s.led || {};
     const batColor = rw.bat > 0 && rw.bat < 20 ? '#fda4af' : '#86efac';
     const dimLbl = ['正常', '夜间20%', '夜间熄灭'][ld.dim] || '正常';
+    const rwName = rw.name ? ` · ${escHtmlStr(rw.name)}` : '';
     el.innerHTML = [
-      ['表头状态 / 电量', `${rw.state || '—'} · <span style="color:${batColor}">🔋${rw.bat || 0}%</span>`, `RX ${rw.rx || 0} · 丢包 ${rw.drop_r || 0}/${rw.drop_a || 0}`],
-      ['三路业务 BLE', `船道:${bl.pf550} · PM5:${bl.pm5}`, `FTMS:${bl.ftms} · 曲线 ${bl.curves || 0}`],
+      ['表头状态 / 电量', `${escHtmlStr(rw.state || '—')} · <span style="color:${batColor}">🔋${rw.bat || 0}%</span>`, `RX ${rw.rx || 0} · 丢包 ${rw.drop_r || 0}/${rw.drop_a || 0}${rwName}`],
+      ['三路业务 BLE', `船道:${fmtBleState(bl.pf550)} · PM5:${fmtBleState(bl.pm5)}`, `FTMS:${fmtBleState(bl.ftms)} · 曲线 ${bl.curves || 0}`],
       ['ANT+ FE-C', `${ant.open ? 'OPEN' : 'OFF'} (#${ant.dev || 55000})`, `发包 ${ant.ticks || 0} ticks`],
-      ['休眠 &amp; 指示灯', `空闲 ${rw.idle_s || 0}/${rw.timeout_s || 0}s`, `LED ${ld.mode} · ${dimLbl}`],
+      ['休眠 &amp; 指示灯', `空闲 ${rw.idle_s || 0}/${rw.timeout_s || 0}s`, `LED ${escHtmlStr(ld.mode)} · ${dimLbl}`],
     ].map(([k, v, sub]) => `<div class="sys-tile"><div class="k">${k}</div><div class="v">${v}</div><div class="k">${sub}</div></div>`).join('');
   }
 
@@ -2469,7 +2486,62 @@
   }
   $('btnPrevStroke').onclick = () => { state.previewIdx--; drawPreviewCurve(); };
   $('btnNextStroke').onclick = () => { state.previewIdx++; drawPreviewCurve(); };
+  if ($('btnPeakStroke')) {
+    $('btnPeakStroke').onclick = () => {
+      const lp = state.lastPulled;
+      if (!lp || !lp.strokes.length) return;
+      let bestIdx = 0, bestPeak = -1;
+      for (let i = 0; i < lp.strokes.length; i++) {
+        const pts = lp.strokes[i].rawPts || [];
+        const pk = pts.length ? Math.max(...pts) : 0;
+        if (pk > bestPeak) { bestPeak = pk; bestIdx = i; }
+      }
+      state.previewIdx = bestIdx;
+      drawPreviewCurve();
+      showToast(`已跳至峰值最高桨 #${lp.strokes[bestIdx].id || (bestIdx + 1)} (峰 ${Math.round(bestPeak)})`);
+    };
+  }
   $('btnWorstStroke').onclick = () => { if (state.lastPulled) { state.previewIdx = state.lastPulled.worstIdx; drawPreviewCurve(); } };
+  // Mobile horizontal swipe on preview canvas
+  (() => {
+    const cv = $('previewCanvas');
+    if (!cv) return;
+    let tx = 0, ty = 0;
+    cv.addEventListener('touchstart', ev => {
+      if (!ev.touches || !ev.touches.length) return;
+      tx = ev.touches[0].clientX;
+      ty = ev.touches[0].clientY;
+    }, { passive: true });
+    cv.addEventListener('touchend', ev => {
+      if (!state.lastPulled || !ev.changedTouches || !ev.changedTouches.length) return;
+      const dx = ev.changedTouches[0].clientX - tx;
+      const dy = ev.changedTouches[0].clientY - ty;
+      if (Math.abs(dx) >= 36 && Math.abs(dx) > Math.abs(dy)) {
+        state.previewIdx += (dx < 0 ? 1 : -1);
+        drawPreviewCurve();
+      }
+    }, { passive: true });
+  })();
+  window.addEventListener('keydown', ev => {
+    const pa = $('pulledActions');
+    if (!pa || pa.classList.contains('hidden') || !state.lastPulled) return;
+    const tag = (document.activeElement && document.activeElement.tagName) || '';
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (ev.key === 'ArrowLeft') { ev.preventDefault(); state.previewIdx--; drawPreviewCurve(); }
+    else if (ev.key === 'ArrowRight') { ev.preventDefault(); state.previewIdx++; drawPreviewCurve(); }
+  });
+  if ($('btnCopyLog')) {
+    $('btnCopyLog').onclick = async () => {
+      const txt = ($('syncLog') && $('syncLog').textContent) || '';
+      if (!txt.trim()) return showToast('当前传输日志为空');
+      try {
+        await navigator.clipboard.writeText(txt);
+        showToast('已复制传输日志');
+      } catch {
+        showToast('复制失败，请手动选中复制');
+      }
+    };
+  }
   $('btnClearLog').onclick = () => { $('syncLog').textContent = ''; };
   window.addEventListener('resize', drawPreviewCurve);
 

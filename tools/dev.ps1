@@ -16,14 +16,19 @@
       lab         Open PF550_Z Studio directly on Force Curve Lab tab (#lab)
       coach       Open PF550_Z Studio directly on AI Rowing Coach tab (#coach)
       sync-coach  Rebuild local coach_reports index and mirror reports to Google Drive coach_reports/
+      sync-raw    Scan Drive/local raw pf550_*.json exports, extract missing reports/briefs, and mirror to Drive
+      daily-sync  One-click 4-stage catch-up: wellness -> sync-raw -> sport-sync -> mirror & agy-queue reconcile
       pull        Pull offline COACH/DEBUG sessions from nRF52840 USB or BLE (PF550-Sync) into coach_reports/
       wellness      Sync recent 14d Intervals.icu & Garmin load/recovery into logs/wellness_context.json
       wellness-init Backfill multi-year Intervals.icu & Garmin history into logs/wellness_history.json + baseline
       sport-list    List recent Cycling/Running/Swimming/Rowing activities from Intervals.icu / Garmin
       sport-extract Extract deterministic Cycling/Running/Swimming report from API or local .FIT file
+      sport-sync    Batch-extract missing recent multi-sport workouts from API into coach_reports/ & briefs
       sport-overall Extract holistic multi-sport & recovery period review (default 14d) into coach_reports/
       ai-brief      Build compact ~5-8KB AI-ready brief JSON from a coach report (logs/ai_brief_*.json)
       ai-merge      Merge AI coach JSON (from clipboard or -AiFile) into a report and sync to Google Drive
+      agy-queue     Consume/reconcile Drive agy_queue.json (list/extract/sync/done) for local AGY reviews
+      doctor        Run read-only full-stack health check (git/toolchain/UF2/venv/secrets/Drive/clasp)
       gas           Manage Google Apps Script projects via clasp (status/login/bind/push/deploy/deployments/open)
       test-ble    Run Windows PC BLE automated tri-identity verification (scan/gatt/data/concurrent/all)
       test-unit   Run offline pytest suite (tools\test_protocols.py)
@@ -33,7 +38,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("setup", "build", "verify", "board", "release", "releases", "flash", "monitor", "studio", "lab", "coach", "sync-coach", "pull", "wellness", "wellness-init", "sport-list", "sport-extract", "sport-overall", "ai-brief", "ai-merge", "gas", "test-ble", "test-unit", "help")]
+    [ValidateSet("setup", "build", "verify", "board", "release", "releases", "flash", "monitor", "studio", "lab", "coach", "sync-coach", "sync-raw", "daily-sync", "pull", "wellness", "wellness-init", "sport-list", "sport-extract", "sport-sync", "sport-overall", "ai-brief", "ai-merge", "agy-queue", "doctor", "gas", "test-ble", "test-unit", "help")]
     [string]$Command = "help",
 
     # build / release options
@@ -53,6 +58,13 @@ param(
     [int]$Events = 0,
     [switch]$AutoHold,
     [string]$ClearTarget = "",
+    [switch]$Sys,
+    [switch]$Flush,
+    [switch]$Cfg,
+    [string]$CfgSet = "",
+    [switch]$CfgReset,
+    [string]$ScanPattern = "",
+    [switch]$NoPull,
 
     # board registry options
     [ValidateSet("", "dev", "prod")]
@@ -88,13 +100,20 @@ param(
     [string]$FitFile = "",
     [switch]$Latest,
 
-    # ai-brief / ai-merge options
+    # ai-brief / ai-merge / agy-queue options
     [string]$ReportFile = "",
     [string]$ReportId = "",
     [string]$AiFile = "",
     [switch]$Copy,
     [switch]$Pretty,
     [switch]$NoSync,
+    [ValidateSet("list", "extract", "sync", "done")]
+    [string]$QueueAction = "list",
+    [string]$QueueFile = "",
+    [switch]$Reset,
+    [switch]$Strict,
+    [switch]$Status,
+    [switch]$Summary,
 
     # gas (clasp) options
     [ValidateSet("status", "login", "bind", "push", "deploy", "deployments", "open")]
@@ -108,7 +127,7 @@ param(
     # test-ble options
     [ValidateSet("all", "scan", "gatt", "data", "concurrent")]
     [string]$Mode = "all",
-    [ValidateSet("all", "pf550", "pm5", "ftms")]
+    [ValidateSet("all", "pf550", "pm5", "ftms", "sync")]
     [string]$BleTarget = "all",
     [double]$Seconds = 6.0
 )
@@ -780,6 +799,106 @@ function Invoke-SyncCoach {
     $destDir = if ($OutDir) { $OutDir } else { "G:\我的云端硬盘\中转\划船机\coach_reports" }
     Write-Info "Rebuilding index and mirroring coach reports: $srcDir -> $destDir"
     & $VenvPython (Join-Path $ToolsDir "rowing_analyzer.py") index --dir $srcDir --mirror-dir $destDir
+    $rc = $LASTEXITCODE
+    if ($rc -eq 0) {
+        try {
+            & $VenvPython (Join-Path $ToolsDir "agy_queue.py") sync --quiet | Out-Host
+        } catch {}
+    }
+    exit $rc
+}
+
+function Invoke-DailySync {
+    Ensure-Venv
+    $driveRoot = "G:\我的云端硬盘\中转\划船机"
+    $reportsDir = Join-Path $ToolsDir "coach_reports"
+    $apiSrc = if ($Source -eq "all") { "auto" } else { $Source }
+    $srcRaw = if ($OutDir) { $OutDir } elseif (Test-Path -LiteralPath $driveRoot) { $driveRoot } else { Join-Path $LogsDir "pulled" }
+    $fails = 0
+
+    Write-Info "[1/4] Refreshing Intervals.icu + Garmin wellness ($Days days)..."
+    & $VenvPython (Join-Path $ToolsDir "sync_wellness.py") --days "$Days" --source $Source
+    if ($LASTEXITCODE -ne 0) { Write-Warn "Stage 1 (wellness) exited with code $LASTEXITCODE"; $fails++ }
+
+    Write-Info "[2/4] Batch-extracting missing raw rowing logs from $srcRaw..."
+    & $VenvPython (Join-Path $ToolsDir "rowing_analyzer.py") batch-extract --src-dir $srcRaw --out-dir $reportsDir --only-missing
+    if ($LASTEXITCODE -ne 0) { Write-Warn "Stage 2 (sync-raw) exited with code $LASTEXITCODE"; $fails++ }
+
+    Write-Info "[3/4] Batch-syncing missing multi-sport workouts ($Days days)..."
+    & $VenvPython (Join-Path $ToolsDir "multisport_analyzer.py") sync-recent --sport all --days "$Days" --source $apiSrc
+    if ($LASTEXITCODE -ne 0) { Write-Warn "Stage 3 (sport-sync) exited with code $LASTEXITCODE"; $fails++ }
+
+    Write-Info "[4/4] Rebuilding index, mirroring to Drive, and reconciling agy_queue..."
+    $idxArgs = @((Join-Path $ToolsDir "rowing_analyzer.py"), "index", "--dir", $reportsDir)
+    if (-not $NoSync -and (Test-Path -LiteralPath $driveRoot)) {
+        $idxArgs += @("--mirror-dir", (Join-Path $driveRoot "coach_reports"))
+    }
+    & $VenvPython @idxArgs
+    if ($LASTEXITCODE -ne 0) { Write-Warn "Stage 4 (index/mirror) exited with code $LASTEXITCODE"; $fails++ }
+    if (-not $NoSync -and (Test-Path -LiteralPath $driveRoot)) {
+        & $VenvPython (Join-Path $ToolsDir "agy_queue.py") sync --quiet | Out-Host
+        & $VenvPython (Join-Path $ToolsDir "agy_queue.py") list | Out-Host
+    }
+
+    if ($fails -gt 0) {
+        Write-Warn "daily-sync finished with $fails stage warning(s)/error(s)."
+        exit 1
+    }
+    Write-Ok "daily-sync completed cleanly (4/4 stages OK)."
+    exit 0
+}
+
+function Invoke-SyncRaw {
+    Ensure-Venv
+    $driveRoot = "G:\我的云端硬盘\中转\划船机"
+    $srcDir = if ($OutDir) { $OutDir } elseif (Test-Path -LiteralPath $driveRoot) { $driveRoot } else { Join-Path $LogsDir "pulled" }
+    $outDir = Join-Path $ToolsDir "coach_reports"
+    $pyArgs = @(
+        (Join-Path $ToolsDir "rowing_analyzer.py"),
+        "batch-extract",
+        "--src-dir", $srcDir,
+        "--out-dir", $outDir
+    )
+    if ($Force) { $pyArgs += "--force" } else { $pyArgs += "--only-missing" }
+    $mirrorDir = Join-Path $driveRoot "coach_reports"
+    if (-not $NoSync -and (Test-Path -LiteralPath $driveRoot)) {
+        $pyArgs += @("--mirror-dir", $mirrorDir)
+    }
+    Write-Info "Batch-extracting raw rowing logs: $srcDir -> $outDir"
+    & $VenvPython @pyArgs
+    $rc = $LASTEXITCODE
+    if ($rc -eq 0 -and -not $NoSync) {
+        try {
+            & $VenvPython (Join-Path $ToolsDir "agy_queue.py") sync --quiet | Out-Host
+        } catch {}
+    }
+    exit $rc
+}
+
+function Invoke-Doctor {
+    Ensure-Venv
+    $pyArgs = @(Join-Path $ToolsDir "doctor.py")
+    if ($OutDir) { $pyArgs += @("--drive-root", $OutDir) }
+    if ($Strict) { $pyArgs += "--strict" }
+    & $VenvPython @pyArgs
+    exit $LASTEXITCODE
+}
+
+function Invoke-AgyQueue {
+    Ensure-Venv
+    $pyArgs = @(Join-Path $ToolsDir "agy_queue.py")
+    if ($OutDir) { $pyArgs += @("--root-dir", $OutDir) }
+    $pyArgs += $QueueAction
+    if ($QueueAction -eq "extract") {
+        if ($QueueFile) { $pyArgs += @("--file", $QueueFile) }
+        elseif ($ReportId) { $pyArgs += @("--session-id", $ReportId) }
+        if ($Copy) { $pyArgs += @("--copy") }
+    } elseif ($QueueAction -eq "done") {
+        if ($QueueFile) { $pyArgs += @("--file", $QueueFile) }
+        elseif ($ReportId) { $pyArgs += @("--session-id", $ReportId) }
+        if ($Reset) { $pyArgs += @("--reset") }
+    }
+    & $VenvPython @pyArgs
     exit $LASTEXITCODE
 }
 
@@ -789,6 +908,13 @@ function Invoke-Pull {
     if ($Ble)             { $pyArgs += @("--ble") }
     if ($Events -gt 0)    { $pyArgs += @("--events", "$Events") }
     if ($AutoHold)        { $pyArgs += @("--auto-hold") }
+    if ($Sys)             { $pyArgs += @("--sys") }
+    if ($Flush)           { $pyArgs += @("--flush") }
+    if ($Cfg)             { $pyArgs += @("--cfg") }
+    if ($CfgSet)          { $pyArgs += @("--cfg-set", $CfgSet) }
+    if ($CfgReset)        { $pyArgs += @("--cfg-reset") }
+    if ($ScanPattern)     { $pyArgs += @("--scan", $ScanPattern) }
+    if ($NoPull)          { $pyArgs += @("--no-pull") }
     if ($ClearTarget)     { $pyArgs += @("--clear", $ClearTarget) }
     if ($Port)            { $pyArgs += @("--port", $Port) }
     if ($SessionId -gt 0) { $pyArgs += @("--session", "$SessionId") }
@@ -800,6 +926,7 @@ function Invoke-Pull {
 function Invoke-Wellness {
     Ensure-Venv
     $pyArgs = @((Join-Path $ToolsDir "sync_wellness.py"), "--days", "$Days", "--source", $Source)
+    if ($Status) { $pyArgs += "--status" }
     & $VenvPython @pyArgs
     exit $LASTEXITCODE
 }
@@ -812,6 +939,7 @@ function Invoke-WellnessInit {
         "--garmin-wellness-days", "$GarminWellnessDays",
         "--source", $Source
     )
+    if ($Summary) { $pyArgs += "--summary" }
     & $VenvPython @pyArgs
     exit $LASTEXITCODE
 }
@@ -846,6 +974,27 @@ function Invoke-SportExtract {
     if ($FitFile)    { $pyArgs += @("--fit", $FitFile) }
     elseif ($ActivityId) { $pyArgs += @("--activity-id", $ActivityId) }
     else             { $pyArgs += @("--latest") }
+    & $VenvPython @pyArgs
+    exit $LASTEXITCODE
+}
+
+function Invoke-SportSync {
+    Ensure-Venv
+    $apiSrc = if ($Source -eq "all") { "auto" } else { $Source }
+    $sp = if ($Sport -eq "auto" -or $Sport -eq "rowing") { "all" } else { $Sport }
+    $driveRoot = "G:\我的云端硬盘\中转\划船机"
+    $pyArgs = @(
+        (Join-Path $ToolsDir "multisport_analyzer.py"),
+        "sync-recent",
+        "--sport", $sp,
+        "--days", "$Days",
+        "--source", $apiSrc
+    )
+    if ($Force) { $pyArgs += "--force" }
+    if (-not $NoSync -and (Test-Path -LiteralPath $driveRoot)) {
+        $pyArgs += @("--mirror-dir", (Join-Path $driveRoot "coach_reports"))
+    }
+    Write-Info "Batch-syncing recent multi-sport workouts (sport=$sp, days=$Days, source=$apiSrc)..."
     & $VenvPython @pyArgs
     exit $LASTEXITCODE
 }
@@ -1247,25 +1396,35 @@ Debug & Testing:
   .\tools\dev.ps1 studio [-LabPort 8765]         Open unified PF550_Z Studio Web App (Lab + Device Sync + AI Coach)
   .\tools\dev.ps1 lab / coach                    Open PF550_Z Studio directly on #lab or #coach tab
   .\tools\dev.ps1 sync-coach [-OutDir <path>]    Mirror local coach_reports/ -> Google Drive coach_reports/ for Private GAS Coach
-  .\tools\dev.ps1 pull [-Ble] [-Events 50] [-AutoHold] [-SessionId N]
-                                                 Pull COACH/DEBUG sessions over USB or wireless BLE (PF550-Sync)
-  .\tools\dev.ps1 wellness [-Days 14] [-Source all|intervals|garmin]
-                                                 Sync Intervals.icu & Garmin recovery/cross-sport context into logs/
-  .\tools\dev.ps1 wellness-init [-Years 5] [-GarminWellnessDays 90] [-Source all|intervals|garmin]
-                                                 One-time multi-year backfill -> logs/wellness_history.json + baseline
+  .\tools\dev.ps1 sync-raw [-OutDir <src>] [-Force] [-NoSync]
+                                                 Batch-extract missing raw pf550_*.json exports into coach_reports/ & briefs
+  .\tools\dev.ps1 daily-sync [-Days 14] [-Source all|intervals|garmin] [-NoSync]
+                                                 One-click 4-stage catch-up: wellness -> sync-raw -> sport-sync -> mirror/queue
+  .\tools\dev.ps1 pull [-Ble] [-Events 50] [-AutoHold] [-SessionId N] [-Sys] [-Flush] [-Cfg] [-CfgSet "k v"] [-CfgReset] [-ScanPattern "PF-R550*"] [-NoPull]
+                                                 Pull COACH/DEBUG sessions or run wireless ops over USB / BLE (PF550-Sync)
+  .\tools\dev.ps1 wellness [-Days 14] [-Source all|intervals|garmin] [-Status]
+                                                 Sync Intervals.icu & Garmin recovery/cross-sport context (-Status prints offline)
+  .\tools\dev.ps1 wellness-init [-Years 5] [-GarminWellnessDays 90] [-Source all|intervals|garmin] [-Summary]
+                                                 One-time multi-year backfill (-Summary prints cached baseline offline)
   .\tools\dev.ps1 sport-list [-Sport all|cycling|running|swimming|rowing|other] [-Days 30]
                                                  List recent multi-sport workouts from Intervals.icu / Garmin
   .\tools\dev.ps1 sport-extract -Sport cycling|running|swimming|other [-ActivityId i123 | -FitFile x.fit | -Latest]
                                                  Extract deterministic Cycling/Running/Swimming/Other report into coach_reports/
+  .\tools\dev.ps1 sport-sync [-Sport all|cycling|running|swimming|other] [-Days 14] [-Force] [-NoSync]
+                                                 Batch-extract missing recent multi-sport workouts & briefs and mirror to Drive
   .\tools\dev.ps1 sport-overall [-Days 14]       Extract holistic multi-sport & recovery review into coach_reports/
   .\tools\dev.ps1 ai-brief [-Sport all|rowing|cycling|running|swimming|other|overall] [-ReportId <id> | -ReportFile <path>] [-Copy] [-Pretty]
                                                  Build compact ~5-8KB AI-ready brief JSON in logs/ai_brief_*.json
   .\tools\dev.ps1 ai-merge [-Sport all|...] [-ReportId <id> | -ReportFile <path>] [-AiFile <path>] [-NoSync]
                                                  Merge AI JSON (clipboard or -AiFile, BOM/fence safe) and sync to Drive
+  .\tools\dev.ps1 agy-queue [-QueueAction list|extract|sync|done] [-QueueFile <name> | -ReportId <id>] [-Copy] [-Reset]
+                                                 Consume and auto-reconcile Drive agy_queue.json for local AGY reviews
+  .\tools\dev.ps1 doctor [-OutDir <drive_root>] [-Strict]
+                                                 Run read-only full-stack health check (-Strict fails on WARN)
   .\tools\dev.ps1 gas [-GasAction status|login|bind|push|deploy|deployments|open] [-GasTarget coach|upload] [-ScriptId <id>] [-DeploymentId <id>] [-Message <desc>]
                                                  Push and deploy Google Apps Script projects locally via clasp
   .\tools\dev.ps1 test-unit                      Run offline protocol + UF2 unit tests (pytest)
-  .\tools\dev.ps1 test-ble [-Mode all] [-BleTarget all] [-Seconds 6]
+  .\tools\dev.ps1 test-ble [-Mode all] [-BleTarget all|pf550|pm5|ftms|sync] [-Seconds 6]
   .\tools\dev.ps1 setup                          Create/update tools\.venv
 "@ -ForegroundColor White
 }
@@ -1283,14 +1442,19 @@ switch ($Command) {
     "lab"       { Invoke-Lab }
     "coach"     { Invoke-Coach }
     "sync-coach" { Invoke-SyncCoach }
+    "sync-raw"   { Invoke-SyncRaw }
+    "daily-sync" { Invoke-DailySync }
     "pull"      { Invoke-Pull }
     "wellness"      { Invoke-Wellness }
     "wellness-init" { Invoke-WellnessInit }
     "sport-list"    { Invoke-SportList }
     "sport-extract" { Invoke-SportExtract }
+    "sport-sync"    { Invoke-SportSync }
     "sport-overall" { Invoke-SportOverall }
     "ai-brief"      { Invoke-AiBrief }
     "ai-merge"      { Invoke-AiMerge }
+    "agy-queue"     { Invoke-AgyQueue }
+    "doctor"        { Invoke-Doctor }
     "gas"           { Invoke-Gas }
     "test-ble"      { Invoke-TestBle }
     "test-unit" { Invoke-TestUnit }

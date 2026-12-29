@@ -102,8 +102,22 @@ def main() -> int:
     parser.add_argument("--log-file", help="Explicit log file path")
     parser.add_argument("--no-log", action="store_true", help="Do not write log file")
     parser.add_argument("--no-color", action="store_true", help="Disable ANSI terminal colors")
-    parser.add_argument("--cmd", "-c", help="Send a shell command right after connecting (e.g. 'pf stat')")
+    parser.add_argument("--cmd", "-c", help="Send shell command(s) after connecting; separate multiple with ';' (e.g. 'pf ver; pf stat')")
+    parser.add_argument("--list-ports", action="store_true", help="List detected COM ports (marking PF550_Z VID=0x2FE3) and exit")
     args = parser.parse_args()
+
+    if args.list_ports:
+        ports = list(list_ports.comports())
+        if not ports:
+            print("[monitor] No serial ports detected.")
+            return 0
+        print(f"[monitor] Detected {len(ports)} serial port(s):")
+        for p in ports:
+            vid_str = f"0x{p.vid:04X}" if p.vid is not None else "-"
+            pid_str = f"0x{p.pid:04X}" if p.pid is not None else "-"
+            mark = " [PF550_Z]" if p.vid == DEFAULT_VID else ""
+            print(f"  {p.device:<8} VID={vid_str} PID={pid_str}  {p.description}{mark}")
+        return 0
 
     filter_re = re.compile(args.filter, re.IGNORECASE) if args.filter else None
 
@@ -196,10 +210,12 @@ def main() -> int:
 
             if args.cmd and not cmd_sent_once:
                 cmd_sent_once = True
-                time.sleep(0.15)
-                ser.write((args.cmd.strip() + "\r\n").encode("utf-8"))
-                ser.flush()
-                print(f"{C_MAGENTA}[monitor] TX CMD: {args.cmd}{C_RESET}")
+                cmds = [c.strip() for c in str(args.cmd).split(";") if c.strip()]
+                for ci, one_cmd in enumerate(cmds):
+                    time.sleep(0.15)
+                    ser.write((one_cmd + "\r\n").encode("utf-8"))
+                    ser.flush()
+                    print(f"{C_MAGENTA}[monitor] TX CMD ({ci + 1}/{len(cmds)}): {one_cmd}{C_RESET}")
 
             try:
                 while not stop_flag:

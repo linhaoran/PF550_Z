@@ -340,6 +340,34 @@ static inline size_t clamp_snprintk_len(int n, size_t cap)
 	return ((size_t)n >= cap) ? (cap - 1u) : (size_t)n;
 }
 
+static size_t json_escape_str(char *dst, size_t dst_sz, const char *src)
+{
+	if (!dst || dst_sz == 0u) {
+		return 0u;
+	}
+	if (!src) {
+		dst[0] = '\0';
+		return 0u;
+	}
+	size_t out = 0u;
+	while (*src && out + 1u < dst_sz) {
+		unsigned char c = (unsigned char)*src++;
+		if (c == '"' || c == '\\') {
+			if (out + 2u >= dst_sz) {
+				break;
+			}
+			dst[out++] = '\\';
+			dst[out++] = (char)c;
+		} else if (c < 0x20u || c >= 0x7Fu) {
+			dst[out++] = '?';
+		} else {
+			dst[out++] = (char)c;
+		}
+	}
+	dst[out] = '\0';
+	return out;
+}
+
 static void sync_reboot_work_cb(struct k_work *work)
 {
 	ARG_UNUSED(work);
@@ -788,17 +816,21 @@ static void handle_one_cmd(struct bt_conn *conn, const char *cmd)
 					     clamp_snprintk_len(n, sizeof(sync_text_buf)));
 			return;
 		}
+		char pat_esc[FL_CFG_RX_MAX_LEN * 2u + 1u];
+		(void)json_escape_str(pat_esc, sizeof(pat_esc), pat);
 		size_t pos = 0u;
 		pos += clamp_snprintk_len(
 			snprintk((char *)sync_text_buf + pos, sizeof(sync_text_buf) - pos,
-				 "{\"ok\":true,\"pattern\":\"%s\",\"devices\":[", pat),
+				 "{\"ok\":true,\"pattern\":\"%s\",\"devices\":[", pat_esc),
 			sizeof(sync_text_buf) - pos);
-		for (size_t i = 0; i < cnt && pos < sizeof(sync_text_buf) - 80u; i++) {
+		for (size_t i = 0; i < cnt && pos < sizeof(sync_text_buf) - 120u; i++) {
+			char name_esc[sizeof(entries[i].name) * 2u + 1u];
+			(void)json_escape_str(name_esc, sizeof(name_esc), entries[i].name);
 			pos += clamp_snprintk_len(
 				snprintk((char *)sync_text_buf + pos, sizeof(sync_text_buf) - pos,
 					 "%s{\"name\":\"%s\",\"rssi\":%d,\"addr\":\"%s\",\"connected\":%s}",
 					 i ? "," : "",
-					 entries[i].name, entries[i].rssi, entries[i].addr,
+					 name_esc, entries[i].rssi, entries[i].addr,
 					 entries[i].connected ? "true" : "false"),
 				sizeof(sync_text_buf) - pos);
 		}

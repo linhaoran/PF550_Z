@@ -363,6 +363,8 @@
         <span id="sidebarTitle">全项训练记录库</span>
         <button id="btnReload" style="padding:3px 8px; font-size:11px;">刷新</button>
       </div>
+      <input type="search" id="inpGasSearch" placeholder="🔍 搜索日期 / ID / 标题..." style="width:100%; margin-bottom:6px; padding:5px 8px; font-size:12px;">
+      <label style="display:flex; align-items:center; gap:5px; font-size:11.5px; color:var(--muted); margin-bottom:7px; cursor:pointer;"><input type="checkbox" id="chkGasUnreviewedOnly"> 仅看未复盘（缺少双版 AI 点评）</label>
       <div class="sess-list" id="sessionList">
         <div class="loading-box">正在加载 Drive 报告...</div>
       </div>
@@ -371,7 +373,10 @@
     <div class="card">
       <div class="card-title">
         <span>📂 Drive 待分析原始日志</span>
-        <span class="pill" id="rawCountPill">0</span>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <label style="font-size:11px; color:var(--muted); display:flex; align-items:center; gap:3px; cursor:pointer; font-weight:400;"><input type="checkbox" id="chkRawPendingOnly"> 仅未复盘</label>
+          <span class="pill" id="rawCountPill">0</span>
+        </div>
       </div>
       <div id="rawLogsList" class="muted" style="font-size:11.5px;">加载中...</div>
     </div>
@@ -382,7 +387,10 @@
     <section class="card hidden" id="trendsPanel">
       <div class="card-title">
         <span>📈 多场历史评分与体能演变趋势</span>
-        <span class="pill info" id="trendsSub">—</span>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <button id="btnGasExportTrendsCsv" style="padding:3px 8px; font-size:11px;" title="导出当前筛选条件下所有训练记录汇总 CSV（UTF-8 BOM）">📊 导出 CSV</button>
+          <span class="pill info" id="trendsSub">—</span>
+        </div>
       </div>
       <div class="canvas-box" style="height:260px;"><canvas id="trendsCanvas"></canvas></div>
       <div class="table-wrap" style="margin-top:10px;">
@@ -409,6 +417,7 @@
             <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
               <button id="btnEdStd">💬 常规教练版</button>
               <button id="btnEdStrict">🔥 严肃教练版</button>
+              <button id="btnGasExportMd" style="font-size:11.5px;" title="导出当前报告为 Markdown">📝 导出 MD</button>
               <button id="btnCloudGemini" class="primary hidden">⚡ 云端 Gemini 补充点评</button>
             </div>
           </div>
@@ -507,6 +516,9 @@
     wellness: null,
     hasGeminiKey: false,
     sportFilter: 'all',
+    searchQuery: '',
+    unreviewedOnly: false,
+    rawPendingOnly: false,
     selectedId: null,
     view: 'session',
     edition: (() => { try { return localStorage.getItem('pf550_gas_edition') === 'strict' ? 'strict' : 'standard'; } catch { return 'standard'; } })(),
@@ -658,12 +670,28 @@
   }
 
   function renderRawLogs() {
-    $('rawCountPill').textContent = st.rawLogs.length;
-    if (!st.rawLogs.length) {
-      $('rawLogsList').innerHTML = '暂无待分析的 <code>pf550_ble_*.json</code> 日志。';
+    let rawItems = st.rawLogs.slice();
+    if (st.rawPendingOnly) {
+      rawItems = rawItems.filter(f => {
+        const m = findMatchedReport(f);
+        if (m) {
+          const r = resolveCoach(m);
+          if (r.hasStd || r.hasStrict) return false;
+        } else if (f.report_status === 'reviewed') {
+          return false;
+        }
+        return true;
+      });
+    }
+    $('rawCountPill').textContent = st.rawPendingOnly ? `${rawItems.length}/${st.rawLogs.length}` : String(st.rawLogs.length);
+    if (!rawItems.length) {
+      $('rawLogsList').innerHTML = st.rawPendingOnly
+        ? '太棒了，当前没有待复盘的原始日志。'
+        : '暂无待分析的 <code>pf550_ble_*.json</code> 日志。';
       return;
     }
-    $('rawLogsList').innerHTML = st.rawLogs.slice(0, 10).map((f, idx) => {
+    $('rawLogsList').innerHTML = rawItems.slice(0, 10).map((f) => {
+      const idx = st.rawLogs.indexOf(f);
       const sd = fmtShortDate(f.started_date || (f.updated_at || '').slice(0, 10));
       const hm = f.started_hm || (f.updated_at || '').slice(11, 16);
       const whenRaw = [sd, hm].filter(Boolean).join(' ');
@@ -791,7 +819,67 @@
   }
 
   function getFiltered() {
-    return st.sportFilter === 'all' ? st.reports : st.reports.filter(r => getSport(r) === st.sportFilter);
+    let list = st.sportFilter === 'all' ? st.reports : st.reports.filter(r => getSport(r) === st.sportFilter);
+    if (st.unreviewedOnly) {
+      list = list.filter(r => {
+        const res = resolveCoach(r);
+        return !res.hasStd || !res.hasStrict;
+      });
+    }
+    const q = String(st.searchQuery || '').trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(r => {
+      const res = resolveCoach(r);
+      const ed = res.editions || {};
+      const hay = [
+        r.session_id, r.date, r.activity_name, r.sport, r.sport_label,
+        ed.standard && ed.standard.headline, ed.standard && ed.standard.executive_summary,
+        ed.strict && ed.strict.headline, ed.strict && ed.strict.executive_summary,
+      ].filter(Boolean).join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+  }
+
+  function buildGasReportMarkdown(r) {
+    if (!r) return '';
+    const sp = getSport(r);
+    const sm = SPORT_META[sp];
+    const res = resolveCoach(r);
+    const ed = res.editions || {};
+    const lines = [];
+    lines.push(`# ${sm.icon} ${r.activity_name || r.session_id || '训练复盘'}`);
+    lines.push('');
+    lines.push(`- **Session ID**: \`${r.session_id || '—'}\``);
+    lines.push(`- **日期**: ${r.date || '—'}`);
+    lines.push(`- **项目**: ${r.sport_label || sm.name}`);
+    lines.push('');
+    const renderEd = (lbl, ai) => {
+      if (!ai) return;
+      lines.push(`## ${lbl}`);
+      lines.push('');
+      if (ai.headline) lines.push(`> **${ai.headline}**`);
+      if (ai.engine) lines.push(`- 引擎：${ai.engine}`);
+      if (ai.scores && ai.scores.overall !== undefined) lines.push(`- 综合评分：**${ai.scores.overall}**`);
+      lines.push('');
+      if (ai.executive_summary) { lines.push(ai.executive_summary); lines.push(''); }
+      const addList = (h, arr) => {
+        if (!Array.isArray(arr) || !arr.length) return;
+        lines.push(`### ${h}`);
+        arr.forEach(it => lines.push(`- ${it}`));
+        lines.push('');
+      };
+      addList('亮点表现', ai.strengths);
+      addList('改进重点', ai.focus_areas);
+      addList('下次训练处方', ai.next_session_drills);
+      if (ai.pacing_analysis) { lines.push('### 配速 / 节奏分析'); lines.push(ai.pacing_analysis); lines.push(''); }
+      if (ai.biomechanics_analysis) { lines.push('### 生物力学 / 技术分析'); lines.push(ai.biomechanics_analysis); lines.push(''); }
+      if (ai.firmware_assessment) { lines.push('### 固件与链路健康'); lines.push(ai.firmware_assessment); lines.push(''); }
+    };
+    if (ed.standard) renderEd('💬 常规教练版', ed.standard);
+    if (ed.strict) renderEd('🔥 严肃教练版', ed.strict);
+    if (!ed.standard && !ed.strict) lines.push('> 当前报告暂无 AI 点评。');
+    lines.push('');
+    return lines.join('\n');
   }
 
   function renderSidebar() {
@@ -1308,6 +1396,90 @@
     renderSession();
   };
 
+  if ($('inpGasSearch')) {
+    $('inpGasSearch').addEventListener('input', ev => {
+      st.searchQuery = ev.target.value || '';
+      renderSidebar();
+      if (st.view === 'session') renderSession();
+    });
+  }
+
+  if ($('chkGasUnreviewedOnly')) {
+    $('chkGasUnreviewedOnly').onchange = ev => {
+      st.unreviewedOnly = Boolean(ev.target.checked);
+      renderSidebar();
+      if (st.view === 'session') renderSession();
+    };
+  }
+
+  if ($('chkRawPendingOnly')) {
+    $('chkRawPendingOnly').onchange = ev => {
+      st.rawPendingOnly = Boolean(ev.target.checked);
+      renderRawLogs();
+    };
+  }
+
+  function buildGasTrendsCsv(list) {
+    const csvCell = v => {
+      const s = String(v ?? '');
+      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const rows = [
+      ['session_id', 'date', 'sport', 'activity_name', 'distance_m', 'duration_str', 'avg_watts', 'avg_pace', 'avg_hr', 'watts_per_hr', 'score_standard', 'score_strict', 'headline'].join(','),
+    ];
+    const ordered = list.slice().sort((a, b) => String(a.date || a.session_id || '').localeCompare(String(b.date || b.session_id || '')));
+    ordered.forEach(r => {
+      const s = r.summary || {};
+      const res = resolveCoach(r);
+      const ed = res.editions || {};
+      const ai = ed.standard || ed.strict || r.ai_coach || {};
+      const dist = s.distance_m ?? (s.distance_km != null ? Math.round(Number(s.distance_km) * 1000) : '');
+      const pace = s.avg_pace_str || s.avg_pace_km_str || '';
+      rows.push([
+        r.session_id || '', r.date || '', getSport(r), r.activity_name || '',
+        dist, s.duration_str || '', s.avg_watts ?? '', pace, s.avg_hr ?? '', s.watts_per_hr ?? '',
+        ed.standard && ed.standard.scores ? (ed.standard.scores.overall ?? '') : '',
+        ed.strict && ed.strict.scores ? (ed.strict.scores.overall ?? '') : '',
+        ai.headline || '',
+      ].map(csvCell).join(','));
+    });
+    return '\uFEFF' + rows.join('\n') + '\n';
+  }
+
+  if ($('btnGasExportTrendsCsv')) {
+    $('btnGasExportTrendsCsv').onclick = () => {
+      const list = getFiltered();
+      if (!list.length) return showToast('当前筛选条件下没有可导出的记录');
+      const d = new Date();
+      const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+      const fname = `pf550_trends_${st.sportFilter}_${stamp}.csv`;
+      const blob = new Blob([buildGasTrendsCsv(list)], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fname;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast(`已导出 ${fname} (${list.length} 场)`);
+    };
+  }
+
+  if ($('btnGasExportMd')) {
+    $('btnGasExportMd').onclick = () => {
+      const r = st.reports.find(x => x.session_id === st.selectedId);
+      if (!r) return showToast('当前没有可导出的报告');
+      const md = buildGasReportMarkdown(r);
+      const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `pf550_coach_${r.session_id || 'report'}.md`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast(`已导出 ${a.download}`);
+    };
+  }
+
   $('btnSyncWellness').onclick = () => {
     const btn = $('btnSyncWellness');
     btn.disabled = true; btn.textContent = '🔄 同步中...';
@@ -1364,6 +1536,38 @@
   };
 
   window.addEventListener('resize', () => { if (st.reports.length) renderAll(); });
+  window.addEventListener('keydown', ev => {
+    const tag = (document.activeElement && document.activeElement.tagName) || '';
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (ev.key === '1') {
+      ev.preventDefault();
+      st.edition = 'standard';
+      try { localStorage.setItem('pf550_gas_edition', 'standard'); } catch {}
+      renderSession();
+      return;
+    }
+    if (ev.key === '2') {
+      ev.preventDefault();
+      st.edition = 'strict';
+      try { localStorage.setItem('pf550_gas_edition', 'strict'); } catch {}
+      renderSession();
+      return;
+    }
+    const list = getFiltered();
+    if (!list.length) return;
+    const idx = list.findIndex(r => r.session_id === st.selectedId);
+    let nextIdx = -1;
+    if (ev.key === 'ArrowUp' || ev.key === 'k') nextIdx = idx <= 0 ? 0 : idx - 1;
+    else if (ev.key === 'ArrowDown' || ev.key === 'j') nextIdx = idx < 0 ? 0 : Math.min(list.length - 1, idx + 1);
+    if (nextIdx >= 0 && list[nextIdx]) {
+      ev.preventDefault();
+      st.selectedId = list[nextIdx].session_id;
+      st.view = 'session';
+      renderAll();
+      const selEl = $('sessionList') && $('sessionList').querySelector('.sess-item.active');
+      if (selEl && selEl.scrollIntoView) selEl.scrollIntoView({ block: 'nearest' });
+    }
+  });
   loadBootstrap();
 })();
 </script>

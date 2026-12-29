@@ -30,6 +30,12 @@ void dual_adv_apply_radio_cfg(uint8_t out_mask,
 			      const char *ftms_name);
 
 /**
+ * Check whether a given BLE identity is enabled by runtime radio config.
+ * Always returns true for BLE_ID_SYNC and false for out-of-range IDs.
+ */
+bool dual_adv_is_id_enabled(enum pf550_ble_id id);
+
+/**
  * Get the currently connected peripheral bt_conn for the given identity (or NULL).
  * For presence checks only; use dual_adv_ref_conn() when passing to GATT TX APIs.
  */

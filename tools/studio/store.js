@@ -823,6 +823,32 @@
   });
   $('hdrSyncPill').onclick = () => Studio.switchTab('device');
   $('hdrBleLivePill').onclick = () => Studio.switchTab('device');
+  const setShortcutModal = open => {
+    const m = $('shortcutHelpModal');
+    if (m) m.style.display = open ? 'flex' : 'none';
+  };
+  if ($('btnShortcutHelp')) $('btnShortcutHelp').onclick = () => setShortcutModal(true);
+  if ($('btnCloseShortcutHelp')) $('btnCloseShortcutHelp').onclick = () => setShortcutModal(false);
+  if ($('shortcutHelpModal')) {
+    $('shortcutHelpModal').addEventListener('click', ev => {
+      if (ev.target === $('shortcutHelpModal')) setShortcutModal(false);
+    });
+  }
+  window.addEventListener('keydown', ev => {
+    const m = $('shortcutHelpModal');
+    if (!m) return;
+    if (ev.key === 'Escape' && m.style.display === 'flex') {
+      ev.preventDefault();
+      setShortcutModal(false);
+      return;
+    }
+    const tag = (document.activeElement && document.activeElement.tagName) || '';
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (ev.key === '?') {
+      ev.preventDefault();
+      setShortcutModal(m.style.display !== 'flex');
+    }
+  });
   $('btnGlobalImport').onclick = () => $('globalFileInput').click();
   $('globalFileInput').onchange = async ev => {
     const f = ev.target.files[0];

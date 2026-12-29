@@ -777,10 +777,57 @@ async def run_ble_pull(args, raw_dir: Path, reports_dir: Path) -> int:
             st_f, fl_j, fl_txt = await ble_json("FLUSH", 12.0)
             print(f"[ble-pull] FLUSH (status={st_f}): {json.dumps(fl_j, ensure_ascii=False) if fl_j else fl_txt.strip()}")
 
+        if args.cfg_reset:
+            if "cfg" not in caps:
+                print("[WRN] Firmware does not advertise 'cfg' capability; trying CFG reset anyway...")
+            st_r, r_j, r_txt = await ble_json("CFG reset", 6.0)
+            print(f"[ble-pull] CFG reset (status={st_r}): {json.dumps(r_j, ensure_ascii=False) if r_j else r_txt.strip()}")
+
+        if args.cfg_set:
+            if "cfg" not in caps:
+                print("[WRN] Firmware does not advertise 'cfg' capability; trying CFG set anyway...")
+            st_cs, cs_j, cs_txt = await ble_json(f"CFG {args.cfg_set.strip()}", 6.0)
+            print(f"[ble-pull] CFG set (status={st_cs}): {json.dumps(cs_j, ensure_ascii=False) if cs_j else cs_txt.strip()}")
+
+        if args.cfg:
+            if "cfg" not in caps:
+                print("[WRN] Firmware does not advertise 'cfg' capability; trying CFG read anyway...")
+            st_cg, cg_j, cg_txt = await ble_json("CFG", 6.0)
+            print(f"[ble-pull] CFG (status={st_cg}):")
+            print(json.dumps(cg_j, ensure_ascii=False, indent=2) if cg_j else cg_txt.strip())
+
+        if args.scan:
+            if "scan" not in caps:
+                print("[WRN] Firmware does not advertise 'scan' capability; skipping SCAN.")
+            else:
+                pat = args.scan.strip() or "PF-R550*"
+                print(f"[ble-pull] Probing upstream consoles matching \"{pat}\" (~4s)...")
+                st_sc, sc_j, sc_txt = await ble_json(f"SCAN {pat}", 12.0)
+                if st_sc == 0 and isinstance(sc_j, dict):
+                    devs = sc_j.get("devices") or []
+                    print(f"[ble-pull] SCAN found {len(devs)} console(s):")
+                    print(f"  {'CONN':<5} {'RSSI':>5}  {'ADDR':<17}  NAME")
+                    for d in devs:
+                        mark = "yes" if d.get("connected") else "-"
+                        print(f"  {mark:<5} {d.get('rssi', 0):>5}  {d.get('addr', '-'):<17}  {d.get('name', '-')}")
+                else:
+                    print(f"[ble-pull] SCAN failed (status={st_sc}): {sc_txt.strip()}")
+
         if args.boot_uf2:
             st_b, b_j, b_txt = await ble_json("BOOT UF2 CONFIRM", 5.0)
             print(f"[ble-pull] BOOT UF2 (status={st_b}): {json.dumps(b_j, ensure_ascii=False) if b_j else b_txt.strip()}")
             return 0 if st_b == 0 else 1
+
+        if args.no_pull:
+            if args.events > 0:
+                _, _, ev_txt = await ble_cmd(f"EVENTS {args.events}", 15.0)
+                ev_path = raw_dir / f"pf550_events_ble_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
+                ev_path.write_text(ev_txt, encoding="utf-8")
+                print(f"[OK]  Saved A-zone events -> {ev_path}")
+                print(ev_txt.rstrip())
+            await send_fast_ctrl(client, "BYE")
+            await asyncio.sleep(0.1)
+            return 0
 
         _, stat_j, _ = await ble_json("STAT", 5.0)
         if stat_j:
@@ -900,6 +947,11 @@ def main() -> int:
     ap.add_argument("--scan-timeout", type=float, default=8.0, help="BLE scan timeout in seconds (default 8)")
     ap.add_argument("--events", type=int, default=0, help="Also pull latest N A-zone event journal lines (BLE)")
     ap.add_argument("--sys", action="store_true", help="Print live wireless SYS radio/battery snapshot (BLE)")
+    ap.add_argument("--cfg", action="store_true", help="Read and print persisted CFG JSON over BLE")
+    ap.add_argument("--cfg-set", default="", help="Update a persisted CFG key over BLE, e.g. \"led_dim 1\"")
+    ap.add_argument("--cfg-reset", action="store_true", help="Reset persisted CFG to defaults over BLE (keeps logs)")
+    ap.add_argument("--scan", default="", help="Run bounded ~4s upstream SCAN probe matching pattern (BLE)")
+    ap.add_argument("--no-pull", action="store_true", help="Skip LIST/DUMP session pulling after ops commands (BLE)")
     ap.add_argument("--flush", action="store_true", help="Flush idle RAM session to Flash before listing/pulling (BLE)")
     ap.add_argument("--boot-uf2", action="store_true", help="Reboot board into nice!nano v2 USB UF2 bootloader (BLE)")
     ap.add_argument("--auto-hold", action="store_true", help="Auto-send HOLD if rowing starts mid-transfer (BLE)")

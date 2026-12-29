@@ -64,6 +64,8 @@
   const coach = {
     view: 'session',
     sportFilter: 'all',
+    searchQuery: '',
+    unreviewedOnly: false,
     preferredEdition: (() => {
       try { return localStorage.getItem('pf550_coach_edition') === 'strict' ? 'strict' : 'standard'; }
       catch { return 'standard'; }
@@ -77,8 +79,123 @@
   }
 
   function getFilteredReports() {
-    if (coach.sportFilter === 'all') return S.reports;
-    return S.reports.filter(r => getSport(r) === coach.sportFilter);
+    let list = coach.sportFilter === 'all' ? S.reports : S.reports.filter(r => getSport(r) === coach.sportFilter);
+    if (coach.unreviewedOnly) {
+      list = list.filter(r => {
+        const res = resolveActiveCoach(r);
+        return !res.hasStd || !res.hasStrict;
+      });
+    }
+    const q = String(coach.searchQuery || '').trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(r => {
+      const ed = getReportEditions(r);
+      const hay = [
+        r.session_id,
+        r.date,
+        r.activity_name,
+        r.sport,
+        r.sport_label,
+        ed.standard && ed.standard.headline,
+        ed.standard && ed.standard.executive_summary,
+        ed.strict && ed.strict.headline,
+        ed.strict && ed.strict.executive_summary,
+      ].filter(Boolean).join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+  }
+
+  function buildReportMarkdown(r) {
+    if (!r) return '';
+    const sp = getSport(r);
+    const sm = SPORT_META[sp];
+    const ed = getReportEditions(r);
+    const lines = [];
+    const title = r.activity_name || r.session_id || '训练复盘';
+    lines.push(`# ${sm.icon} ${title}`);
+    lines.push('');
+    lines.push(`- **Session ID**: \`${r.session_id || '—'}\``);
+    lines.push(`- **日期**: ${r.date || '—'}`);
+    lines.push(`- **项目**: ${r.sport_label || sm.name}`);
+    if (r.data_source) lines.push(`- **数据来源**: ${r.data_source}`);
+    lines.push('');
+
+    const kpis = buildSportKpis(r, sp);
+    if (kpis && kpis.length) {
+      lines.push('## 核心指标');
+      lines.push('');
+      lines.push('| 指标 | 数值 | 说明 |');
+      lines.push('| --- | --- | --- |');
+      kpis.forEach(([k, v, sub]) => {
+        lines.push(`| ${k} | **${String(v).replace(/<[^>]+>/g, '')}** | ${String(sub || '').replace(/<[^>]+>/g, '')} |`);
+      });
+      lines.push('');
+    }
+
+    const splits = r.splits || [];
+    if (splits.length) {
+      lines.push('## 分段概览');
+      lines.push('');
+      if (sp === 'rowing') {
+        lines.push('| 分段 | 桨数 | 均桨频 | 均功率 | 均配速 | 均心率 | 效率 W/bpm |');
+        lines.push('| --- | --- | --- | --- | --- | --- | --- |');
+        splits.forEach(x => lines.push(`| ${x.label} | ${x.strokes} | ${x.avg_spm} | ${x.avg_watts} W | ${x.avg_pace_str} | ${x.avg_hr || '—'} | ${x.watts_per_hr || '—'} |`));
+      } else {
+        splits.slice(0, 20).forEach(x => {
+          const desc = [x.distance_km ? `${x.distance_km} km` : '', x.duration_str || '', x.avg_watts ? `${x.avg_watts} W` : '', x.pace_str || '', x.avg_hr ? `${x.avg_hr} bpm` : ''].filter(Boolean).join(' · ');
+          lines.push(`- **${x.label || '分段'}**: ${desc}`);
+        });
+      }
+      lines.push('');
+    }
+
+    const renderEd = (label, ai) => {
+      if (!ai) return;
+      lines.push(`## ${label}`);
+      lines.push('');
+      if (ai.headline) lines.push(`> **${ai.headline}**`);
+      if (ai.engine) lines.push(`- 引擎：${ai.engine}`);
+      if (ai.scores && ai.scores.overall !== undefined) {
+        lines.push(`- 综合评分：**${ai.scores.overall}**`);
+      }
+      lines.push('');
+      if (ai.executive_summary) {
+        lines.push(ai.executive_summary);
+        lines.push('');
+      }
+      const addList = (heading, arr) => {
+        if (!Array.isArray(arr) || !arr.length) return;
+        lines.push(`### ${heading}`);
+        arr.forEach(it => lines.push(`- ${it}`));
+        lines.push('');
+      };
+      addList('亮点表现', ai.strengths);
+      addList('改进重点', ai.focus_areas);
+      addList('下次训练处方', ai.next_session_drills);
+      if (ai.pacing_analysis) {
+        lines.push('### 配速 / 节奏分析');
+        lines.push(ai.pacing_analysis);
+        lines.push('');
+      }
+      if (ai.biomechanics_analysis) {
+        lines.push('### 生物力学 / 技术分析');
+        lines.push(ai.biomechanics_analysis);
+        lines.push('');
+      }
+      if (ai.firmware_assessment) {
+        lines.push('### 固件与链路健康');
+        lines.push(ai.firmware_assessment);
+        lines.push('');
+      }
+    };
+
+    if (ed.standard) renderEd('💬 常规教练版', ed.standard);
+    if (ed.strict) renderEd('🔥 严肃教练版', ed.strict);
+    if (!ed.standard && !ed.strict) {
+      lines.push('> 当前报告暂无 AI 点评（仅含确定性量化指标）。');
+    }
+    lines.push('');
+    return lines.join('\n');
   }
 
   function getReportEditions(r) {
@@ -1373,6 +1490,95 @@ ${singleSchema.replace(`Gemini (${model})`, edMode === 'strict' ? `Gemini (${mod
   $('btnRunGemini').onclick = () => runGeminiAnalysis(true);
   $('btnRunQuantOnly').onclick = () => runGeminiAnalysis(false);
 
+  if ($('inpCoachSearch')) {
+    $('inpCoachSearch').addEventListener('input', ev => {
+      coach.searchQuery = ev.target.value || '';
+      const prevId = S.selectedReportId;
+      renderSidebar();
+      if (S.selectedReportId !== prevId && coach.view === 'session') {
+        renderSession();
+      }
+    });
+  }
+
+  if ($('chkCoachUnreviewedOnly')) {
+    $('chkCoachUnreviewedOnly').onchange = ev => {
+      coach.unreviewedOnly = Boolean(ev.target.checked);
+      const prevId = S.selectedReportId;
+      renderSidebar();
+      if (S.selectedReportId !== prevId && coach.view === 'session') {
+        renderSession();
+      }
+    };
+  }
+
+  if ($('btnCopySessionBriefCmd')) {
+    $('btnCopySessionBriefCmd').onclick = () => {
+      const r = S.getSelectedReport();
+      if (!r || !r.session_id) return alert('当前没有选中的训练报告。');
+      const sid = r.session_id;
+      const cmd = `.\\tools\\dev.ps1 ai-brief -ReportId ${sid} -Copy\n# 贴进 Gemini / AGY 后复制返回的 JSON，再运行：\n.\\tools\\dev.ps1 ai-merge -ReportId ${sid}`;
+      S.copyText(cmd, `已复制 ${sid} 的两步复盘命令`);
+    };
+  }
+
+  function buildTrendsCsv(list) {
+    const csvCell = v => {
+      const s = String(v ?? '');
+      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const rows = [
+      ['session_id', 'date', 'sport', 'activity_name', 'distance_m', 'duration_str', 'avg_watts', 'avg_pace', 'avg_hr', 'watts_per_hr', 'score_standard', 'score_strict', 'headline'].join(','),
+    ];
+    const ordered = list.slice().sort((a, b) => String(a.date || a.session_id || '').localeCompare(String(b.date || b.session_id || '')));
+    for (const r of ordered) {
+      const s = r.summary || {};
+      const ed = getReportEditions(r);
+      const activeAi = ed.standard || ed.strict || r.ai_coach || {};
+      const dist = s.distance_m ?? (s.distance_km != null ? Math.round(Number(s.distance_km) * 1000) : '');
+      const pace = s.avg_pace_str || (s.avg_pace_km_str || '');
+      rows.push([
+        r.session_id || '',
+        r.date || '',
+        getSport(r),
+        r.activity_name || '',
+        dist,
+        s.duration_str || '',
+        s.avg_watts ?? '',
+        pace,
+        s.avg_hr ?? '',
+        s.watts_per_hr ?? '',
+        ed.standard && ed.standard.scores ? (ed.standard.scores.overall ?? '') : '',
+        ed.strict && ed.strict.scores ? (ed.strict.scores.overall ?? '') : '',
+        activeAi.headline || '',
+      ].map(csvCell).join(','));
+    }
+    return '\uFEFF' + rows.join('\n') + '\n';
+  }
+
+  if ($('btnExportTrendsCsv')) {
+    $('btnExportTrendsCsv').onclick = () => {
+      const list = getFilteredReports();
+      if (!list.length) return alert('当前筛选条件下没有可导出的训练记录。');
+      const d = new Date();
+      const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+      const fname = `pf550_trends_${coach.sportFilter}_${stamp}.csv`;
+      S.downloadBlob(new Blob([buildTrendsCsv(list)], { type: 'text/csv;charset=utf-8' }), fname);
+      S.showToast(`已导出 ${fname} (${list.length} 场)`);
+    };
+  }
+
+  if ($('btnExportMarkdown')) {
+    $('btnExportMarkdown').onclick = () => {
+      const r = S.getSelectedReport();
+      if (!r) return alert('当前没有可导出的报告。');
+      const md = buildReportMarkdown(r);
+      const fname = `pf550_coach_${r.session_id || 'report'}.md`;
+      S.downloadBlob(new Blob([md], { type: 'text/markdown;charset=utf-8' }), fname);
+      S.showToast(`已导出 ${fname}`);
+    };
+  }
+
   $('btnImportReport').onclick = () => $('globalFileInput').click();
   $('btnExportReport').onclick = () => {
     const r = S.getSelectedReport();
@@ -1386,4 +1592,38 @@ ${singleSchema.replace(`Gemini (${model})`, edMode === 'strict' ? `Gemini (${mod
     if (tab === 'coach') requestAnimationFrame(() => renderCoach());
   });
   window.addEventListener('resize', () => { if (S.activeTab === 'coach') renderCoach(); });
+  window.addEventListener('keydown', ev => {
+    if (S.activeTab !== 'coach') return;
+    const tag = (document.activeElement && document.activeElement.tagName) || '';
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (ev.key === '1') {
+      ev.preventDefault();
+      setPreferredEdition('standard');
+      return;
+    }
+    if (ev.key === '2') {
+      ev.preventDefault();
+      setPreferredEdition('strict');
+      return;
+    }
+    const list = getFilteredReports();
+    if (!list.length) return;
+    const idx = list.findIndex(r => r.session_id === S.selectedReportId);
+    let nextIdx = -1;
+    if (ev.key === 'ArrowUp' || ev.key === 'k') {
+      nextIdx = idx <= 0 ? 0 : idx - 1;
+    } else if (ev.key === 'ArrowDown' || ev.key === 'j') {
+      nextIdx = idx < 0 ? 0 : Math.min(list.length - 1, idx + 1);
+    }
+    if (nextIdx >= 0 && list[nextIdx]) {
+      ev.preventDefault();
+      S.selectedReportId = list[nextIdx].session_id;
+      coach.view = 'session';
+      if ($('btnViewSession')) $('btnViewSession').classList.add('active-tab');
+      if ($('btnViewTrends')) $('btnViewTrends').classList.remove('active-tab');
+      renderCoach();
+      const selEl = $('sessionList') && $('sessionList').querySelector('.sess-item.active');
+      if (selEl && selEl.scrollIntoView) selEl.scrollIntoView({ block: 'nearest' });
+    }
+  });
 })();

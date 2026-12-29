@@ -875,6 +875,16 @@ function getCoachBootstrap() {
       return (b.mtime - a.mtime) || String(b.name).localeCompare(String(a.name));
     });
 
+    // Prune stale entries from raw_logs_meta.json whose files no longer exist in Drive
+    const liveIds = {};
+    rawCandidates.forEach(function (rc) { liveIds[rc.id] = true; });
+    Object.keys(metaCache).forEach(function (cid) {
+      if (!liveIds[cid]) {
+        delete metaCache[cid];
+        metaDirty = true;
+      }
+    });
+
     rawCandidates.slice(0, 20).forEach(function (rc) {
       const cached = metaCache[rc.id];
       let meta = null;

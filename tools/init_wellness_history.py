@@ -648,6 +648,76 @@ def build_baseline_summary(
     }
 
 
+def print_baseline_summary(baseline_path: Path, explicit: bool = False) -> int:
+    """Print cached multi-year wellness baseline (d30/d90/d365) offline without network/secrets."""
+    candidates: List[Path] = [baseline_path]
+    if not explicit:
+        candidates.insert(0, Path(r"G:\我的云端硬盘\中转\划船机\wellness\wellness_baseline.json"))
+
+    chosen: Optional[Path] = None
+    best_ts = ""
+    data: Optional[Dict[str, Any]] = None
+    for p in candidates:
+        if not p.is_file():
+            continue
+        try:
+            obj = json.loads(p.read_text(encoding="utf-8-sig"))
+        except Exception:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        ts = str(obj.get("generated_at") or "")
+        if chosen is None or ts > best_ts:
+            chosen = p
+            best_ts = ts
+            data = obj
+
+    if chosen is None or data is None:
+        print(f"[ERR] No cached wellness_baseline.json found (checked: {', '.join(str(x) for x in candidates)})")
+        return 1
+
+    span = data.get("span") or {}
+    s_start = span.get("first_date") or span.get("start") or "?"
+    s_end = span.get("last_date") or span.get("end") or "?"
+    extra_span = ""
+    if span.get("total_wellness_days") or span.get("total_activities"):
+        extra_span = f" ({span.get('total_wellness_days', '?')}d wellness, {span.get('total_activities', '?')} acts)"
+    print(f"[baseline] Source: {chosen}")
+    print(f"  Generated : {data.get('generated_at') or 'unknown'} | Span: {s_start} .. {s_end}{extra_span}")
+    windows = data.get("windows") or {}
+    print(f"  {'WIN':<5} {'HOURS':>6} {'ACTS':>5} {'RHR':>5} {'HRV':>5} {'SLEEP':>6} {'BB_HI':>6} {'STEPS':>7} {'CTL_PK':>7} {'WEIGHT':>13}")
+    for key in ("d30", "d90", "d365"):
+        w = windows.get(key)
+        if not isinstance(w, dict):
+            continue
+        rhr_d = w.get("rhr")
+        hrv_d = w.get("hrv")
+        slp_d = w.get("sleep_h")
+        stp_d = w.get("steps")
+        ctl_d = w.get("ctl")
+        wt_d = w.get("weight_kg")
+        rhr = rhr_d.get("median") if isinstance(rhr_d, dict) else rhr_d
+        hrv = hrv_d.get("median") if isinstance(hrv_d, dict) else hrv_d
+        slp = (slp_d.get("avg") if slp_d.get("avg") is not None else slp_d.get("mean")) if isinstance(slp_d, dict) else slp_d
+        stp = (stp_d.get("avg") if stp_d.get("avg") is not None else stp_d.get("mean")) if isinstance(stp_d, dict) else stp_d
+        ctl_pk = (ctl_d.get("peak") if ctl_d.get("peak") is not None else ctl_d.get("max")) if isinstance(ctl_d, dict) else ctl_d
+        if isinstance(wt_d, dict) and wt_d.get("first") is not None and wt_d.get("latest") is not None:
+            wt_s = f"{wt_d['first']}->{wt_d['latest']}"
+        elif isinstance(wt_d, dict) and wt_d.get("latest") is not None:
+            wt_s = str(wt_d["latest"])
+        else:
+            wt_s = "-"
+        bb = w.get("body_battery_high_avg")
+        print(
+            f"  {key:<5} {str(w.get('total_hours', '-')):>6} {str(w.get('activities_count', '-')):>5} "
+            f"{str(rhr if rhr is not None else '-'):>5} {str(hrv if hrv is not None else '-'):>5} "
+            f"{str(slp if slp is not None else '-'):>6} {str(bb if bb is not None else '-'):>6} "
+            f"{str(round(stp) if isinstance(stp, (int, float)) else (stp if stp is not None else '-')):>7} "
+            f"{str(ctl_pk if ctl_pk is not None else '-'):>7} {wt_s:>13}"
+        )
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Initialize & backfill multi-year Intervals.icu + Garmin history for PF550_Z Coach")
     ap.add_argument("--years", type=int, default=3, help="How many years back to backfill (default: 3, max: 10)")
@@ -659,7 +729,12 @@ def main() -> int:
     ap.add_argument("--history-out", default=str(DEFAULT_HISTORY), help="Full history JSON path")
     ap.add_argument("--baseline-out", default=str(DEFAULT_BASELINE), help="Compact baseline JSON path")
     ap.add_argument("--context-out", default=str(DEFAULT_CONTEXT), help="Latest 14d context JSON path")
+    ap.add_argument("--summary", action="store_true", help="Print cached d30/d90/d365 baseline summary offline and exit")
     args = ap.parse_args()
+
+    if args.summary:
+        explicit = Path(args.baseline_out).resolve() != Path(DEFAULT_BASELINE).resolve()
+        return print_baseline_summary(Path(args.baseline_out), explicit=explicit)
 
     years = max(1, min(10, args.years))
     hist_path = Path(args.history_out)

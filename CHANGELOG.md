@@ -9,6 +9,40 @@ Branch & board policy:
 
 ## [Unreleased] - 2026-12-29
 ### Added
+- **固件与 USB Shell 加固**（`src/ble_sync.c`、`src/dual_adv.c/.h`、`src/rower_central.c/.h`、`src/main.c`）：
+  - `ble_sync.c` 新增 `json_escape_str()`，对 `SCAN` 返回的通配符与空口 BLE 设备名做 JSON 安全转义。
+  - `dual_adv.c/.h` 新增线程安全 `dual_adv_is_id_enabled()`；`SYS` 快照与 `pf stat` 均将禁用下行通道准确回报为 `"DIS"`，并安全转义/展示 `rower.name`。
+  - `rower_central.c/.h` 扩展 `rower_central_set_rx_filter()` 接收 `pf550_name` / `pm5_name` / `ftms_name`，连同默认名与 `PF550-Sync` 一并纳入防自连排除列表。
+  - USB Shell 新增 `pf cfg set <key> <val>`（支持带空格广播名如 `PM5 430550012 Row`，落盘即时生效）与 `pf scan [pattern]`（4s 主动实扫表头并打印表格）。
+- **工具链与自动化管线**（`tools/`）：
+  - 新增纯标准库工具 [tools/agy_queue.py](tools/agy_queue.py)（`list` / `extract` / `sync` / `done`）与 `.\tools\dev.ps1 agy-queue`；`sync-coach` / `ai-merge` / `sync-raw` / `daily-sync` 完成后自动静默对账并回填 `"done"`。
+  - 新增纯标准库只读全链路体检 [tools/doctor.py](tools/doctor.py) 与 `.\tools\dev.ps1 doctor [-Strict]`（Git / NCS / nrfutil / `ant_key_local.h` 存在性 / 三份 UF2 / venv / `.secrets.local.json` 零泄露 / Drive 挂载与体能时效 / `reports_index` 一致性 / `agy_queue` / `clasp` 绑定）。
+  - `tools/pull_board.py` & `tools/dev.ps1`：`pull -Ble` 新增 `-Sys` / `-Flush` / `-Cfg` / `-CfgSet` / `-CfgReset` / `-ScanPattern` / `-NoPull`。
+  - `tools/rowing_analyzer.py` 新增 `batch-extract` / `.\tools\dev.ps1 sync-raw`（自动配对同时间戳 `.log`、幂等跳过既有报告、重提保留 AI 点评）。
+  - `tools/multisport_analyzer.py` 新增 `sync-recent` / `.\tools\dev.ps1 sport-sync`（自动跳过划船与已归档 `activity_id`，避免重复请求 API）。
+  - `tools/dev.ps1` 新增 4 阶段容错汇总 `daily-sync`（体能 → 划船补提 → 跨项补提 → 索引镜像与 `agy_queue` 对账）。
+  - `tools/ble_verify.py` & `tools/dev.ps1` 扩展第 4 路 `PF550-Sync` 验证（`--target sync` / `-BleTarget sync`，断言无业务服务泄漏并探测 `VER/STAT/SYS/CFG` v2）。
+  - `tools/coach_brief.py` 新增 `validate_ai_brief()` 与 `--check`（Schema、零原始大数组泄漏与 24 KB 字节预算自检）。
+  - `tools/sync_wellness.py` 新增 `--status`（`wellness -Status`）与 `tools/init_wellness_history.py` 新增 `--summary`（`wellness-init -Summary`），零联网/零读密钥输出最新就绪度与 `d30/d90/d365` 长期基线表（已校准真实字段 `first_date/last_date/sleep_h.avg/steps.avg/ctl.peak/weight_kg` 与 `load_7d`）。
+  - `tools/serial_monitor.py` 新增 `--list-ports`（高亮 `[PF550_Z]` `VID=0x2FE3`）与 `--cmd "a; b"` 分号多命令发送。
+- **Web 工作台与 Google Apps Script 云端升级**：
+  - [tools/pf550_studio.html](tools/pf550_studio.html)（`?v=20261229n`）+ `tools/studio/*.js`：
+    - `#lab`：顶部数据集速览条（`#labDatasetStats`）、键盘导航（`↑/↓/←/→/j/k`、`Home`/`End`、`P`）、3 项一键快跳（峰值最高 / 最深凹陷 / 最贴理想）与主图 PNG 导出；
+    - `#device`：`SYS` 卡片彩色 `CONN`/`ADV`/`DIS(禁)`/`OFF` 与 `rower.name` 展示，USB 串口新增 `pf ver` / `pf cfg` / `pf scan` / `pf log stat` / `pf log list` 快捷按钮；
+    - `#coach`：侧边栏搜索、未复盘筛选、键盘导航（`↑/↓/j/k`、`1`/`2`）、一键复制本场复盘命令、双版本 Markdown 导出与历史趋势汇总 CSV（UTF-8 BOM）导出；
+    - 全局顶栏新增「⌨ 快捷键」速查弹窗（`?` / `Esc`）。
+  - [tools/pf550_sync.html](tools/pf550_sync.html)：`SYS` 彩色 `DIS(禁)` 与 `rower.name` 展示、单桨预览新增「🏔 峰值最高桨」/ 手机左右滑动切桨 / 桌面 `←`/`→` 快捷键、传输日志新增「📋 复制日志」。
+  - [tools/gas_coach_ui.html](tools/gas_coach_ui.html)（已原地部署 **`@15`**）：补齐搜索、报告与原始日志双重未复盘筛选、键盘快捷键、Markdown 导出与趋势汇总 CSV 导出。
+  - [tools/gas_wellness_sync.gs](tools/gas_wellness_sync.gs)：自动清理 `raw_logs_meta.json` 中已删除文件的陈旧缓存。
+  - [tools/gas_log_upload.gs](tools/gas_log_upload.gs)（已原地部署 **`@3`**）：增加 JSON 对象校验并返回 `overwritten` 与 `updated_at`（保持严格只写）。
+- **测试与文档同步**：
+  - [tools/test_protocols.py](tools/test_protocols.py) 由 **32 项扩展至 60 项**（含固件运维契约、双 Tab UI、`doctor` 密钥零泄露、`agy_queue`、批提取、`ble_verify`、合并冲突标记守卫等）。
+  - 同步更新 `README.md`、`USER_MANUAL.md`、`tools/README.md`、`HANDOFF.md` 与 `.agents/skills/rowing-coach-analysis/SKILL.md`。
+
+---
+
+## [3.5.0] - 2026-12-29 (tag `v3.5.0` @ `6744969`)
+### Added
 - **上行 / 下行信号设置与通配符实扫选型（零分区改动）**：
   - 扩展 A 区拆分持久化记录（`CFG`、`CFG_RX`、`CFG_PF`、`CFG_PM5`、`CFG_FTMS`、`CFG_RESET`），支持配置上行划船机表头匹配模式（通配符 `*`/`?` 或指定名称，强制排除自身广播名）与下行四路独立开关 + 名称/设备号（船道 APP ≤15B、ErgData ≤24B、FTMS ≤15B、ANT+ 1–65535）。
   - `rower_central.c` 新增 4s 主动 `SCAN [pattern]` 实扫探针；`dual_adv.c` 与 `ant_fec.c` 支持运行期动态刷新广播名/设备号与开关；`SYS.rower` 返回最近连接表头名。
@@ -20,9 +54,6 @@ Branch & board policy:
 - **AI 精简摘要包闭环与 Token 直降 ~94%**：新增 `tools/coach_brief.py`（~6–11 KB，确定性 `strict_audit` + 最新恢复基线 + 历史横向/跨项对比），挂入 `pull` / `extract` / `extract-overall` 自动生成；新增 `.\tools\dev.ps1 ai-brief`（`-Copy`）与 `ai-merge`（UTF-8 BOM / 代码块安全 + 自动 `sync-coach`）；全部 6 个 AI 教练 Skill 强制仅读取精简包；三大拉取入口增加「0 AGY 额度 · Gemini App 3 步复盘」提示。
 - **Google Drive 私人在线教练升级**：`gas_wellness_sync.gs` 默认切换 `gemini-flash-latest`（503/429 快速降级 `gemini-flash-lite-latest`）、单次请求输出完整 5 维双版本（`maxOutputTokens: 4096` + `elapsed_ms`）、新增 `raw_logs_meta.json` 增量缓存、`extractRowingReportInGas_()` + `analyzeRawLogInCloud()`（`⚡ 云端` 一键提取+点评）、`enqueueAgyReview()`（`🤖 AGY` 本地队列 `agy_queue.json`）；`gas_coach_ui.html` 支持短日期+`HH:mm`、悬停副信息与 3 级主键/指纹实时对齐。
 - **`clasp` CLI 云端部署与 BLE 扫描加固**：`tools/dev.ps1 gas`（push/deploy/status）；`prj.conf` 与 `src/rower_central.c` 增大可丢弃事件与扫描缓冲、`src/ble_sync.c` 开机 15s 静默窗口。
-
-## [Unreleased] - 2026-12-27
-### Added
 - **COACH v2 黑匣子与无线 `PF550-Sync`**：128 KB 逐桨 64B 二阶 4-bit DPCM2（最高 78 点力曲线）+ 第 4 路 BLE 无线拉取（IEEE CRC32 校验 + 8s 防中断倒计时保护）。
 - **全项耐力 AI 教练平台（5 位双版本 AGY Skill）**：新增 `tools/multisport_analyzer.py`（Intervals.icu + Garmin Personal API + 零依赖 `.FIT` 二进制解析）与骑行/跑步/游泳/综合 4 个教练 Skill，统一产出「常规版 + 严肃版」双版本复盘报告。
 - **Intervals.icu + Garmin 6.6 年体能基线与 GAS 24/7 云端同步**：新增 `sync_wellness.py`、`init_wellness_history.py`、`gas_wellness_sync.gs`。

@@ -802,25 +802,42 @@ static int cmd_pf_stat(const struct shell *sh, size_t argc, char **argv)
 	char hw_id[17];
 	format_hw_id(hw_id);
 
+	char rname[32];
+	rower_central_get_last_name(rname, sizeof(rname));
+	const char *st_pf550 = dual_adv_get_conn(BLE_ID_PF550) ? "CONN"
+			     : (!dual_adv_is_id_enabled(BLE_ID_PF550) ? "DIS" : (relay_active ? "ADV" : "OFF"));
+	const char *st_pm5   = dual_adv_get_conn(BLE_ID_PM5) ? "CONN"
+			     : (!dual_adv_is_id_enabled(BLE_ID_PM5) ? "DIS" : (relay_active ? "ADV" : "OFF"));
+	const char *st_ftms  = dual_adv_get_conn(BLE_ID_FTMS) ? "CONN"
+			     : (!dual_adv_is_id_enabled(BLE_ID_FTMS) ? "DIS" : (relay_active ? "ADV" : "OFF"));
+
 	uint32_t idle_sec = last_activity_ms ? ((now - last_activity_ms) / 1000u) : 0u;
 	shell_print(sh, "FW   : PF550_Z v%s [%s] (git=%s, branch=%s) | HW-ID=%s",
 		    PF550_FW_VERSION, PF550_LOG_PROFILE_NAME,
 		    PF550_GIT_SHA, PF550_GIT_BRANCH, hw_id);
-	shell_print(sh, "Rower: %s (live=%d bat=%u%% hr=%u rx=%u drop=%u/%u scan_r=%u grace=%d standby=%d idle=%u/%us) | Sim=%s (paused=%d)",
-		    rower_central_state_str(),
-		    live ? 1 : 0, (rower_battery_pct <= 100u) ? rower_battery_pct : 0u,
-		    get_live_hr_bpm(now),
-		    rx_frames_total, row_drops, aux_drops, rower_central_get_scan_reports(),
-		    grace_active ? 1 : 0,
-		    idle_standby ? 1 : 0, (unsigned)idle_sec, (unsigned)(idle_timeout_ms / 1000u),
-		    sim_enabled ? "ON" : "OFF", sim_paused ? 1 : 0);
+	if (rname[0] != '\0') {
+		shell_print(sh, "Rower: %s name=\"%s\" (live=%d bat=%u%% hr=%u rx=%u drop=%u/%u scan_r=%u grace=%d standby=%d idle=%u/%us) | Sim=%s (paused=%d)",
+			    rower_central_state_str(), rname,
+			    live ? 1 : 0, (rower_battery_pct <= 100u) ? rower_battery_pct : 0u,
+			    get_live_hr_bpm(now),
+			    rx_frames_total, row_drops, aux_drops, rower_central_get_scan_reports(),
+			    grace_active ? 1 : 0,
+			    idle_standby ? 1 : 0, (unsigned)idle_sec, (unsigned)(idle_timeout_ms / 1000u),
+			    sim_enabled ? "ON" : "OFF", sim_paused ? 1 : 0);
+	} else {
+		shell_print(sh, "Rower: %s (live=%d bat=%u%% hr=%u rx=%u drop=%u/%u scan_r=%u grace=%d standby=%d idle=%u/%us) | Sim=%s (paused=%d)",
+			    rower_central_state_str(),
+			    live ? 1 : 0, (rower_battery_pct <= 100u) ? rower_battery_pct : 0u,
+			    get_live_hr_bpm(now),
+			    rx_frames_total, row_drops, aux_drops, rower_central_get_scan_reports(),
+			    grace_active ? 1 : 0,
+			    idle_standby ? 1 : 0, (unsigned)idle_sec, (unsigned)(idle_timeout_ms / 1000u),
+			    sim_enabled ? "ON" : "OFF", sim_paused ? 1 : 0);
+	}
 	shell_print(sh, "BLE  : PF550=%s(tx=%u) | PM5=%s(csafe=%u curves=%u) | FTMS=%s(tx=%u) | SYNC=%s",
-		    dual_adv_get_conn(BLE_ID_PF550) ? "CONN" : (relay_active ? "ADV" : "OFF"),
-		    tx_pf550_ok,
-		    dual_adv_get_conn(BLE_ID_PM5) ? "CONN" : (relay_active ? "ADV" : "OFF"),
-		    pm5_service_get_csafe_rx(), pm5_service_get_curves_sent(),
-		    dual_adv_get_conn(BLE_ID_FTMS) ? "CONN" : (relay_active ? "ADV" : "OFF"),
-		    ftms_service_get_tx_ok(),
+		    st_pf550, tx_pf550_ok,
+		    st_pm5, pm5_service_get_csafe_rx(), pm5_service_get_curves_sent(),
+		    st_ftms, ftms_service_get_tx_ok(),
 		    ble_sync_state_name(ble_sync_get_state()));
 	shell_print(sh, "ANT+ : %s (dev=%u ticks=%u) | LED=%s (override=%d)",
 		    ant_fec_is_open() ? "OPEN" : "CLOSED",
@@ -1013,6 +1030,112 @@ static int cmd_pf_cfg(const struct shell *sh, size_t argc, char **argv)
 		shell_print(sh, "Persisted config reset to factory defaults (B-zone workout logs preserved)");
 		return 0;
 	}
+	if (argc >= 2 && strcasecmp(argv[1], "set") == 0) {
+		if (argc < 4) {
+			shell_print(sh, "Usage: pf cfg set <key> <val>");
+			shell_print(sh, "Keys: idle_timeout, led_dim, sync_idle_s, rx_mode, rx_name, out_mask, pf550_name, pm5_name, ftms_name, ant_dev_num");
+			return -EINVAL;
+		}
+		const char *key = argv[2];
+		char val_buf[FL_CFG_RX_MAX_LEN + 2];
+		size_t vlen = 0u;
+		for (size_t i = 3u; i < argc; i++) {
+			size_t alen = strlen(argv[i]);
+			size_t need = (vlen > 0u ? 1u : 0u) + alen;
+			if (vlen + need >= sizeof(val_buf)) {
+				shell_print(sh, "ERR: value too long (max %u chars)", (unsigned)(sizeof(val_buf) - 1u));
+				return -EINVAL;
+			}
+			if (vlen > 0u) {
+				val_buf[vlen++] = ' ';
+			}
+			memcpy(val_buf + vlen, argv[i], alen);
+			vlen += alen;
+		}
+		val_buf[vlen] = '\0';
+
+		struct fl_persisted_cfg c;
+		flight_log_get_cfg(&c);
+		bool ok = true;
+		if (strcasecmp(key, "rx_name") == 0) {
+			if (vlen > FL_CFG_RX_MAX_LEN) {
+				ok = false;
+			} else {
+				memcpy(c.rx_name, val_buf, vlen + 1u);
+			}
+		} else if (strcasecmp(key, "pf550_name") == 0) {
+			if (vlen > FL_CFG_PF550_MAX_LEN) {
+				ok = false;
+			} else {
+				memcpy(c.pf550_name, val_buf, vlen + 1u);
+			}
+		} else if (strcasecmp(key, "pm5_name") == 0) {
+			if (vlen > FL_CFG_PM5_MAX_LEN) {
+				ok = false;
+			} else {
+				memcpy(c.pm5_name, val_buf, vlen + 1u);
+			}
+		} else if (strcasecmp(key, "ftms_name") == 0) {
+			if (vlen > FL_CFG_FTMS_MAX_LEN) {
+				ok = false;
+			} else {
+				memcpy(c.ftms_name, val_buf, vlen + 1u);
+			}
+		} else {
+			char *vend = NULL;
+			long v = strtol(val_buf, &vend, 0);
+			if (!vend || vend == val_buf || *vend != '\0') {
+				ok = false;
+			} else if (strcasecmp(key, "idle_timeout") == 0) {
+				if (v != 0 && (v < 60 || v > 3600)) {
+					ok = false;
+				} else {
+					c.idle_timeout_s = (uint16_t)v;
+				}
+			} else if (strcasecmp(key, "led_dim") == 0) {
+				if (v < 0 || v > 2) {
+					ok = false;
+				} else {
+					c.led_dim = (uint8_t)v;
+				}
+			} else if (strcasecmp(key, "sync_idle_s") == 0) {
+				if (v < 30 || v > 300) {
+					ok = false;
+				} else {
+					c.sync_idle_s = (uint16_t)v;
+				}
+			} else if (strcasecmp(key, "rx_mode") == 0) {
+				if (v < 0 || v > 1) {
+					ok = false;
+				} else {
+					c.rx_mode = (uint8_t)v;
+				}
+			} else if (strcasecmp(key, "out_mask") == 0) {
+				if (v < 0 || v > (long)FL_CFG_OUT_ALL) {
+					ok = false;
+				} else {
+					c.out_enable_mask = (uint8_t)v;
+				}
+			} else if (strcasecmp(key, "ant_dev_num") == 0) {
+				if (v < 1 || v > 65535) {
+					ok = false;
+				} else {
+					c.ant_dev_num = (uint16_t)v;
+				}
+			} else {
+				ok = false;
+			}
+		}
+
+		if (!ok || flight_log_save_cfg(&c) != 0) {
+			shell_print(sh, "ERR: invalid config key or value (%s = \"%s\")", key, val_buf);
+			return -EINVAL;
+		}
+		ble_sync_set_idle_delay_s(c.sync_idle_s);
+		sync_op_apply_cfg(&c);
+		shell_print(sh, "Saved & applied: %s = \"%s\"", key, val_buf);
+		return 0;
+	}
 	struct fl_persisted_cfg c;
 	flight_log_get_cfg(&c);
 	shell_print(sh, "idle_timeout=%us | led_dim=%u | sync_idle_s=%us",
@@ -1021,14 +1144,56 @@ static int cmd_pf_cfg(const struct shell *sh, size_t argc, char **argv)
 		    c.rx_mode, c.rx_mode ? "EXACT" : "WILDCARD", c.rx_name);
 	shell_print(sh, "out_mask=0x%x | pf550=\"%s\" | pm5=\"%s\" | ftms=\"%s\" | ant=%u",
 		    c.out_enable_mask, c.pf550_name, c.pm5_name, c.ftms_name, c.ant_dev_num);
-	shell_print(sh, "Usage: pf cfg [reset]");
+	shell_print(sh, "Usage: pf cfg [set <key> <val> | reset]");
+	return 0;
+}
+
+static int cmd_pf_scan(const struct shell *sh, size_t argc, char **argv)
+{
+	char pat[FL_CFG_RX_MAX_LEN + 1];
+	if (argc >= 2 && argv[1][0] != '\0') {
+		size_t pl = strlen(argv[1]);
+		if (pl > FL_CFG_RX_MAX_LEN) {
+			pl = FL_CFG_RX_MAX_LEN;
+		}
+		memcpy(pat, argv[1], pl);
+		pat[pl] = '\0';
+	} else {
+		strcpy(pat, "PF-R550*");
+	}
+	shell_print(sh, "Scanning for upstream consoles matching \"%s\" (~4s)...", pat);
+	struct rower_scan_entry entries[12];
+	size_t cnt = 0u;
+	int err = rower_central_scan_probe(pat, 4000u, entries, ARRAY_SIZE(entries), &cnt);
+	if (err == -EBUSY) {
+		shell_print(sh, "ERR: scan busy (retry in a moment)");
+		return -EBUSY;
+	}
+	if (err != 0) {
+		shell_print(sh, "ERR: scan failed (err=%d)", err);
+		return err;
+	}
+	if (cnt == 0u) {
+		shell_print(sh, "No matching consoles found.");
+		return 0;
+	}
+	shell_print(sh, "Found %u console(s):", (unsigned)cnt);
+	shell_print(sh, "  CONN  RSSI   ADDR               NAME");
+	for (size_t i = 0; i < cnt; i++) {
+		shell_print(sh, "  %-4s  %4d   %-17s  %s",
+			    entries[i].connected ? "yes" : "-",
+			    (int)entries[i].rssi,
+			    entries[i].addr,
+			    entries[i].name);
+	}
 	return 0;
 }
 
 SHELL_STATIC_SUBCMD_SET_CREATE(sub_pf,
 	SHELL_CMD(ver,     NULL, "Show firmware version, git SHA, build time & chip HW-ID", cmd_pf_ver),
 	SHELL_CMD(stat,    NULL, "Show live bridge & radio status", cmd_pf_stat),
-	SHELL_CMD(cfg,     NULL, "Show or reset persisted config: [reset]", cmd_pf_cfg),
+	SHELL_CMD(cfg,     NULL, "Show, set, or reset persisted config: [set <key> <val> | reset]", cmd_pf_cfg),
+	SHELL_CMD(scan,    NULL, "Probe nearby upstream BLE consoles: [pattern]", cmd_pf_scan),
 	SHELL_CMD(sim,     NULL, "Control desk simulator: on | off | stop", cmd_pf_sim),
 	SHELL_CMD(led,     NULL, "Test onboard LED: 0..10 | auto", cmd_pf_led),
 	SHELL_CMD(dump,    NULL, "Toggle raw hex dump: on | off", cmd_pf_dump),
@@ -1060,7 +1225,31 @@ static int sync_op_format_sys_json(char *buf, size_t len)
 	}
 
 	char rname[32];
+	char rname_esc[65];
 	rower_central_get_last_name(rname, sizeof(rname));
+	size_t ri = 0u;
+	for (const char *p = rname; *p && ri + 1u < sizeof(rname_esc); p++) {
+		unsigned char c = (unsigned char)*p;
+		if (c == '"' || c == '\\') {
+			if (ri + 2u >= sizeof(rname_esc)) {
+				break;
+			}
+			rname_esc[ri++] = '\\';
+			rname_esc[ri++] = (char)c;
+		} else if (c < 0x20u || c >= 0x7Fu) {
+			rname_esc[ri++] = '?';
+		} else {
+			rname_esc[ri++] = (char)c;
+		}
+	}
+	rname_esc[ri] = '\0';
+
+	const char *st_pf550 = dual_adv_get_conn(BLE_ID_PF550) ? "CONN"
+			     : (!dual_adv_is_id_enabled(BLE_ID_PF550) ? "DIS" : (relay_active ? "ADV" : "OFF"));
+	const char *st_pm5   = dual_adv_get_conn(BLE_ID_PM5) ? "CONN"
+			     : (!dual_adv_is_id_enabled(BLE_ID_PM5) ? "DIS" : (relay_active ? "ADV" : "OFF"));
+	const char *st_ftms  = dual_adv_get_conn(BLE_ID_FTMS) ? "CONN"
+			     : (!dual_adv_is_id_enabled(BLE_ID_FTMS) ? "DIS" : (relay_active ? "ADV" : "OFF"));
 
 	int n = snprintk(buf, len,
 			 "{\"up_s\":%u,\"epoch\":%u,\"tz\":%d,"
@@ -1073,17 +1262,17 @@ static int sync_op_format_sys_json(char *buf, size_t len)
 			 "\"led\":{\"mode\":\"%s\",\"override\":%d,\"dim\":%u},"
 			 "\"sim\":{\"en\":%s,\"paused\":%s}}\n",
 			 up_s, ep, (int)tz,
-			 rower_central_state_str(), rname, live ? "true" : "false",
+			 rower_central_state_str(), rname_esc, live ? "true" : "false",
 			 (rower_battery_pct <= 100u) ? rower_battery_pct : 0u,
 			 get_live_hr_bpm(now),
 			 rx_frames_total, row_drops, aux_drops, rower_central_get_scan_reports(),
 			 grace_active ? "true" : "false", idle_standby ? "true" : "false",
 			 idle_sec, (unsigned)(idle_timeout_ms / 1000u),
-			 dual_adv_get_conn(BLE_ID_PF550) ? "CONN" : (relay_active ? "ADV" : "OFF"),
+			 st_pf550,
 			 tx_pf550_ok,
-			 dual_adv_get_conn(BLE_ID_PM5) ? "CONN" : (relay_active ? "ADV" : "OFF"),
+			 st_pm5,
 			 pm5_service_get_csafe_rx(), pm5_service_get_curves_sent(),
-			 dual_adv_get_conn(BLE_ID_FTMS) ? "CONN" : (relay_active ? "ADV" : "OFF"),
+			 st_ftms,
 			 ftms_service_get_tx_ok(),
 			 ble_sync_state_name(ble_sync_get_state()), sync_mtu,
 			 ant_fec_is_open() ? "true" : "false",
@@ -1110,7 +1299,8 @@ static void sync_op_apply_cfg(const struct fl_persisted_cfg *cfg)
 	}
 	idle_timeout_ms = (uint32_t)cfg->idle_timeout_s * 1000u;
 	status_led_set_dim(cfg->led_dim);
-	rower_central_set_rx_filter(cfg->rx_mode, cfg->rx_name, cfg->pf550_name);
+	rower_central_set_rx_filter(cfg->rx_mode, cfg->rx_name,
+				    cfg->pf550_name, cfg->pm5_name, cfg->ftms_name);
 	dual_adv_apply_radio_cfg(cfg->out_enable_mask,
 				 cfg->pf550_name, cfg->pm5_name, cfg->ftms_name);
 	ant_fec_apply_cfg((cfg->out_enable_mask & FL_CFG_OUT_ANT) != 0u, cfg->ant_dev_num);
@@ -1259,7 +1449,8 @@ int main(void)
 	idle_timeout_ms = (uint32_t)saved_cfg.idle_timeout_s * 1000u;
 	status_led_set_dim(saved_cfg.led_dim);
 	ble_sync_set_idle_delay_s(saved_cfg.sync_idle_s);
-	rower_central_set_rx_filter(saved_cfg.rx_mode, saved_cfg.rx_name, saved_cfg.pf550_name);
+	rower_central_set_rx_filter(saved_cfg.rx_mode, saved_cfg.rx_name,
+				    saved_cfg.pf550_name, saved_cfg.pm5_name, saved_cfg.ftms_name);
 	dual_adv_apply_radio_cfg(saved_cfg.out_enable_mask,
 				 saved_cfg.pf550_name, saved_cfg.pm5_name, saved_cfg.ftms_name);
 	ant_fec_apply_cfg((saved_cfg.out_enable_mask & FL_CFG_OUT_ANT) != 0u, saved_cfg.ant_dev_num);

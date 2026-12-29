@@ -999,6 +999,119 @@ def mirror_reports_to_dir(reports_dir: Path, mirror_dir: Path) -> int:
     return copied
 
 
+def _find_matching_serial_log(src_dir: Path, json_path: Path) -> Optional[Path]:
+    """Match a pf550_curves_*.json with a nearby pf550_serial_*.log in src_dir."""
+    if not json_path.name.lower().startswith("pf550_curves_"):
+        return None
+    m = re.search(r"(\d{8})_(\d{6})", json_path.name)
+    logs = sorted(src_dir.glob("pf550_serial_*.log"))
+    if not logs or not m:
+        return None
+    exact_stem = f"pf550_serial_{m.group(1)}_{m.group(2)}.log"
+    for lp in logs:
+        if lp.name == exact_stem:
+            return lp
+    try:
+        dt_j = datetime.strptime(f"{m.group(1)}_{m.group(2)}", "%Y%m%d_%H%M%S")
+    except ValueError:
+        return None
+    best_lp: Optional[Path] = None
+    best_diff = 601.0
+    for lp in logs:
+        lm = re.search(r"(\d{8})_(\d{6})", lp.name)
+        if not lm:
+            continue
+        try:
+            dt_l = datetime.strptime(f"{lm.group(1)}_{lm.group(2)}", "%Y%m%d_%H%M%S")
+        except ValueError:
+            continue
+        diff = abs((dt_l - dt_j).total_seconds())
+        if diff < best_diff:
+            best_diff = diff
+            best_lp = lp
+    return best_lp
+
+
+def batch_extract_dir(
+    src_dir: Path,
+    out_dir: Path,
+    briefs_dir: Optional[Path] = None,
+    only_missing: bool = True,
+    mirror_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Scan src_dir for raw pf550_(ble|curves|board)_*.json exports and extract missing reports."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if not src_dir.is_dir():
+        return {"scanned": 0, "extracted": 0, "skipped": 0, "failed": 0, "extracted_ids": []}
+
+    raw_files = [
+        p
+        for p in src_dir.iterdir()
+        if p.is_file() and re.match(r"^pf550_(ble|curves|board)_.*\.json$", p.name, re.IGNORECASE)
+    ]
+    raw_files.sort(key=lambda p: (p.stat().st_mtime, p.name))
+
+    cb_mod = None
+    try:
+        import importlib.util
+        cb_path = Path(__file__).resolve().parent / "coach_brief.py"
+        cb_spec = importlib.util.spec_from_file_location("coach_brief", cb_path)
+        if cb_spec and cb_spec.loader:
+            cb_mod = importlib.util.module_from_spec(cb_spec)
+            cb_spec.loader.exec_module(cb_mod)
+    except Exception:
+        cb_mod = None
+
+    extracted = 0
+    skipped = 0
+    failed = 0
+    extracted_ids: List[str] = []
+
+    for jp in raw_files:
+        try:
+            lp = _find_matching_serial_log(src_dir, jp)
+            rep = extract_session_report(jp, lp)
+            sid = str(rep["session_id"])
+            out_path = out_dir / f"report_{sid}.json"
+            if only_missing and out_path.is_file():
+                skipped += 1
+                continue
+            ai_note = " (preserved existing AI review)" if preserve_existing_ai(out_path, rep) else ""
+            out_path.write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
+            extracted += 1
+            extracted_ids.append(sid)
+            print(f"[OK] Extracted {sid} ({rep['summary']['distance_m']}m, {rep['summary']['stroke_count']} strokes) -> {out_path.name}{ai_note}")
+            if cb_mod is not None:
+                try:
+                    bp_override = (Path(briefs_dir) / f"ai_brief_{sid}.json") if briefs_dir else None
+                    bp = cb_mod.write_ai_brief_for_report(rep, out_path=bp_override)
+                    print(f"[OK] Brief -> {bp.name} ({bp.stat().st_size / 1024:.1f} KB)")
+                except Exception as exc:
+                    print(f"[WRN] Skipped AI brief for {sid}: {exc}")
+        except Exception as exc:
+            failed += 1
+            print(f"[WRN] Failed to extract {jp.name}: {exc}")
+
+    if extracted > 0:
+        idx = rebuild_index(out_dir)
+        print(f"[OK] Rebuilt index ({idx['count']} reports)")
+        if mirror_dir:
+            n = mirror_reports_to_dir(out_dir, Path(mirror_dir))
+            print(f"[OK] Mirrored {n} reports -> {mirror_dir}")
+
+    print(
+        f"[batch-extract] scanned={len(raw_files)} extracted={extracted} "
+        f"skipped={skipped} failed={failed}"
+    )
+    return {
+        "scanned": len(raw_files),
+        "extracted": extracted,
+        "skipped": skipped,
+        "failed": failed,
+        "extracted_ids": extracted_ids,
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="PF550_Z Quantitative Rowing & Firmware Analyzer")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1018,6 +1131,14 @@ def main() -> int:
     p_idx = sub.add_parser("index", help="Rebuild reports_index.json & reports_bundle.js")
     p_idx.add_argument("--dir", required=True, help="Directory containing report_*.json files")
     p_idx.add_argument("--mirror-dir", default="", help="Optional target folder (e.g. Google Drive coach_reports/) to mirror reports")
+
+    p_batch = sub.add_parser("batch-extract", help="Scan a folder of raw pf550_*.json exports and extract missing reports")
+    p_batch.add_argument("--src-dir", required=True, help="Source directory with pf550_(ble|curves|board)_*.json")
+    p_batch.add_argument("--out-dir", required=True, help="Output coach_reports directory")
+    p_batch.add_argument("--briefs-dir", default="", help="Optional override directory for ai_brief_*.json")
+    p_batch.add_argument("--only-missing", action="store_true", help="Skip logs whose report_*.json already exists")
+    p_batch.add_argument("--force", action="store_true", help="Re-extract even if report already exists (preserves AI review)")
+    p_batch.add_argument("--mirror-dir", default="", help="Optional Google Drive coach_reports/ mirror folder")
 
     args = ap.parse_args()
     if args.cmd == "extract":
@@ -1082,6 +1203,17 @@ def main() -> int:
             n = mirror_reports_to_dir(Path(args.dir), Path(args.mirror_dir))
             print(f"[OK] Mirrored {n} reports -> {args.mirror_dir}")
         return 0
+
+    if args.cmd == "batch-extract":
+        only_missing = False if args.force else (True if args.only_missing else True)
+        res = batch_extract_dir(
+            src_dir=Path(args.src_dir),
+            out_dir=Path(args.out_dir),
+            briefs_dir=Path(args.briefs_dir) if args.briefs_dir else None,
+            only_missing=only_missing,
+            mirror_dir=Path(args.mirror_dir) if args.mirror_dir else None,
+        )
+        return 1 if (res["failed"] > 0 and res["extracted"] == 0 and res["skipped"] == 0) else 0
 
     return 1
 

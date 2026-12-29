@@ -1,6 +1,6 @@
 # PF550_Z 交接文档（Handoff）
 
-更新时间：2026-12-27（**V3.4.2+ 全项耐力私有云教练里程碑：COACH v2 78 点 DPCM2 黑匣子 + GitHub Pages 极简 `PF550-Sync` 无线拉取与只写直传桥 + Google Drive 私有 GAS 在线全项 AI 教练 + 5 位 AGY 双版本教练 Skill + Intervals.icu & Garmin 6.6 年基线**）
+更新时间：2026-12-29（**V3.4.2+ 十三轮迭代：固件运维/JSON转义/`DIS`/防自连/`pf cfg set`/`pf scan` + `ble_verify --target sync` + `doctor -Strict` + `sync-raw`/`sport-sync`/`daily-sync` + `wellness -Status`/`wellness-init -Summary` + `agy_queue.py` + `coach_brief --check` + `serial_monitor` + Studio/Lab/Coach/Pages/GAS 全量升级 + 60 项单测**）
 
 ---
 
@@ -161,7 +161,7 @@
 
 - **当前仓库与线上状态（2026-12-27）**：
   - **`main` 与 `dev` 同步**，工作区干净（本地默认停留在 `dev` 分支）；
-  - **离线单元测试**：`.\tools\dev.ps1 test-unit` **31 / 31 全部通过**；
+  - **离线单元测试**：`.\tools\dev.ps1 test-unit` **60 / 60 全部通过**；
   - **GitHub Pages**：`https://linhaoran.github.io/PF550_Z/` 部署极简版 `pf550_sync.html`（纯静态零隐私，专职 nRF52840 蓝牙日志拉取 + 一键直传 Drive）；
   - **Google Drive 私人教练报告库**：本地 `tools/coach_reports/` 共 **13 份全项报告**（6 划船 + 6 骑行 + 1 份 14 天综合复盘），已通过 `.\tools\dev.ps1 sync-coach` 镜像至 `G:\我的云端硬盘\中转\划船机\coach_reports`；
   - **实测固件表现**：COACH v2 78 点 DPCM2 固件已连续完成 5000m（`B014`）、2000m（`B018`/`B019`）与 4999m（`B020`，23m42s / 26,072 帧五路全并发 `drop=0/0` / `0` 断连 / `faults=OK` / 661 KB 手机无线拉取零差错）。

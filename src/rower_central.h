@@ -36,9 +36,12 @@ int rower_central_init(const struct rower_central_cbs *cbs);
 
 /**
  * Update upstream Central match filter (0=wildcard with * / ?, 1=exact name).
- * Always excludes self_pf550_name, CONFIG_PF550_ADV_NAME, and "PF-R550-RELAY".
+ * Always excludes all configured downstream names (PF550/PM5/FTMS), defaults, and PF550-Sync.
  */
-void rower_central_set_rx_filter(uint8_t mode, const char *pattern, const char *self_pf550_name);
+void rower_central_set_rx_filter(uint8_t mode, const char *pattern,
+				 const char *self_pf550_name,
+				 const char *self_pm5_name,
+				 const char *self_ftms_name);
 
 /**
  * Get the most recently matched/connected physical rower name (or empty string).

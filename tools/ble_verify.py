@@ -35,6 +35,11 @@ from bleak.backends.scanner import AdvertisementData
 NAME_PF550 = "PF-R550-0200012"
 NAME_PM5 = "PM5 430550012 Row"
 NAME_FTMS = "PF550-FTMS-Row"
+NAME_SYNC = "PF550-Sync"
+
+UUID_SYNC_SVC = "7bc45900-23e8-4a1c-9f20-50463535305a"
+UUID_SYNC_RX = "7bc45901-23e8-4a1c-9f20-50463535305a"
+UUID_SYNC_TX = "7bc45902-23e8-4a1c-9f20-50463535305a"
 
 # --- UUIDs (lowercase canonical 128-bit for bleak comparison) ---
 UUID_BAS = "0000180f-0000-1000-8000-00805f9b34fb"
@@ -203,19 +208,26 @@ class CheckResult:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
-async def scan_targets(timeout: float) -> dict[str, tuple[BLEDevice, AdvertisementData]]:
+async def scan_targets(timeout: float, want_sync: bool = False) -> dict[str, tuple[BLEDevice, AdvertisementData]]:
     wanted = {NAME_PF550: "pf550", NAME_PM5: "pm5", NAME_FTMS: "ftms"}
+    if want_sync:
+        wanted = {NAME_SYNC: "sync"}
     found: dict[str, tuple[BLEDevice, AdvertisementData]] = {}
 
     def on_detect(dev: BLEDevice, adv: AdvertisementData) -> None:
         name = dev.name or adv.local_name or ""
         if name in wanted:
             found[wanted[name]] = (dev, adv)
+        elif want_sync:
+            svcs = {u.lower() for u in (adv.service_uuids or [])}
+            if UUID_SYNC_SVC in svcs:
+                found["sync"] = (dev, adv)
 
     scanner = BleakScanner(detection_callback=on_detect)
     await scanner.start()
     end = asyncio.get_running_loop().time() + timeout
-    while asyncio.get_running_loop().time() < end and len(found) < 3:
+    need = 1 if want_sync else 3
+    while asyncio.get_running_loop().time() < end and len(found) < need:
         await asyncio.sleep(0.2)
     await scanner.stop()
     return found
@@ -254,6 +266,15 @@ async def check_gatt_isolation(key: str, dev: BLEDevice) -> CheckResult:
                 leaked = [u for u in svcs if u.startswith(C2_PREFIX) or u == UUID_PF_PRIV or u == UUID_FD00]
                 if leaked:
                     errors.append(f"leaked non-FTMS svcs: {leaked}")
+            elif key == "sync":
+                if UUID_SYNC_SVC not in svcs:
+                    errors.append("missing PF550-Sync service")
+                for req_c in (UUID_SYNC_RX, UUID_SYNC_TX):
+                    if req_c not in chars:
+                        errors.append(f"missing sync char {req_c[:8]}")
+                leaked = [u for u in svcs if u.startswith(C2_PREFIX) or u in (UUID_FTMS, UUID_PF_PRIV, UUID_FD00)]
+                if leaked:
+                    errors.append(f"leaked business svcs into PF550-Sync: {leaked}")
 
             passed = len(errors) == 0
             detail = f"MAC={dev.address} MTU={mtu} svcs={len(svcs)} chars={len(chars)}"
@@ -405,12 +426,73 @@ async def check_concurrent_all(found: dict[str, tuple[BLEDevice, AdvertisementDa
                 pass
 
 
+async def check_sync_protocol(dev: BLEDevice) -> CheckResult:
+    try:
+        async with BleakClient(dev, timeout=12.0) as client:
+            buf = bytearray()
+            done_ev = asyncio.Event()
+            done_status = -1
+
+            def on_tx(_h, data: bytearray) -> None:
+                nonlocal done_status
+                if not data:
+                    return
+                pkt_type = data[0]
+                if pkt_type == 0x01:
+                    buf.extend(data[1:])
+                elif pkt_type == 0x04 and len(data) >= 3:
+                    done_status = data[2]
+                    done_ev.set()
+
+            await client.start_notify(UUID_SYNC_TX, on_tx)
+
+            async def run_json(cmd: str, timeout_s: float = 6.0) -> tuple[int, dict[str, Any] | None]:
+                buf.clear()
+                done_ev.clear()
+                await client.write_gatt_char(UUID_SYNC_RX, (cmd + "\n").encode("ascii"), response=True)
+                await asyncio.wait_for(done_ev.wait(), timeout=timeout_s)
+                txt = buf.decode("utf-8", errors="replace").strip()
+                try:
+                    return done_status, json.loads(txt)
+                except Exception:
+                    return done_status, None
+
+            st_v, ver = await run_json("VER")
+            st_s, stat = await run_json("STAT")
+            st_y, sys_j = await run_json("SYS")
+            st_c, cfg = await run_json("CFG")
+            try:
+                await client.write_gatt_char(UUID_SYNC_RX, b"BYE\n", response=False)
+            except Exception:
+                pass
+
+            ok = (
+                st_v == 0 and isinstance(ver, dict) and ver.get("proto") == 2
+                and st_s == 0 and isinstance(stat, dict)
+                and st_y == 0 and isinstance(sys_j, dict)
+                and st_c == 0 and isinstance(cfg, dict) and cfg.get("ok") is True
+            )
+            detail = (
+                f"fw={ver.get('fw') if ver else '?'} profile={ver.get('profile') if ver else '?'} "
+                f"proto={ver.get('proto') if ver else '?'} st=(V:{st_v},S:{st_s},Y:{st_y},G:{st_c})"
+            )
+            return CheckResult(
+                name="PF550-Sync v2 Protocol",
+                passed=ok,
+                detail=detail,
+                extra={"ver": ver, "cfg": cfg},
+            )
+    except Exception as exc:
+        return CheckResult(name="PF550-Sync v2 Protocol", passed=False, detail=f"Sync probe failed: {exc}")
+
+
 async def run_suite(args: argparse.Namespace) -> int:
     results: list[CheckResult] = []
+    want_sync = args.target == "sync"
     targets = ["pf550", "pm5", "ftms"] if args.target == "all" else [args.target]
 
     print(f"[ble_verify] Scanning for up to {args.scan_timeout}s...")
-    found = await scan_targets(args.scan_timeout)
+    found = await scan_targets(args.scan_timeout, want_sync=want_sync)
     macs = {k: v[0].address for k, v in found.items()}
     distinct_ok = len(set(macs.values())) == len(macs) and all(t in found for t in targets)
     results.append(
@@ -430,7 +512,10 @@ async def run_suite(args: argparse.Namespace) -> int:
     if args.mode in ("data", "all"):
         for k in targets:
             if k in found:
-                results.append(await check_live_data(k, found[k][0], args.seconds))
+                if k == "sync":
+                    results.append(await check_sync_protocol(found[k][0]))
+                else:
+                    results.append(await check_live_data(k, found[k][0], args.seconds))
 
     if args.mode in ("concurrent", "all") and args.target == "all":
         results.append(await check_concurrent_all(found, args.seconds))
@@ -470,7 +555,7 @@ async def run_suite(args: argparse.Namespace) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="PF550_Z PC BLE Tri-Identity Automated Verifier")
     parser.add_argument("--mode", choices=["scan", "gatt", "data", "concurrent", "all"], default="all")
-    parser.add_argument("--target", choices=["all", "pf550", "pm5", "ftms"], default="all")
+    parser.add_argument("--target", choices=["all", "pf550", "pm5", "ftms", "sync"], default="all")
     parser.add_argument("--scan-timeout", type=float, default=8.0)
     parser.add_argument("--seconds", type=float, default=6.0, help="Duration to listen for notifications per test")
     parser.add_argument("--report", help="Optional JSON report output path")

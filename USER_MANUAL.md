@@ -391,7 +391,10 @@ PC 本地 `PF550_Z Studio` 三大功能 Tab 一览：
 .\tools\dev.ps1 sport-overall [-Days 14]
 .\tools\dev.ps1 ai-brief [-Sport all|rowing|cycling|running|swimming|other|overall] [-ReportId <id> | -ReportFile <path>] [-Copy] [-Pretty]
 .\tools\dev.ps1 ai-merge [-Sport all|...] [-ReportId <id> | -ReportFile <path>] [-AiFile <path>] [-NoSync]
+.\tools\dev.ps1 agy-queue [-QueueAction list|extract|sync|done] [-QueueFile <name> | -ReportId <id>] [-Copy] [-Reset]
 ```
+
+> **AGY 本地队列闭环（`agy_queue.py`）**：在 Google Drive 私人教练页面点击 `🤖 AGY` 入队的原始划船日志会写入 `agy_queue.json`；回到 PC 运行 `.\tools\dev.ps1 agy-queue -QueueAction extract`（可选 `-Copy`）即可批量提取确定性报告并生成精简包 `logs/ai_brief_<SESSION_ID>.json`。后续执行 `.\tools\dev.ps1 ai-merge` 或 `.\tools\dev.ps1 sync-coach` 时会自动把已完成 AI 点评的条目回填为 `"done"`（含 `completed_at`），若 `G:\` 未挂载则静默跳过不报错。
 
 > **AI 精简摘要包（`coach_brief.py`）**：`pull`（USB / BLE）、`rowing_analyzer.py extract` 与 `multisport_analyzer.py extract / extract-overall` 都会在**完整保留原始日志与 `report_<SESSION_ID>.json`** 的前提下，自动在 `logs/ai_brief_<SESSION_ID>.json` 生成约 **6–11 KB**（约省 **94%** 体积）的紧凑摘要包：剔除 `stroke_series` / `raw_pts` / `pm5_pts` / `valleys` / `time_series` 等前端绘图原始数组，自动融合最新 `wellness_context.json`（近 7 天活动 + 当前就绪度）、`wellness_baseline.json`（30/90 天基线）与最近同项目历史（综合复盘则带最近跨项报告摘要），并用确定性 `strict_audit` 预提取停桨范围、连续凹陷串、最差桨及前后半程漂移。**全部 6 个 AI 教练 Skill 均强制仅读取 `logs/ai_brief_<SESSION_ID>.json`**（若恢复数据已更新或需粘贴给 Gemini App，运行 `.\tools\dev.ps1 ai-brief -ReportId <SESSION_ID> -Copy` 一键刷新并复制到剪贴板）。
 
@@ -485,25 +488,36 @@ PC 本地 `PF550_Z Studio` 三大功能 Tab 一览：
 # --- 调试与验证 ---
 .\tools\dev.ps1 monitor                            # 打开串口日志与 pf550> 交互终端
 .\tools\dev.ps1 studio                             # 打开统一 PF550_Z Studio（默认 #lab，含采集与复盘）
-.\tools\dev.ps1 test-unit                          # 运行 32 项离线单元测试
-.\tools\dev.ps1 test-ble -Seconds 8                # 运行 Windows 三路 BLE 自动化验证
+.\tools\dev.ps1 doctor [-Strict]                   # 只读全链路体检（不打印任何密钥明文，-Strict 遇 WARN 非零退出）
+.\tools\dev.ps1 test-unit                          # 运行 60 项离线单元测试
+.\tools\dev.ps1 test-ble -Seconds 8 [-BleTarget all|pf550|pm5|ftms|sync]
+                                                   # 运行 Windows 三路业务 / PF550-Sync 第 4 路 BLE 自动化验证
 
 # --- 离线拉取与全项耐力 AI 训练复盘 ---
 .\tools\dev.ps1 pull -Ble                          # 免拔插无线拉取 PF550-Sync 日志并更新看板
 .\tools\dev.ps1 pull -Ble -Events 50               # 无线拉取场次 + A 区事件日志
+.\tools\dev.ps1 pull -Ble -Sys -Cfg -ScanPattern "PF-R550*" -NoPull
+                                                   # 免拉取日志，仅通过 BLE 查看状态/配置或实扫附近表头
 .\tools\dev.ps1 pull                               # USB 串口从 COACH 板拉取离线场次并更新看板
-.\tools\dev.ps1 wellness-init [-Years 5]           # 首次多年历史初始化回溯 (生成长期基线 + 全量档案)
-.\tools\dev.ps1 wellness [-Days 14]                # 日常同步最近 14 天 Intervals.icu & Garmin 恢复/负荷
+.\tools\dev.ps1 wellness-init [-Years 5] [-Summary]  # 首次多年历史回溯（-Summary 离线查看基线表）
+.\tools\dev.ps1 wellness [-Days 14] [-Status]      # 同步最近 14 天 Intervals.icu & Garmin（-Status 离线查看）
 .\tools\dev.ps1 sport-list [-Sport all|cycling|running|swimming|other] [-Days 30]
                                                    # 查看近期骑行/跑步/游泳/划船/其他运动活动列表
 .\tools\dev.ps1 sport-extract -Sport cycling|running|swimming|other [-Latest | -FitFile x.fit]
                                                    # 提取骑行/跑步/游泳/其他运动确定性量化报告到看板
+.\tools\dev.ps1 sport-sync [-Sport all|cycling|running|swimming|other] [-Days 14] [-Force]
+                                                   # 幂等批量补提取近期非划船跨项运动报告与精简包并镜像 Drive
 .\tools\dev.ps1 sport-overall [-Days 14]           # 生成跨项综合耐力与恢复周期复盘报告
 .\tools\dev.ps1 ai-brief [-Sport all|rowing|cycling|running|swimming|other|overall] [-Copy]
                                                    # 生成 ~5–8 KB AI 专用精简摘要包 (logs/ai_brief_*.json)
 .\tools\dev.ps1 ai-merge [-ReportId <id>]          # 从剪贴板读取 AI 双版本 JSON（兼容 BOM/代码块）合并并同步 Drive
+.\tools\dev.ps1 agy-queue [-QueueAction list|extract|sync|done]
+                                                   # 查看/提取/自动回填 Google Drive agy_queue.json 本地复盘队列
 .\tools\dev.ps1 coach                              # 直接打开 PC 本地 PF550_Z Studio 复盘看板 (:8765/#coach)
 .\tools\dev.ps1 sync-coach                         # 重建索引并将本地 coach_reports/ 同步到 Google Drive 私人教练目录
+.\tools\dev.ps1 sync-raw [-OutDir <src>] [-Force]  # 幂等批量补提取原始划船日志 -> coach_reports/ & ai_brief_*.json
+.\tools\dev.ps1 daily-sync [-Days 14] [-NoSync]    # 一键 4 阶段日常汇总：体能 -> 划船补提 -> 跨项补提 -> 镜像与队列对账
 .\tools\dev.ps1 gas -GasAction status              # 查看 clasp 版本、登录态与 GAS 项目绑定状态
 .\tools\dev.ps1 gas -GasAction deploy -GasTarget coach  # 一键推送并原地更新私人教练 GAS 部署（保持 URL 不变）
 ```
+> **小技巧**：PC 端 `PF550_Z Studio` 的「🔬 力曲线实验室」支持键盘快捷键（`↑/↓/←/→/j/k` 切桨、`Home/End` 首尾、`P` 钉住参考桨）、一键快跳（峰值最高 / 最深凹陷 / 最贴理想）与主图 PNG 导出；「🏆 AI 复盘教练」支持 `↑/↓/j/k` 切换报告、`1`/`2` 秒切常规/严肃双版、未复盘筛选与历史趋势汇总 CSV 导出；私有在线教练页 `gas_coach_ui.html` 同步支持搜索、未复盘筛选、键盘快捷键与双版本 Markdown 导出。

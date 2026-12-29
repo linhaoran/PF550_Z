@@ -30,7 +30,7 @@ description: >-
 
 1. **Locate the latest raw export**
    - List `G:\我的云端硬盘\中转\划船机` (and fall back to `logs/pulled` if unavailable) sorted by `LastWriteTime` descending (note: `G:\` is outside the workspace, so try sandboxed first and retry with `BypassSandbox: true` if denied).
-   - If the user asks to process the AGY review queue (or `G:\我的云端硬盘\中转\划船机\agy_queue.json` contains entries with `"status": "pending"`), process those queued `pf550_ble_*.json` files in order (`extract` -> read ONLY `logs/ai_brief_<SESSION_ID>.json` -> `merge-ai` -> `sync-coach`), then update their `"status"` to `"done"` in `agy_queue.json`.
+   - If the user asks to process the AGY review queue ("处理 AGY 队列", or `G:\我的云端硬盘\中转\划船机\agy_queue.json` contains entries with `"status": "pending"`), run `.\tools\dev.ps1 agy-queue -QueueAction extract` to extract pending raw logs and generate `logs/ai_brief_<SESSION_ID>.json`, then review ONLY the brief and finish with `ai-merge` / `sync-coach` (which automatically marks matched `agy_queue.json` entries as `"done"`).
    - For BLE/board blackbox pulls (`pf550_ble_*.json` / `pf550_board_*.json`), a single JSON file already embeds HR and firmware telemetry.
    - For PC serial exports (`pf550_curves_*.json`), match with its corresponding `pf550_serial_*.log` from the same workout (timestamps within a few minutes).
    - Copy the target file(s) into the scratch directory (`<appDataDir>\brain\<conversation-id>\scratch\`) so subsequent analysis runs inside the sandbox.

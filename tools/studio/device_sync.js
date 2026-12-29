@@ -351,6 +351,18 @@
     if ($('btnBleFlushQuick')) $('btnBleFlushQuick').classList.toggle('hidden', !(r.cnt > 0));
   }
 
+  function escHtmlStr(s) {
+    return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function fmtBleState(st) {
+    const v = String(st || '—').toUpperCase();
+    if (v === 'CONN') return '<span style="color:#86efac;">CONN</span>';
+    if (v === 'ADV') return '<span style="color:#7dd3fc;">ADV</span>';
+    if (v === 'DIS') return '<span style="color:#94a3b8;text-decoration:line-through;">DIS(禁)</span>';
+    return `<span style="color:#64748b;">${escHtmlStr(v)}</span>`;
+  }
+
   function renderBleSysGrid() {
     const el = $('bleSysGrid');
     const s = bleSync.sysInfo;
@@ -359,11 +371,12 @@
     const rw = s.rower || {}, bl = s.ble || {}, ant = s.ant || {}, ld = s.led || {};
     const batColor = rw.bat > 0 && rw.bat < 20 ? '#fda4af' : '#86efac';
     const dimLbl = ['正常', '夜间20%', '夜间熄灭'][ld.dim] || '正常';
+    const rwName = rw.name ? ` · ${escHtmlStr(rw.name)}` : '';
     el.innerHTML = [
-      ['表头 / 电量', `${rw.state || '—'} · <span style="color:${batColor}">🔋${rw.bat || 0}%</span>`, `RX ${rw.rx || 0} · 丢包 ${rw.drop_r || 0}/${rw.drop_a || 0}`],
-      ['三路业务 BLE', `船道:${bl.pf550} · PM5:${bl.pm5}`, `FTMS:${bl.ftms} · 曲线 ${bl.curves || 0}`],
+      ['表头 / 电量', `${escHtmlStr(rw.state || '—')} · <span style="color:${batColor}">🔋${rw.bat || 0}%</span>`, `RX ${rw.rx || 0} · 丢包 ${rw.drop_r || 0}/${rw.drop_a || 0}${rwName}`],
+      ['三路业务 BLE', `船道:${fmtBleState(bl.pf550)} · PM5:${fmtBleState(bl.pm5)}`, `FTMS:${fmtBleState(bl.ftms)} · 曲线 ${bl.curves || 0}`],
       ['ANT+ FE-C', `${ant.open ? 'OPEN' : 'OFF'} (#${ant.dev || 55000})`, `发包 ${ant.ticks || 0} ticks`],
-      ['休眠 &amp; 灯效', `空闲 ${rw.idle_s || 0}/${rw.timeout_s || 0}s`, `LED ${ld.mode} · ${dimLbl}`],
+      ['休眠 &amp; 灯效', `空闲 ${rw.idle_s || 0}/${rw.timeout_s || 0}s`, `LED ${escHtmlStr(ld.mode)} · ${dimLbl}`],
     ].map(([k, v, sub]) => `<div style="background:rgba(16,23,35,0.85); border:1px solid var(--border); border-radius:7px; padding:6px 8px; font-size:11px;"><div class="muted">${k}</div><div style="font-weight:700; margin:2px 0;">${v}</div><div class="muted">${sub}</div></div>`).join('');
   }
 
@@ -1634,7 +1647,12 @@
   $('btnCmdSimOn').onclick = () => sendSerialCmd('pf sim on');
   $('btnCmdSimOff').onclick = () => sendSerialCmd('pf sim off');
   $('btnCmdStat').onclick = () => sendSerialCmd('pf stat');
+  if ($('btnCmdVer')) $('btnCmdVer').onclick = () => sendSerialCmd('pf ver');
+  if ($('btnCmdCfg')) $('btnCmdCfg').onclick = () => sendSerialCmd('pf cfg');
+  if ($('btnCmdScan')) $('btnCmdScan').onclick = () => sendSerialCmd('pf scan');
   $('btnCmdEvents').onclick = () => sendSerialCmd('pf log events');
+  if ($('btnCmdLogStat')) $('btnCmdLogStat').onclick = () => sendSerialCmd('pf log stat');
+  if ($('btnCmdLogList')) $('btnCmdLogList').onclick = () => sendSerialCmd('pf log list');
   $('btnExportLog').onclick = () => {
     if (!rawLogLines.length) return alert('当前串口终端没有可导出的日志。');
     S.downloadBlob(new Blob([rawLogLines.join('\n') + '\n'], { type: 'text/plain;charset=utf-8' }), `pf550_serial_${S.tsStamp()}.log`);

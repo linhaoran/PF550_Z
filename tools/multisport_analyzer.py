@@ -2292,6 +2292,113 @@ def extract_sport_report_from_bundle(bundle: Dict[str, Any], force_sport: Option
 
 # ============================================================================
 # CLI Entry Point
+def sync_recent_activities(
+    secrets: Dict[str, Any],
+    sport_filter: str = "all",
+    days: int = 14,
+    source: str = "auto",
+    out_dir: Path = DEFAULT_REPORTS_DIR,
+    briefs_dir: Optional[Path] = None,
+    only_missing: bool = True,
+    limit: int = 15,
+    mirror_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Batch-fetch missing non-rowing activities into report_*.json + compact ai_brief_*.json."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    acts = list_recent_activities(secrets, sport_filter=sport_filter, days=days, source=source)
+    if sport_filter == "all":
+        acts = [a for a in acts if str(a.get("sport") or "").lower() != "rowing"]
+    acts = acts[: max(1, int(limit))]
+
+    existing_ids: set[str] = set()
+    existing_sids: set[str] = set()
+    for p in out_dir.glob("report_*.json"):
+        try:
+            obj = json.loads(p.read_text(encoding="utf-8-sig"))
+        except Exception:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        if obj.get("activity_id"):
+            existing_ids.add(str(obj["activity_id"]).strip())
+        if obj.get("session_id"):
+            existing_sids.add(str(obj["session_id"]).strip())
+
+    cb_mod = None
+    try:
+        import importlib.util
+        cb_path = Path(__file__).resolve().parent / "coach_brief.py"
+        cb_spec = importlib.util.spec_from_file_location("coach_brief", cb_path)
+        if cb_spec and cb_spec.loader:
+            cb_mod = importlib.util.module_from_spec(cb_spec)
+            cb_spec.loader.exec_module(cb_mod)
+    except Exception:
+        cb_mod = None
+
+    extracted = 0
+    skipped = 0
+    failed = 0
+    extracted_ids: List[str] = []
+
+    for a in acts:
+        aid = str(a.get("id") or "").strip()
+        if not aid:
+            continue
+        already = (aid in existing_ids) or any(aid in sid for sid in existing_sids)
+        if only_missing and already:
+            skipped += 1
+            continue
+        try:
+            src_name = str(a.get("source") or source)
+            if "garmin" in src_name.lower() or (source == "garmin") or (aid.isdigit() and not aid.startswith("i")):
+                bundle = fetch_garmin_activity_bundle(secrets, aid)
+            else:
+                bundle = fetch_intervals_activity_bundle(secrets, aid)
+                if source == "auto":
+                    bundle = enrich_intervals_with_garmin(bundle, secrets)
+            sp = str(a.get("sport") or "").lower()
+            force_sp = None if (sport_filter == "all" or not sp) else sport_filter
+            rep = extract_sport_report_from_bundle(bundle, force_sport=force_sp)
+            sid = str(rep["session_id"])
+            out_path = out_dir / f"report_{sid}.json"
+            if only_missing and out_path.is_file():
+                skipped += 1
+                continue
+            ai_note = " (preserved existing AI review)" if ra.preserve_existing_ai(out_path, rep) else ""
+            out_path.write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
+            existing_ids.add(aid)
+            existing_sids.add(sid)
+            extracted += 1
+            extracted_ids.append(sid)
+            print(f"[OK] Synced {rep['sport']} {sid} -> {out_path.name}{ai_note}")
+            if cb_mod is not None:
+                try:
+                    bp_override = (Path(briefs_dir) / f"ai_brief_{sid}.json") if briefs_dir else None
+                    bp = cb_mod.write_ai_brief_for_report(rep, out_path=bp_override)
+                    print(f"[OK] Brief -> {bp.name} ({bp.stat().st_size / 1024:.1f} KB)")
+                except Exception as exc:
+                    print(f"[WRN] Skipped AI brief for {sid}: {exc}")
+        except Exception as exc:
+            failed += 1
+            print(f"[WRN] Failed to sync activity {aid}: {exc}")
+
+    if extracted > 0:
+        idx = ra.rebuild_index(out_dir)
+        print(f"[OK] Rebuilt index ({idx['count']} reports)")
+        if mirror_dir:
+            n = ra.mirror_reports_to_dir(out_dir, Path(mirror_dir))
+            print(f"[OK] Mirrored {n} reports -> {mirror_dir}")
+
+    print(f"[sport-sync] listed={len(acts)} extracted={extracted} skipped={skipped} failed={failed}")
+    return {
+        "listed": len(acts),
+        "extracted": extracted,
+        "skipped": skipped,
+        "failed": failed,
+        "extracted_ids": extracted_ids,
+    }
+
+
 # ============================================================================
 def main() -> int:
     ap = argparse.ArgumentParser(description="PF550_Z Multi-Sport Quantitative Coach Analyzer")
@@ -2323,6 +2430,16 @@ def main() -> int:
     p_mg.add_argument("--report", required=True)
     p_mg.add_argument("--ai", required=True)
     p_mg.add_argument("--edition", choices=["auto", "standard", "strict"], default="auto")
+
+    p_sr = sub.add_parser("sync-recent", help="Batch-extract missing recent non-rowing activities into coach_reports/")
+    p_sr.add_argument("--sport", choices=["all", "cycling", "running", "swimming", "other"], default="all")
+    p_sr.add_argument("--days", type=int, default=14)
+    p_sr.add_argument("--source", choices=["auto", "intervals", "garmin"], default="auto")
+    p_sr.add_argument("--limit", type=int, default=15)
+    p_sr.add_argument("--out-dir", default="")
+    p_sr.add_argument("--briefs-dir", default="")
+    p_sr.add_argument("--force", action="store_true")
+    p_sr.add_argument("--mirror-dir", default="")
 
     args = ap.parse_args()
     secrets = sw.load_secrets(sw.DEFAULT_SECRETS)
@@ -2460,6 +2577,20 @@ def main() -> int:
         ed_str = "+".join(editions.keys())
         print(f"[OK] Merged ai_coach ({ed_str}) into {rp.name} and rebuilt index ({idx['count']} reports)")
         return 0
+
+    if args.cmd == "sync-recent":
+        res = sync_recent_activities(
+            secrets,
+            sport_filter=args.sport,
+            days=args.days,
+            source=args.source,
+            out_dir=Path(args.out_dir) if args.out_dir else DEFAULT_REPORTS_DIR,
+            briefs_dir=Path(args.briefs_dir) if args.briefs_dir else None,
+            only_missing=not args.force,
+            limit=args.limit,
+            mirror_dir=Path(args.mirror_dir) if args.mirror_dir else None,
+        )
+        return 1 if (res["failed"] > 0 and res["extracted"] == 0 and res["skipped"] == 0) else 0
 
     return 1
 

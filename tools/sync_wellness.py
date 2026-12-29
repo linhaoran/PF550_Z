@@ -665,13 +665,83 @@ def merge_and_summarize(
     }
 
 
+def print_offline_status(out_path: Path, explicit_out: bool = False) -> int:
+    """Print cached readiness & recent activities offline (never calls APIs or reads secrets)."""
+    candidates: List[Path] = [out_path]
+    if not explicit_out:
+        gdrive_ctx = Path(r"G:\我的云端硬盘\中转\划船机\wellness\wellness_context.json")
+        candidates.insert(0, gdrive_ctx)
+
+    chosen: Optional[Path] = None
+    best_ts = ""
+    chosen_obj: Optional[Dict[str, Any]] = None
+    for p in candidates:
+        if not p.is_file():
+            continue
+        try:
+            obj = json.loads(p.read_text(encoding="utf-8-sig"))
+        except Exception:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        ts = str(obj.get("synced_at") or obj.get("generated_at") or "")
+        if chosen is None or ts > best_ts:
+            chosen = p
+            best_ts = ts
+            chosen_obj = obj
+
+    if chosen is None or chosen_obj is None:
+        print(f"[ERR] No cached wellness_context.json found (checked: {', '.join(str(x) for x in candidates)})")
+        return 1
+
+    rd = chosen_obj.get("current_readiness") or {}
+    print(f"[wellness-status] Source: {chosen}")
+    print(f"  Synced at     : {chosen_obj.get('synced_at') or chosen_obj.get('generated_at') or 'unknown'}")
+    if rd.get("ctl") is not None or rd.get("atl") is not None or rd.get("tsb") is not None:
+        print(
+            f"  Load          : CTL={rd.get('ctl')} ATL={rd.get('atl')} TSB={rd.get('tsb')}"
+        )
+    elif rd.get("load_7d") is not None:
+        print(
+            f"  Load (7d)     : load={rd.get('load_7d')} ({rd.get('workouts_7d_count', 0)} sessions, {rd.get('workout_kcal_7d', 0)} kcal)"
+        )
+    print(
+        f"  Recovery      : RHR={rd.get('latest_rhr')} HRV={rd.get('latest_hrv')} "
+        f"Sleep={rd.get('latest_sleep_h')}h BB={rd.get('latest_body_battery_low')}..{rd.get('latest_body_battery_high')} "
+        f"Steps7d={rd.get('avg_steps_7d')}"
+    )
+    alerts = rd.get("fatigue_alerts") or []
+    print("  Fatigue Alerts: " + (" ; ".join(str(a) for a in alerts) if alerts else "None"))
+
+    acts = chosen_obj.get("recent_activities") or chosen_obj.get("activities") or []
+    if isinstance(acts, list) and acts:
+        print("  Recent (top 3):")
+        for a in acts[:3]:
+            if not isinstance(a, dict):
+                continue
+            sp = a.get("sport") or a.get("type") or "?"
+            ld_v = a.get("load")
+            ld_s = f"{float(ld_v):.1f}" if isinstance(ld_v, (int, float)) else "-"
+            dist_v = int(round(float(a.get("distance_m") or 0)))
+            dur_s = f" {a['moving_min']}m" if a.get("moving_min") else ""
+            print(
+                f"    - {a.get('date', '?')} [{sp}] {a.get('name', '')}{dur_s} dist={dist_v}m load={ld_s}"
+            )
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Sync Intervals.icu & Garmin wellness/activity context for PF550_Z Coach")
     ap.add_argument("--days", type=int, default=14, help="Number of past days to fetch (default: 14)")
     ap.add_argument("--source", choices=["all", "intervals", "garmin"], default="all", help="Which source(s) to sync")
     ap.add_argument("--secrets", default=str(DEFAULT_SECRETS), help="Path to local secrets JSON")
     ap.add_argument("--out", default=str(DEFAULT_OUT), help="Output JSON path (default: logs/wellness_context.json)")
+    ap.add_argument("--status", action="store_true", help="Print cached readiness snapshot offline without calling APIs")
     args = ap.parse_args()
+
+    if args.status:
+        explicit = Path(args.out).resolve() != Path(DEFAULT_OUT).resolve()
+        return print_offline_status(Path(args.out), explicit_out=explicit)
 
     days = max(1, min(90, args.days))
     newest = date.today().isoformat()

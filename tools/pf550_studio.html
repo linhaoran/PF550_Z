@@ -836,6 +836,7 @@
     <span class="pill clickable" id="hdrSyncPill" title="点击切换到「设备与日志采集」连接 PF550-Sync 无线拉取板载日志">📡 Sync BLE: 未连</span>
     <span class="pill clickable" id="hdrSerialPill" title="点击连接/断开 nRF52840 USB 串口">🔌 串口: 未连</span>
     <span class="pill clickable" id="hdrBleLivePill" title="点击切换到「设备与日志采集」管理 PF-R550 / PM5 旁路连接">BLE实时: 未连</span>
+    <button id="btnShortcutHelp" title="查看快捷键速查表（按 ? 键打开/关闭）">⌨ 快捷键</button>
     <button id="btnGlobalImport" title="导入 pf550_curves_*.json / pf550_ble_*.json / pf550_serial_*.log / report_*.json">📂 导入文件</button>
     <input type="file" id="globalFileInput" accept=".json,.log,.txt,.csv" style="display:none">
   </div>
@@ -875,6 +876,8 @@
     </div>
   </div>
 
+    <div id="labDatasetStats" class="hidden" style="margin-bottom:10px; padding:7px 11px; border-radius:8px; background:rgba(16,23,35,0.88); border:1px solid var(--border); display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:11.5px;"></div>
+
   <div class="layout">
     <!-- Left Sidebar: Tag Picker + Stroke List -->
     <aside class="sidebar">
@@ -900,6 +903,11 @@
             <input type="checkbox" id="chkAutoFollow" checked> 跟随最新
           </label>
         </div>
+        <div id="labQuickJumpBar" style="display:flex; gap:4px; margin-bottom:7px;">
+          <button id="btnLabJumpPeak" style="flex:1; padding:3px 6px; font-size:11px;" title="跳转到峰值力/功率最高桨">⚡ 峰值最高</button>
+          <button id="btnLabJumpDip" style="flex:1; padding:3px 6px; font-size:11px;" title="跳转到中段凹陷最深桨">⚠ 最深凹陷</button>
+          <button id="btnLabJumpIdeal" style="flex:1; padding:3px 6px; font-size:11px;" title="跳转到最贴合理想基准曲线的典范桨">✨ 最贴理想</button>
+        </div>
         <div class="stroke-list" id="strokeList">
           <div class="muted" style="padding:18px 8px; text-align:center;">
             尚无力曲线数据。<br><br>
@@ -919,7 +927,10 @@
       <div class="card">
         <div class="card-title">
           <span id="chartHeader">力曲线对比视图 — 未选择桨次</span>
-          <span id="chartSourceBadge" class="badge">等待数据</span>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <button id="btnLabExportPng" style="padding:3px 8px; font-size:11px;" title="将当前主曲线图导出为 PNG 图片">📸 导出 PNG</button>
+            <span id="chartSourceBadge" class="badge">等待数据</span>
+          </div>
         </div>
 
         <div class="controls-bar">
@@ -1395,7 +1406,12 @@
           <button id="btnCmdSimOn">pf sim on</button>
           <button id="btnCmdSimOff">pf sim off</button>
           <button id="btnCmdStat">pf stat</button>
+          <button id="btnCmdVer">pf ver</button>
+          <button id="btnCmdCfg">pf cfg</button>
+          <button id="btnCmdScan">pf scan</button>
           <button id="btnCmdEvents">pf log events</button>
+          <button id="btnCmdLogStat">pf log stat</button>
+          <button id="btnCmdLogList">pf log list</button>
           <button id="btnExportLog" title="导出完整原始串口日志，供 AI 教练做心率与蓝牙链路审计">⬇ 导出串口 .log</button>
           <button id="btnTermClear">清屏</button>
         </div>
@@ -1441,6 +1457,8 @@
         <button id="btnToggleGuide" class="active-pill" title="展开或收起全项目 AI 复盘操作流程">📖 AI 复盘操作说明</button>
         <button class="primary" id="btnOpenGemini" title="可选：在浏览器端直调 Gemini API 现场生成结构化复盘报告">⚡ 网页直调 Gemini 分析</button>
         <button id="btnImportReport">📂 导入报告 JSON</button>
+        <button id="btnCopySessionBriefCmd" title="复制当前场次的 ai-brief / ai-merge 两条命令到剪贴板">📋 复制本场复盘命令</button>
+        <button id="btnExportMarkdown" title="导出当前训练的量化指标与双版本 AI 复盘为 Markdown 文档">📝 导出 Markdown</button>
         <button id="btnExportReport">💾 导出当前报告</button>
       </div>
     </div>
@@ -1500,6 +1518,8 @@
           <span id="sidebarListTitle">训练记录库</span>
           <span class="muted" style="font-weight:400;">点击切换</span>
         </div>
+        <input type="search" id="inpCoachSearch" placeholder="🔍 搜索日期 / ID / 标题..." style="width:100%; margin-bottom:6px; padding:5px 8px; font-size:12px;">
+        <label style="display:flex; align-items:center; gap:5px; font-size:11.5px; color:var(--muted); margin-bottom:7px; cursor:pointer;"><input type="checkbox" id="chkCoachUnreviewedOnly"> 仅看未复盘（缺少双版 AI 点评）</label>
         <div class="session-list" id="sessionList">
           <div class="muted" style="padding:20px 8px; text-align:center;">正在加载报告库...</div>
         </div>
@@ -1522,7 +1542,10 @@
           <div class="canvas-box"><canvas id="trendCanvas"></canvas></div>
         </div>
         <div class="card">
-          <div class="card-title"><span>历次训练对比总表</span></div>
+          <div class="card-title">
+            <span>历次训练对比总表</span>
+            <button id="btnExportTrendsCsv" style="padding:3px 9px; font-size:11.5px;" title="导出当前筛选条件下所有训练记录的对比汇总 CSV（UTF-8 BOM，Excel 直开）">📊 导出汇总 CSV</button>
+          </div>
           <div class="table-wrap">
             <table>
               <thead id="trendTableHead">
@@ -1732,11 +1755,38 @@
   </div>
 </div>
 
+<!-- Keyboard Shortcuts Cheat-Sheet Modal (? / Esc) -->
+<div class="modal-backdrop" id="shortcutHelpModal">
+  <div class="modal" style="max-width:480px;">
+    <h2 style="margin:0 0 10px; font-size:15px; color:#7dd3fc;">⌨ PF550_Z Studio 快捷键速查</h2>
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; font-size:12px; color:#cbd5e1; margin-bottom:14px;">
+      <div style="background:rgba(16,23,35,0.85); border:1px solid var(--border); border-radius:8px; padding:9px;">
+        <div style="font-weight:700; color:#e2e8f0; margin-bottom:6px;">🔬 力曲线实验室 (#lab)</div>
+        <div><code>↑</code> / <code>←</code> / <code>k</code>：上一桨</div>
+        <div><code>↓</code> / <code>→</code> / <code>j</code>：下一桨</div>
+        <div><code>Home</code> / <code>End</code>：首桨 / 尾桨</div>
+        <div><code>P</code>：钉住 / 取消参考对比桨</div>
+      </div>
+      <div style="background:rgba(16,23,35,0.85); border:1px solid var(--border); border-radius:8px; padding:9px;">
+        <div style="font-weight:700; color:#e2e8f0; margin-bottom:6px;">🏆 AI 复盘教练 (#coach)</div>
+        <div><code>↑</code> / <code>k</code>：上一份报告</div>
+        <div><code>↓</code> / <code>j</code>：下一份报告</div>
+        <div><code>1</code>：常规教练版</div>
+        <div><code>2</code>：严肃教练版</div>
+      </div>
+    </div>
+    <div style="display:flex; justify-content:space-between; align-items:center; font-size:11.5px; color:var(--muted);">
+      <span>全局：<code>?</code> 打开/关闭速查，<code>Esc</code> 关闭弹窗</span>
+      <button id="btnCloseShortcutHelp" class="primary">知道了</button>
+    </div>
+  </div>
+</div>
+
 <!-- Offline bundle fallback so file:// also loads archived reports -->
 <script src="coach_reports/reports_bundle.js?v=20261229b" onerror="void 0"></script>
-<script src="studio/store.js?v=20261229d"></script>
-<script src="studio/curve_lab.js?v=20261229d"></script>
-<script src="studio/coach_view.js?v=20261229d"></script>
-<script src="studio/device_sync.js?v=20261229d"></script>
+<script src="studio/store.js?v=20261229n"></script>
+<script src="studio/curve_lab.js?v=20261229n"></script>
+<script src="studio/coach_view.js?v=20261229n"></script>
+<script src="studio/device_sync.js?v=20261229n"></script>
 </body>
 </html>

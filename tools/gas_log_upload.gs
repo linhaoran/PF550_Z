@@ -52,6 +52,9 @@ function doPost(e) {
     }
 
     const req = JSON.parse(rawBody);
+    if (!req || typeof req !== 'object' || Array.isArray(req)) {
+      return jsonResp_({ ok: false, error: 'Request body must be a JSON object.' });
+    }
     const providedToken = String(req.token || '').trim();
     if (!safeEqual_(providedToken, expectedToken)) {
       return jsonResp_({ ok: false, error: 'Invalid upload token.' });
@@ -75,7 +78,8 @@ function doPost(e) {
     const folderPath = (props.getProperty('UPLOAD_FOLDER_PATH') || DEFAULT_UPLOAD_FOLDER).trim();
     const folder = ensureUploadFolder_(folderPath);
     const it = folder.getFilesByName(filename);
-    if (it.hasNext()) {
+    const overwritten = it.hasNext();
+    if (overwritten) {
       it.next().setContent(content);
     } else {
       folder.createFile(filename, content, MimeType.PLAIN_TEXT);
@@ -86,6 +90,8 @@ function doPost(e) {
       folder: folderPath,
       filename: filename,
       bytes: content.length,
+      overwritten: overwritten,
+      updated_at: new Date().toISOString(),
     });
   } catch (err) {
     return jsonResp_({ ok: false, error: String(err && err.message ? err.message : err) });

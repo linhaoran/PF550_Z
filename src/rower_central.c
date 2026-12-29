@@ -73,6 +73,8 @@ static struct k_spinlock filter_lock;
 static uint8_t rx_filter_mode; /* 0=wildcard, 1=exact */
 static char rx_filter_pattern[25] = "PF-R550*";
 static char rx_self_pf550_name[16] = CONFIG_PF550_ADV_NAME;
+static char rx_self_pm5_name[25] = CONFIG_PM5_ADV_NAME;
+static char rx_self_ftms_name[16] = CONFIG_FTMS_ADV_NAME;
 static char last_rower_name[32];
 
 static struct k_mutex probe_mutex;
@@ -115,10 +117,15 @@ static bool is_self_adv_name_locked(const char *name)
 		return true;
 	}
 	if (strcmp(name, CONFIG_PF550_ADV_NAME) == 0 ||
+	    strcmp(name, CONFIG_PM5_ADV_NAME) == 0 ||
+	    strcmp(name, CONFIG_FTMS_ADV_NAME) == 0 ||
+	    strcmp(name, CONFIG_PF550_SYNC_ADV_NAME) == 0 ||
 	    strcmp(name, "PF-R550-RELAY") == 0) {
 		return true;
 	}
-	if (rx_self_pf550_name[0] != '\0' && strcmp(name, rx_self_pf550_name) == 0) {
+	if ((rx_self_pf550_name[0] != '\0' && strcmp(name, rx_self_pf550_name) == 0) ||
+	    (rx_self_pm5_name[0] != '\0' && strcmp(name, rx_self_pm5_name) == 0) ||
+	    (rx_self_ftms_name[0] != '\0' && strcmp(name, rx_self_ftms_name) == 0)) {
 		return true;
 	}
 	return false;
@@ -1277,7 +1284,10 @@ int rower_central_init(const struct rower_central_cbs *cbs)
 	return 0;
 }
 
-void rower_central_set_rx_filter(uint8_t mode, const char *pattern, const char *self_pf550_name)
+void rower_central_set_rx_filter(uint8_t mode, const char *pattern,
+				 const char *self_pf550_name,
+				 const char *self_pm5_name,
+				 const char *self_ftms_name)
 {
 	k_spinlock_key_t key = k_spin_lock(&filter_lock);
 	rx_filter_mode = (mode == 1u) ? 1u : 0u;
@@ -1289,9 +1299,18 @@ void rower_central_set_rx_filter(uint8_t mode, const char *pattern, const char *
 		strncpy(rx_self_pf550_name, self_pf550_name, sizeof(rx_self_pf550_name) - 1u);
 		rx_self_pf550_name[sizeof(rx_self_pf550_name) - 1u] = '\0';
 	}
+	if (self_pm5_name && self_pm5_name[0] != '\0') {
+		strncpy(rx_self_pm5_name, self_pm5_name, sizeof(rx_self_pm5_name) - 1u);
+		rx_self_pm5_name[sizeof(rx_self_pm5_name) - 1u] = '\0';
+	}
+	if (self_ftms_name && self_ftms_name[0] != '\0') {
+		strncpy(rx_self_ftms_name, self_ftms_name, sizeof(rx_self_ftms_name) - 1u);
+		rx_self_ftms_name[sizeof(rx_self_ftms_name) - 1u] = '\0';
+	}
 	k_spin_unlock(&filter_lock, key);
-	LOG_INF("Upstream RX filter updated: mode=%s pattern=\"%s\" self=\"%s\"",
-		rx_filter_mode ? "EXACT" : "WILDCARD", rx_filter_pattern, rx_self_pf550_name);
+	LOG_INF("Upstream RX filter updated: mode=%s pattern=\"%s\" self=\"%s\",\"%s\",\"%s\"",
+		rx_filter_mode ? "EXACT" : "WILDCARD", rx_filter_pattern,
+		rx_self_pf550_name, rx_self_pm5_name, rx_self_ftms_name);
 }
 
 void rower_central_get_last_name(char *out, size_t len)

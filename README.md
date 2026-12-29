@@ -46,7 +46,7 @@
 | [src/status_led.c](src/status_led.c) | 11 态高区分度硬件 PWM 柔光状态蓝灯 |
 | [src/main.c](src/main.c) | 主分发循环（`row_frame_q` + `aux_frame_q`）、四路同步 STOP、15m 休眠生命周期、`GND + 017` 硬件复位与 `GPREGRET2` 连续崩溃回滚、USB Shell (`pf`) |
 | `boards/` | `nice!nano v2` DTS/分区覆盖（保留 UF2 + S340 6.1.1，App 基址 `0x00031000`）、`log_coach.conf`、`log_debug.conf`、`boards.json` |
-| [tools/](tools/README.md) | `dev.ps1`、`pf550_sync.html`（GitHub Pages 极简蓝牙拉取器）、`pf550_studio.html`（本地完整工作台）、`gas_wellness_sync.gs` + `gas_coach_ui.html`（Google Drive 私人在线教练）、`gas_log_upload.gs`（只写上传桥）、`pull_board.py`、`rowing_analyzer.py`、`multisport_analyzer.py`、`coach_brief.py`、`sync_wellness.py`、`init_wellness_history.py`、`serial_monitor.py`、`ble_verify.py`、`test_protocols.py` |
+| [tools/](tools/README.md) | `dev.ps1`、`doctor.py`、`pf550_sync.html`（GitHub Pages 极简蓝牙拉取器）、`pf550_studio.html`（本地完整工作台）、`gas_wellness_sync.gs` + `gas_coach_ui.html`（Google Drive 私人在线教练）、`gas_log_upload.gs`（只写上传桥）、`pull_board.py`、`rowing_analyzer.py`、`multisport_analyzer.py`、`coach_brief.py`、`agy_queue.py`、`sync_wellness.py`、`init_wellness_history.py`、`serial_monitor.py`、`ble_verify.py`、`test_protocols.py` |
 | [.github/workflows/pages.yml](.github/workflows/pages.yml) | GitHub Actions 自动部署极简 nRF52840 蓝牙日志拉取器 `pf550_sync.html` 至 GitHub Pages（仅 `main` 触发，不含个人报告） |
 | `.agents/skills/*-coach*` | 6 个 AGY 教练 Skill：划船 / 骑行 / 跑步 / 游泳 / 其他（步行·椭圆机·力量等）+ 跨项综合耐力总教练（全员双版本点评 + 多源恢复融合） |
 | [USER_MANUAL.md](USER_MANUAL.md) | **完整操作手册**（刷机、双板/双 Profile、连接、排障、GitHub Pages 手机抓取、Intervals+Garmin 云端同步与 AI 复盘） |
@@ -67,22 +67,31 @@
 # --- Web 工作台、无线拉取与多源体能同步 ---
 .\tools\dev.ps1 studio                             # 启动 PC 本地完整 PF550_Z Studio（默认 #lab，另支持 lab / coach）
 .\tools\dev.ps1 sync-coach                         # 重建索引并镜像 coach_reports/ 到 Google Drive 私人在线教练目录
-.\tools\dev.ps1 pull -Ble [-Events 50] [-AutoHold] # 无线蓝牙拉取 PF550-Sync 128KB 黑匣子并更新看板
-.\tools\dev.ps1 wellness-init [-Years 5]           # 首次回溯 Intervals.icu + Garmin 多年历史并生成个人基线
-.\tools\dev.ps1 wellness [-Days 14]                # 日常刷新近 14 天跨项负荷/睡眠/HRV/Body Battery
+.\tools\dev.ps1 sync-raw [-OutDir <src>] [-Force]  # 批量扫描 Drive/本地原始日志，补提取缺失报告与精简包并镜像上云
+.\tools\dev.ps1 daily-sync [-Days 14] [-NoSync]    # 一键 4 阶段日常汇总：体能同步 -> 划船补提 -> 跨项补提 -> 镜像与队列对账
+.\tools\dev.ps1 pull -Ble [-Events 50] [-AutoHold] [-Sys] [-Cfg] [-ScanPattern "PF-R550*"] [-NoPull]
+                                                   # 无线拉取 PF550-Sync 128KB 黑匣子或执行运维查询/实扫
+.\tools\dev.ps1 wellness-init [-Years 5] [-Summary]  # 首次回溯多年历史生成基线（-Summary 离线看汇总表）
+.\tools\dev.ps1 wellness [-Days 14] [-Status]     # 刷新近 14 天负荷/睡眠/HRV/BB（-Status 离线查看快照）
 .\tools\dev.ps1 sport-list [-Sport all|cycling|running|swimming|other] [-Days 30]
                                                    # 查看近期骑行/跑步/游泳/划船/其他运动活动列表
 .\tools\dev.ps1 sport-extract -Sport cycling|running|swimming|other [-Latest | -FitFile x.fit]
                                                    # 提取骑行/跑步/游泳/其他运动确定性量化报告并更新看板
+.\tools\dev.ps1 sport-sync [-Sport all|cycling|running|swimming|other] [-Days 14] [-Force]
+                                                   # 幂等批量补提取近期跨项运动报告与精简包并镜像上云
 .\tools\dev.ps1 sport-overall [-Days 14]           # 生成跨项耐力与恢复全景周期复盘
 .\tools\dev.ps1 ai-brief [-Sport all|rowing|cycling|running|swimming|other|overall] [-Copy]
                                                    # 按需刷新/复制 AI 专用精简摘要包 (logs/ai_brief_*.json)
 .\tools\dev.ps1 ai-merge [-ReportId <id>]          # 从剪贴板读取 AI 双版本 JSON（兼容 BOM/代码块）合并并同步 Drive
+.\tools\dev.ps1 agy-queue [-QueueAction list|extract|sync|done]
+                                                   # 查看/提取/自动回填 Google Drive agy_queue.json 本地复盘队列
 
 # --- 串口监视与自动化测试 ---
 .\tools\dev.ps1 monitor                            # 智能 USB 串口日志监视与 pf550> 交互终端
-.\tools\dev.ps1 test-unit                          # 运行 32 项离线协议/UF2/全项教练/体能同步/Drive私有教练/精简包单测
-.\tools\dev.ps1 test-ble -Seconds 8                # 运行 Windows PC 三路 BLE 自动化验证
+.\tools\dev.ps1 doctor [-Strict]                   # 一键只读全链路体检（-Strict 遇 WARN 返回非零）
+.\tools\dev.ps1 test-unit                          # 运行 60 项离线协议/UF2/运维信号/体检/批提取/队列/UI/全项教练单测
+.\tools\dev.ps1 test-ble -Seconds 8 [-BleTarget all|pf550|pm5|ftms|sync]
+                                                   # 运行 Windows PC 三路业务 + 第 4 路 PF550-Sync 自动化验证
 ```
 
 ---
@@ -99,5 +108,6 @@
 | `pf curve on\|off` | 开关实时力曲线诊断流（配合 `.\tools\dev.ps1 lab` 使用） |
 | `pf sim on\|off\|stop` | 桌面动态启停模拟划桨或注入四路同步停机事件 |
 | `pf timeout <秒>` / `pf wake` | 调整无拉桨自动休眠时长（默认 `900s`）或立即唤醒 |
-| `pf cfg [reset]` | 查看或一键恢复持久化配置（含上行/下行信号名称、四路开关、休眠与夜间灯效；保留 B 区训练记录） |
+| `pf cfg [set <key> <val>\|reset]` | 查看、修改或一键恢复持久化配置（含上行/下行信号名称、四路开关、休眠与夜间灯效；保留 B 区训练记录） |
+| `pf scan [pattern]` | 主动实扫附近 4s 上行划船机表头（支持 `*`/`?` 通配符）并打印连接态、RSSI、MAC 与名称 |
 | `pf led <0..10\|auto>` / `pf dump on\|off` | 预览 11 态蓝灯或开关原始报文抓包 |

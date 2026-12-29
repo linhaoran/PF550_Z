@@ -633,8 +633,45 @@
     drawSubChart(st);
   }
 
+  function renderDatasetStats() {
+    const el = $('labDatasetStats');
+    if (!el) return;
+    const arr = curStrokes();
+    if (!arr.length) {
+      el.classList.add('hidden');
+      el.innerHTML = '';
+      return;
+    }
+    let peakSum = 0, wSum = 0, wCnt = 0, smoothCnt = 0, dipCnt = 0, rmsSum = 0;
+    for (const s of arr) {
+      const a = s.analysis || (s.analysis = S.analyzeStroke(s));
+      peakSum += a.peak || 0;
+      rmsSum += a.midRmsPct || 0;
+      if ((a.localPeaks || 1) <= 1) smoothCnt++;
+      else dipCnt++;
+      const w = s.meta && s.meta.watts;
+      if (w > 0) { wSum += w; wCnt++; }
+    }
+    const n = arr.length;
+    const smoothPct = ((smoothCnt / n) * 100).toFixed(1);
+    const avgPeak = Math.round(peakSum / n);
+    const avgRms = (rmsSum / n).toFixed(1);
+    const avgW = wCnt ? Math.round(wSum / wCnt) : null;
+    const parts = [
+      `<span class="pill info">总计 <b>${n}</b> 桨</span>`,
+      `<span class="pill">均峰 <b>${avgPeak}</b></span>`,
+      avgW !== null ? `<span class="pill">均功 <b>${avgW} W</b></span>` : '',
+      `<span class="pill ${Number(smoothPct) >= 75 ? 'ok' : 'warn'}">单峰光滑 <b>${smoothPct}%</b></span>`,
+      `<span class="pill ${dipCnt > 0 ? 'warn' : 'ok'}">多峰/凹陷 <b>${dipCnt}</b> 桨</span>`,
+      `<span class="pill">均中段 RMS <b>${avgRms}%</b></span>`,
+    ].filter(Boolean);
+    el.innerHTML = `<span class="muted" style="font-weight:700;">数据集速览：</span>` + parts.join('');
+    el.classList.remove('hidden');
+  }
+
   function renderAllLab() {
     renderDatasetSelector();
+    renderDatasetStats();
     renderStrokeList();
     renderSelected();
   }
@@ -794,6 +831,119 @@
   };
   $('btnPinGhost').onclick = () => { if (lab.selectedId != null) { lab.pinnedId = lab.selectedId; renderStrokeList(); renderSelected(); } };
   $('btnUnpinGhost').onclick = () => { lab.pinnedId = null; renderStrokeList(); renderSelected(); };
+
+  function selectStrokeById(id, scrollMsg) {
+    lab.selectedId = id;
+    if ($('chkAutoFollow')) $('chkAutoFollow').checked = false;
+    renderStrokeList();
+    renderSelected();
+    const selEl = $('strokeList') && $('strokeList').querySelector('.stroke-item.selected');
+    if (selEl && selEl.scrollIntoView) selEl.scrollIntoView({ block: 'nearest' });
+    if (scrollMsg && S.showToast) S.showToast(scrollMsg);
+  }
+
+  if ($('btnLabJumpPeak')) {
+    $('btnLabJumpPeak').onclick = () => {
+      const arr = curStrokes();
+      if (!arr.length) return;
+      let best = arr[0], bestPeak = -1;
+      for (const s of arr) {
+        const a = s.analysis || (s.analysis = S.analyzeStroke(s));
+        if ((a.peak || 0) > bestPeak) { bestPeak = a.peak || 0; best = s; }
+      }
+      selectStrokeById(best.id, `已跳至峰值最高桨 #${best.id} (峰 ${Math.round(bestPeak)})`);
+    };
+  }
+
+  if ($('btnLabJumpDip')) {
+    $('btnLabJumpDip').onclick = () => {
+      const arr = curStrokes();
+      if (!arr.length) return;
+      let best = arr[0], bestDip = -1;
+      for (const s of arr) {
+        const ys = s.rawPts || s.pm5Pts;
+        if (!ys || ys.length < 6) continue;
+        const ex = detectVisualExtrema(ys);
+        const dp = (ex && ex.maxDipPct) ? ex.maxDipPct : 0;
+        if (dp > bestDip) { bestDip = dp; best = s; }
+      }
+      selectStrokeById(best.id, `已跳至最深凹陷桨 #${best.id} (凹陷 ${bestDip.toFixed(1)}%)`);
+    };
+  }
+
+  if ($('btnLabJumpIdeal')) {
+    $('btnLabJumpIdeal').onclick = () => {
+      const arr = curStrokes();
+      if (!arr.length) return;
+      const preset = $('selIdealPreset') ? $('selIdealPreset').value : 'haystack';
+      const scale = $('selIdealScale') ? $('selIdealScale').value : 'peak';
+      const unit = $('selUnit') ? $('selUnit').value : 'raw';
+      const xMode = $('selXAxis') ? $('selXAxis').value : 'index';
+      let best = arr[0], bestRmse = Infinity, bestFit = 0;
+      for (const s of arr) {
+        const ys = s.rawPts ? convertSeries(s.rawPts, 'raw', unit) : (s.pm5Pts ? convertSeries(s.pm5Pts, 'tlbf', unit) : null);
+        if (!ys || ys.length < 5) continue;
+        const xs = buildXCoords(ys.length, xMode, s.posTrace);
+        const bm = S.computeIdealBenchmark(xs, ys, preset, scale);
+        if (bm && Number.isFinite(bm.nRmsePct) && bm.nRmsePct < bestRmse) {
+          bestRmse = bm.nRmsePct; bestFit = bm.fitPct; best = s;
+        }
+      }
+      selectStrokeById(best.id, `已跳至最贴理想典范桨 #${best.id} (贴合度 ${bestFit}%, nRMSE ${bestRmse.toFixed(1)}%)`);
+    };
+  }
+
+  if ($('btnLabExportPng')) {
+    $('btnLabExportPng').onclick = () => {
+      const canvas = $('mainCanvas');
+      const st = getSelectedStroke();
+      if (!canvas || !st) return alert('当前没有可导出的力曲线。');
+      const fname = `pf550_curve_stroke_${st.id}.png`;
+      if (canvas.toBlob) {
+        canvas.toBlob(blob => {
+          if (blob) { S.downloadBlob(blob, fname); S.showToast(`已导出 ${fname}`); }
+        }, 'image/png');
+      } else {
+        const a = document.createElement('a');
+        a.href = canvas.toDataURL('image/png');
+        a.download = fname;
+        a.click();
+        S.showToast(`已导出 ${fname}`);
+      }
+    };
+  }
+
+  window.addEventListener('keydown', ev => {
+    if (S.activeTab !== 'lab') return;
+    const tag = (document.activeElement && document.activeElement.tagName) || '';
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    const arr = curStrokes();
+    if (!arr.length) return;
+    const idx = arr.findIndex(s => s.id === lab.selectedId);
+    if (ev.key === 'ArrowUp' || ev.key === 'ArrowLeft' || ev.key === 'k') {
+      ev.preventDefault();
+      const nextIdx = idx <= 0 ? 0 : idx - 1;
+      selectStrokeById(arr[nextIdx].id);
+    } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowRight' || ev.key === 'j') {
+      ev.preventDefault();
+      const nextIdx = idx < 0 ? arr.length - 1 : Math.min(arr.length - 1, idx + 1);
+      selectStrokeById(arr[nextIdx].id);
+    } else if (ev.key === 'Home') {
+      ev.preventDefault();
+      selectStrokeById(arr[0].id);
+    } else if (ev.key === 'End') {
+      ev.preventDefault();
+      selectStrokeById(arr[arr.length - 1].id);
+    } else if (ev.key === 'p' || ev.key === 'P') {
+      ev.preventDefault();
+      if (lab.selectedId != null) {
+        lab.pinnedId = (lab.pinnedId === lab.selectedId) ? null : lab.selectedId;
+        renderStrokeList();
+        renderSelected();
+        S.showToast(lab.pinnedId != null ? `已钉住 #${lab.pinnedId} 为参考对比桨` : '已取消参考对比桨');
+      }
+    }
+  });
 
   ['chkShowRaw', 'chkShowDots', 'chkShowPm5', 'chkShowSmooth', 'chkShowIdeal', 'selUnit', 'selXAxis', 'selSmoothAlgo',
    'selAspect', 'selYZoom', 'chkShowDiffBand', 'chkShowAnoms'].forEach(id => { $(id).onchange = () => renderSelected(); });

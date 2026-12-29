@@ -1740,5 +1740,828 @@ def test_coach_brief_compaction_and_strict_audit(tmp_path):
     assert parsed_ai["standard"]["headline"] == "ok"
 
 
+def test_ops_signal_settings_firmware_contract():
+    repo = Path(__file__).resolve().parent.parent
+    fl_h = (repo / "src" / "flight_log.h").read_text(encoding="utf-8")
+    fl_c = (repo / "src" / "flight_log.c").read_text(encoding="utf-8")
+    bs_c = (repo / "src" / "ble_sync.c").read_text(encoding="utf-8")
+    rc_c = (repo / "src" / "rower_central.c").read_text(encoding="utf-8")
+    da_c = (repo / "src" / "dual_adv.c").read_text(encoding="utf-8")
+    main_c = (repo / "src" / "main.c").read_text(encoding="utf-8")
+
+    # Split A-zone config records & field length invariants
+    for tag in ("CFG_RX ", "CFG_PF ", "CFG_PM5 ", "CFG_FTMS ", "CFG_RESET"):
+        assert tag in fl_c
+    for macro in (
+        "FL_CFG_RX_MAX_LEN        24u",
+        "FL_CFG_PF550_MAX_LEN     15u",
+        "FL_CFG_PM5_MAX_LEN       24u",
+        "FL_CFG_FTMS_MAX_LEN      15u",
+        "FL_CFG_OUT_ALL           0x0Fu",
+    ):
+        assert macro in fl_h
+
+    # Hardware reset (P0.17) and GPREGRET2 (index 1) boot-loop guard; GPREGRET index 0 is UF2-only
+    assert "HW_RESET_PIN            17u" in main_c
+    assert "nrf_power_gpregret_get(NRF_POWER, 1)" in main_c
+    assert "nrf_power_gpregret_set(NRF_POWER, 1," in main_c
+    assert "nrf_power_gpregret_set(NRF_POWER, 0, ADAFRUIT_DFU_MAGIC_UF2)" in bs_c
+    assert "nrf_power_gpregret_set(NRF_POWER, 0," not in main_c
+
+    # JSON escaping in ble_sync SCAN and main SYS + DIS status via dual_adv_is_id_enabled
+    assert "static size_t json_escape_str(" in bs_c
+    assert "json_escape_str(pat_esc," in bs_c
+    assert "json_escape_str(name_esc," in bs_c
+    assert "bool dual_adv_is_id_enabled(enum pf550_ble_id id)" in da_c
+    assert "dual_adv_is_id_enabled(BLE_ID_PF550)" in main_c
+    assert "dual_adv_is_id_enabled(BLE_ID_PM5)" in main_c
+    assert "dual_adv_is_id_enabled(BLE_ID_FTMS)" in main_c
+    assert '"DIS"' in main_c
+    assert "rname_esc" in main_c
+
+    # Self-broadcast exclusion covers PF550, PM5, FTMS, and Sync
+    for sym in (
+        "CONFIG_PF550_ADV_NAME",
+        "CONFIG_PM5_ADV_NAME",
+        "CONFIG_FTMS_ADV_NAME",
+        "CONFIG_PF550_SYNC_ADV_NAME",
+        "rx_self_pf550_name",
+        "rx_self_pm5_name",
+        "rx_self_ftms_name",
+    ):
+        assert sym in rc_c
+
+    # Python mirror of wildcard_match() semantics
+    def wildcard_match(pat: str, s: str) -> bool:
+        pi = si = 0
+        star = -1
+        ss = 0
+        while si < len(s):
+            if pi < len(pat) and (pat[pi] == "?" or pat[pi] == s[si]):
+                pi += 1
+                si += 1
+            elif pi < len(pat) and pat[pi] == "*":
+                star = pi
+                pi += 1
+                ss = si
+            elif star != -1:
+                pi = star + 1
+                ss += 1
+                si = ss
+            else:
+                return False
+        while pi < len(pat) and pat[pi] == "*":
+            pi += 1
+        return pi == len(pat)
+
+    assert wildcard_match("PF-R550*", "PF-R550-0200011") is True
+    assert wildcard_match("PF-R550*", "Concept2 PM5") is False
+    assert wildcard_match("PF-R550-020001?", "PF-R550-0200011") is True
+    assert wildcard_match("PF-R550-020001?", "PF-R550-02000112") is False
+    assert wildcard_match("PF*550*11", "PF-R550-0200011") is True
+    assert wildcard_match("PF-R550-0200011", "PF-R550-0200011") is True
+    assert wildcard_match("", "") is True
+    assert wildcard_match("", "PF") is False
+
+
+def test_ops_two_tab_web_ui_parity():
+    import re
+
+    repo = Path(__file__).resolve().parent.parent
+    sync_html = (repo / "tools" / "pf550_sync.html").read_text(encoding="utf-8")
+    studio_html = (repo / "tools" / "pf550_studio.html").read_text(encoding="utf-8")
+    dev_js = (repo / "tools" / "studio" / "device_sync.js").read_text(encoding="utf-8")
+
+    # Both web entrypoints have the 2-tab ops UI & scan controls
+    for name, html, ids in (
+        ("pf550_sync.html", sync_html, ("opsTabGeneral", "opsTabSignal", "btnSigScan")),
+        ("pf550_studio.html", studio_html, ("bleOpsTabGeneral", "bleOpsTabSignal", "btnBleSigScan")),
+    ):
+        for el_id in ids:
+            assert el_id in html, f"{name} missing {el_id}"
+
+    # Both JS implementations drive the 4-channel radio cfg, SCAN probe, and CFG reset
+    for name, src in (("pf550_sync.html", sync_html), ("device_sync.js", dev_js)):
+        for marker in ("rx_name", "pf550_name", "pm5_name", "ftms_name", "out_mask", "ant_dev_num", "SCAN "):
+            assert marker in src, f"{name} missing {marker}"
+        assert "CFG reset" in src or "reset" in src
+
+    # Cache-busting ?v= query strings on studio/*.js script tags
+    for js_file in ("store.js", "curve_lab.js", "coach_view.js", "device_sync.js"):
+        assert re.search(rf'src="studio/{re.escape(js_file)}\?v=[^"]+"', studio_html), js_file
+
+
+def test_agy_queue_list_extract_and_sync(tmp_path):
+    import importlib.util
+    import json
+
+    repo = Path(__file__).resolve().parent.parent
+    spec = importlib.util.spec_from_file_location("agy_queue", repo / "tools" / "agy_queue.py")
+    aq = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(aq)
+
+    root_dir = tmp_path / "gdrive"
+    reports_dir = tmp_path / "reports"
+    briefs_dir = tmp_path / "briefs"
+    root_dir.mkdir()
+    reports_dir.mkdir()
+    briefs_dir.mkdir()
+
+    # Build a valid synthetic BLE export with 5 strokes
+    raw_name = "pf550_ble_20261229_120000_B030_S001.json"
+    strokes = []
+    for i in range(1, 6):
+        strokes.append(
+            {
+                "id": i,
+                "capturedAt": f"12:00:{i * 3:02d}",
+                "t0": i * 3000,
+                "rawPts": [0, 35, 80, 120, 140, 125, 95, 55, 20, 0],
+                "pm5Pts": [0, 79, 180, 270, 315, 281, 214, 124, 45, 0],
+                "meta": {"meters": i * 10, "spm": 22, "watts": 180, "pace": 124, "drag": 115, "hr": 140},
+            }
+        )
+    raw_payload = {
+        "schemaVersion": 2,
+        "exportedAt": "2026-12-29T04:10:00Z",
+        "board_session": {
+            "boot_seq": 30,
+            "session_id": 1,
+            "started_at": "2026-12-29T12:00:00+08:00",
+            "meters": 50,
+            "duration_s": 18,
+            "avg_watts": 180,
+            "avg_hr": 140,
+            "max_hr": 145,
+            "calories": 5,
+            "fault_mask": 0,
+            "faults": "OK",
+        },
+        "strokes": strokes,
+    }
+    (root_dir / raw_name).write_text(json.dumps(raw_payload, ensure_ascii=False), encoding="utf-8")
+
+    queue_file = root_dir / "agy_queue.json"
+    queue_file.write_text(
+        json.dumps(
+            {
+                "updated_at": "2026-12-29T12:12:00+08:00",
+                "items": [
+                    {
+                        "filename": raw_name,
+                        "session_id": "",
+                        "queued_at": "2026-12-29T12:12:00+08:00",
+                        "status": "pending",
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    common = ["--root-dir", str(root_dir), "--reports-dir", str(reports_dir), "--briefs-dir", str(briefs_dir)]
+    assert aq.main(common + ["list"]) == 0
+    assert aq.main(common + ["extract"]) == 0
+
+    rep_files = list(reports_dir.glob("report_*.json"))
+    brief_files = list(briefs_dir.glob("ai_brief_*.json"))
+    assert len(rep_files) == 1
+    assert len(brief_files) == 1
+    brief_obj = json.loads(brief_files[0].read_text(encoding="utf-8"))
+    assert brief_obj["schema_version"] == "pf550_ai_brief_v1"
+
+    # sync before AI review keeps item pending
+    assert aq.main(common + ["sync"]) == 0
+    q_after_quant = json.loads(queue_file.read_text(encoding="utf-8"))
+    assert q_after_quant["items"][0]["status"] == "pending"
+    assert q_after_quant["items"][0]["session_id"] == "20261229_B030_S001"
+
+    # Inject AI review and confirm sync flips item to done with completed_at
+    rep_obj = json.loads(rep_files[0].read_text(encoding="utf-8"))
+    rep_obj["ai_coach_editions"] = {"standard": {"engine": "AGY Coach", "headline": "测试完成"}}
+    rep_files[0].write_text(json.dumps(rep_obj, ensure_ascii=False), encoding="utf-8")
+
+    assert aq.main(common + ["sync"]) == 0
+    q_after_ai = json.loads(queue_file.read_text(encoding="utf-8"))
+    assert q_after_ai["items"][0]["status"] == "done"
+    assert q_after_ai["items"][0].get("completed_at")
+
+    # Missing directory with --quiet exits 0 cleanly
+    assert aq.main(["--root-dir", str(tmp_path / "does_not_exist"), "sync", "--quiet"]) == 0
+
+
+def test_dev_ps1_agy_queue_and_docs_sync():
+    repo = Path(__file__).resolve().parent.parent
+    dev_ps1 = (repo / "tools" / "dev.ps1").read_text(encoding="utf-8")
+    assert '"agy-queue"' in dev_ps1
+    assert "function Invoke-AgyQueue" in dev_ps1
+    assert "agy_queue.py" in dev_ps1
+    assert "sync --quiet" in dev_ps1
+
+    for doc_name in ("USER_MANUAL.md", "README.md", "tools/README.md"):
+        text = (repo / doc_name).read_text(encoding="utf-8")
+        assert "agy-queue" in text, f"{doc_name} missing agy-queue"
+
+
+def test_firmware_shell_cfg_set_and_ble_cli_ops():
+    repo = Path(__file__).resolve().parent.parent
+    main_c = (repo / "src" / "main.c").read_text(encoding="utf-8")
+    pull_py = (repo / "tools" / "pull_board.py").read_text(encoding="utf-8")
+    dev_ps1 = (repo / "tools" / "dev.ps1").read_text(encoding="utf-8")
+
+    # USB shell pf stat uses dual_adv_is_id_enabled & prints rower name; pf cfg supports set
+    assert "pf cfg set <key> <val>" in main_c
+    assert 'strcasecmp(argv[1], "set") == 0' in main_c
+    assert "rower_central_get_last_name(rname, sizeof(rname));" in main_c
+    assert main_c.count("dual_adv_is_id_enabled(BLE_ID_PF550)") >= 2
+
+    # pull_board.py BLE ops flags
+    for flag in ("--cfg", "--cfg-set", "--cfg-reset", "--scan", "--no-pull"):
+        assert f'"{flag}"' in pull_py, flag
+    assert 'ble_json("CFG reset"' in pull_py
+    assert 'ble_json(f"SCAN {pat}"' in pull_py
+
+    # dev.ps1 forwards BLE ops flags
+    for param in ("$Sys", "$Flush", "$Cfg", "$CfgSet", "$CfgReset", "$ScanPattern", "$NoPull"):
+        assert param in dev_ps1, param
+
+
+def test_web_sys_dis_formatting_and_coach_search_markdown():
+    import re
+
+    repo = Path(__file__).resolve().parent.parent
+    sync_html = (repo / "tools" / "pf550_sync.html").read_text(encoding="utf-8")
+    dev_js = (repo / "tools" / "studio" / "device_sync.js").read_text(encoding="utf-8")
+    studio_html = (repo / "tools" / "pf550_studio.html").read_text(encoding="utf-8")
+    coach_js = (repo / "tools" / "studio" / "coach_view.js").read_text(encoding="utf-8")
+
+    # Both SYS grids color-code DIS state and escape rw.name
+    for name, src in (("pf550_sync.html", sync_html), ("device_sync.js", dev_js)):
+        assert "function fmtBleState(" in src, name
+        assert "DIS(禁)" in src, name
+        assert "escHtmlStr(rw.name)" in src, name
+
+    # Studio Coach search bar, Markdown export button, and cache-busted JS query strings
+    assert 'id="inpCoachSearch"' in studio_html
+    assert 'id="btnExportMarkdown"' in studio_html
+    for js_file in ("store.js", "curve_lab.js", "coach_view.js", "device_sync.js"):
+        assert re.search(rf'src="studio/{re.escape(js_file)}\?v=[^"]+"', studio_html), js_file
+
+    assert "searchQuery:" in coach_js
+    assert "function buildReportMarkdown(r)" in coach_js
+    assert "pf550_coach_" in coach_js
+
+
+def test_doctor_cli_json_and_secret_safety():
+    import json
+    import subprocess
+
+    repo = Path(__file__).resolve().parent.parent
+    py = repo / "tools" / ".venv" / "Scripts" / "python.exe"
+    proc = subprocess.run(
+        [str(py), str(repo / "tools" / "doctor.py"), "--json"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    payload = json.loads(proc.stdout)
+    assert "summary" in payload and "checks" in payload
+    cats = {c["category"] for c in payload["checks"]}
+    for expected in ("git", "toolchain", "uf2", "venv", "secrets", "drive", "clasp"):
+        assert expected in cats, expected
+
+    # Ensure no secret API key values leak into doctor output
+    sec_file = repo / "tools" / ".secrets.local.json"
+    if sec_file.is_file():
+        sec_obj = json.loads(sec_file.read_text(encoding="utf-8-sig"))
+        for k in ("intervals", "garmin"):
+            val = (sec_obj.get(k) or {}).get("api_key") if isinstance(sec_obj.get(k), dict) else None
+            if val and len(str(val)) >= 8:
+                assert str(val) not in proc.stdout, f"secret leaked for {k}"
+
+    dev_ps1 = (repo / "tools" / "dev.ps1").read_text(encoding="utf-8")
+    assert '"doctor"' in dev_ps1
+    assert "function Invoke-Doctor" in dev_ps1
+
+
+def test_lab_keyboard_quickjump_png_and_gas_coach_parity():
+    import re
+
+    repo = Path(__file__).resolve().parent.parent
+    studio_html = (repo / "tools" / "pf550_studio.html").read_text(encoding="utf-8")
+    lab_js = (repo / "tools" / "studio" / "curve_lab.js").read_text(encoding="utf-8")
+    gas_html = (repo / "tools" / "gas_coach_ui.html").read_text(encoding="utf-8")
+
+    # Studio Lab quick-jump, PNG export, keyboard shortcuts, and cache-busted JS query strings
+    for el_id in ("btnLabJumpPeak", "btnLabJumpDip", "btnLabJumpIdeal", "btnLabExportPng"):
+        assert f'id="{el_id}"' in studio_html, el_id
+        assert el_id in lab_js, el_id
+    for key_tok in ("ArrowLeft", "ArrowRight", "Home", "End", "keydown"):
+        assert key_tok in lab_js, key_tok
+    for js_file in ("store.js", "curve_lab.js", "coach_view.js", "device_sync.js"):
+        assert re.search(rf'src="studio/{re.escape(js_file)}\?v=[^"]+"', studio_html), js_file
+
+    # GAS Private Coach search, pending-only raw log filter, and Markdown export
+    for tok in ("inpGasSearch", "chkRawPendingOnly", "btnGasExportMd", "function buildGasReportMarkdown("):
+        assert tok in gas_html, tok
+
+
+def test_rowing_analyzer_batch_extract_only_missing_and_dev_ps1(tmp_path):
+    import importlib.util
+    import json
+
+    repo = Path(__file__).resolve().parent.parent
+    spec = importlib.util.spec_from_file_location("rowing_analyzer", repo / "tools" / "rowing_analyzer.py")
+    ra = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ra)
+
+    src_dir = tmp_path / "raw"
+    out_dir = tmp_path / "reports"
+    briefs_dir = tmp_path / "briefs"
+    src_dir.mkdir()
+
+    strokes = [
+        {
+            "id": i,
+            "capturedAt": f"10:00:{i * 3:02d}",
+            "t0": i * 3000,
+            "rawPts": [0, 30, 75, 115, 130, 110, 80, 45, 15, 0],
+            "pm5Pts": [0, 67, 169, 259, 292, 247, 180, 101, 34, 0],
+            "meta": {"meters": i * 10, "spm": 22, "watts": 175, "pace": 126, "drag": 115, "hr": 138},
+        }
+        for i in range(1, 6)
+    ]
+    raw_file = src_dir / "pf550_ble_B040_S002_20261229_100000.json"
+    raw_file.write_text(
+        json.dumps(
+            {
+                "exportedAt": "2026-12-29T02:10:00Z",
+                "board_session": {
+                    "boot_seq": 40,
+                    "session_id": 2,
+                    "started_at": "2026-12-29T10:00:00+08:00",
+                    "meters": 50,
+                    "duration_s": 18,
+                    "avg_watts": 175,
+                    "avg_hr": 138,
+                    "max_hr": 142,
+                    "calories": 5,
+                    "fault_mask": 0,
+                    "faults": "OK",
+                },
+                "strokes": strokes,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    # First run extracts 1 report + 1 brief
+    r1 = ra.batch_extract_dir(src_dir, out_dir, briefs_dir=briefs_dir, only_missing=True)
+    assert r1["scanned"] == 1 and r1["extracted"] == 1 and r1["skipped"] == 0 and r1["failed"] == 0
+    rep_path = out_dir / "report_20261229_B040_S002.json"
+    assert rep_path.is_file()
+    assert (briefs_dir / "ai_brief_20261229_B040_S002.json").is_file()
+    assert (out_dir / "reports_index.json").is_file()
+
+    # Second run skips existing report
+    r2 = ra.batch_extract_dir(src_dir, out_dir, briefs_dir=briefs_dir, only_missing=True)
+    assert r2["extracted"] == 0 and r2["skipped"] == 1
+
+    # Force re-extract preserves existing AI editions
+    rep_obj = json.loads(rep_path.read_text(encoding="utf-8"))
+    rep_obj["ai_coach_editions"] = {"standard": {"engine": "AGY Coach", "headline": "保留测试"}}
+    rep_path.write_text(json.dumps(rep_obj, ensure_ascii=False), encoding="utf-8")
+    r3 = ra.batch_extract_dir(src_dir, out_dir, briefs_dir=briefs_dir, only_missing=False)
+    assert r3["extracted"] == 1
+    rep_after = json.loads(rep_path.read_text(encoding="utf-8"))
+    assert rep_after["ai_coach_editions"]["standard"]["headline"] == "保留测试"
+
+    dev_ps1 = (repo / "tools" / "dev.ps1").read_text(encoding="utf-8")
+    assert '"sync-raw"' in dev_ps1
+    assert "function Invoke-SyncRaw" in dev_ps1
+
+
+def test_pages_sync_peak_jump_swipe_and_gas_meta_prune():
+    repo = Path(__file__).resolve().parent.parent
+    sync_html = (repo / "tools" / "pf550_sync.html").read_text(encoding="utf-8")
+    gas_gs = (repo / "tools" / "gas_wellness_sync.gs").read_text(encoding="utf-8")
+
+    for tok in ("btnPeakStroke", "touchstart", "touchend", "ArrowLeft", "ArrowRight"):
+        assert tok in sync_html, tok
+    assert "const liveIds = {};" in gas_gs
+    assert "delete metaCache[cid];" in gas_gs
+
+
+def test_ble_verify_fourth_identity_sync_and_dev_ps1():
+    repo = Path(__file__).resolve().parent.parent
+    bv = (repo / "tools" / "ble_verify.py").read_text(encoding="utf-8")
+    dev_ps1 = (repo / "tools" / "dev.ps1").read_text(encoding="utf-8")
+
+    for tok in ("NAME_SYNC", "UUID_SYNC_SVC", "UUID_SYNC_RX", "UUID_SYNC_TX", "async def check_sync_protocol(", '"sync"'):
+        assert tok in bv, tok
+    assert 'elif key == "sync":' in bv
+    assert "leaked business svcs into PF550-Sync" in bv
+    assert '[ValidateSet("all", "pf550", "pm5", "ftms", "sync")]' in dev_ps1
+
+
+def test_gas_upload_bridge_and_studio_session_cmd_copy():
+    repo = Path(__file__).resolve().parent.parent
+    up_gs = (repo / "tools" / "gas_log_upload.gs").read_text(encoding="utf-8")
+    studio_html = (repo / "tools" / "pf550_studio.html").read_text(encoding="utf-8")
+    coach_js = (repo / "tools" / "studio" / "coach_view.js").read_text(encoding="utf-8")
+
+    assert "Array.isArray(req)" in up_gs
+    assert "overwritten: overwritten" in up_gs
+    assert "updated_at:" in up_gs
+    assert "getFiles()" not in up_gs  # strictly write-only
+
+    assert 'id="btnCopySessionBriefCmd"' in studio_html
+    assert "btnCopySessionBriefCmd" in coach_js
+    assert "ai-brief -ReportId" in coach_js
+    assert "ai-merge -ReportId" in coach_js
+
+
+def test_firmware_shell_pf_scan_and_coach_keyboard_nav():
+    repo = Path(__file__).resolve().parent.parent
+    main_c = (repo / "src" / "main.c").read_text(encoding="utf-8")
+    coach_js = (repo / "tools" / "studio" / "coach_view.js").read_text(encoding="utf-8")
+
+    assert "static int cmd_pf_scan(" in main_c
+    assert 'SHELL_CMD(scan,' in main_c
+    assert "rower_central_scan_probe(pat, 4000u," in main_c
+
+    for tok in ("keydown", "ArrowUp", "ArrowDown", "setPreferredEdition('standard')", "setPreferredEdition('strict')"):
+        assert tok in coach_js, tok
+
+
+def test_multisport_sync_recent_idempotent_and_dev_ps1(tmp_path, monkeypatch):
+    import importlib.util
+    import json
+
+    repo = Path(__file__).resolve().parent.parent
+    spec = importlib.util.spec_from_file_location("multisport_analyzer", repo / "tools" / "multisport_analyzer.py")
+    ms = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ms)
+
+    fetch_calls = []
+
+    def fake_list(_sec, sport_filter="all", days=14, source="auto"):
+        return [
+            {"id": "r_skip", "sport": "rowing", "source": "intervals", "date": "2026-12-29"},
+            {"id": "i999001", "sport": "cycling", "source": "intervals", "date": "2026-12-29"},
+        ]
+
+    def fake_fetch(_sec, aid):
+        fetch_calls.append(aid)
+        return {
+            "source": "intervals",
+            "activity_id": aid,
+            "sport": "cycling",
+            "name": "Test Ride",
+            "date": "2026-12-29",
+            "start_date_local": "2026-12-29T08:00:00",
+            "distance_m": 25000,
+            "moving_time_s": 3600,
+            "elapsed_time_s": 3600,
+            "avg_watts": 190,
+            "weighted_avg_watts": 200,
+            "avg_hr": 140,
+            "max_hr": 162,
+            "streams": {},
+            "laps": [],
+        }
+
+    monkeypatch.setattr(ms, "list_recent_activities", fake_list)
+    monkeypatch.setattr(ms, "fetch_intervals_activity_bundle", fake_fetch)
+    monkeypatch.setattr(ms, "enrich_intervals_with_garmin", lambda b, _s: b)
+
+    out_dir = tmp_path / "reports"
+    briefs_dir = tmp_path / "briefs"
+    r1 = ms.sync_recent_activities({}, sport_filter="all", out_dir=out_dir, briefs_dir=briefs_dir, only_missing=True)
+    assert r1["listed"] == 1 and r1["extracted"] == 1 and r1["skipped"] == 0 and r1["failed"] == 0
+    assert fetch_calls == ["i999001"]
+    assert len(list(out_dir.glob("report_*.json"))) == 1
+    assert len(list(briefs_dir.glob("ai_brief_*.json"))) == 1
+
+    # Second run skips already-archived activity without re-fetching from API
+    r2 = ms.sync_recent_activities({}, sport_filter="all", out_dir=out_dir, briefs_dir=briefs_dir, only_missing=True)
+    assert r2["extracted"] == 0 and r2["skipped"] == 1
+    assert fetch_calls == ["i999001"]
+
+    dev_ps1 = (repo / "tools" / "dev.ps1").read_text(encoding="utf-8")
+    assert '"sport-sync"' in dev_ps1
+    assert "function Invoke-SportSync" in dev_ps1
+
+
+def test_coach_brief_validate_schema_and_budget():
+    import importlib.util
+
+    repo = Path(__file__).resolve().parent.parent
+    spec = importlib.util.spec_from_file_location("coach_brief", repo / "tools" / "coach_brief.py")
+    cb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cb)
+
+    good = {
+        "schema_version": "pf550_ai_brief_v1",
+        "session": {"session_id": "20261229_B040_S001", "sport": "rowing"},
+        "summary": {"distance_m": 5000},
+    }
+    assert cb.validate_ai_brief(good) == []
+
+    bad_sess = dict(good, session={"sport": "rowing"})
+    assert any("session.session_id" in e for e in cb.validate_ai_brief(bad_sess))
+
+    bad_schema = dict(good, schema_version="wrong")
+    assert any("schema_version" in e for e in cb.validate_ai_brief(bad_schema))
+
+    leaked = dict(good, stroke_series=[1, 2, 3])
+    assert any("stroke_series" in e for e in cb.validate_ai_brief(leaked))
+
+    leaked_nested = dict(good, summary={"distance_m": 5000, "time_series": [1, 2]})
+    assert any("time_series" in e for e in cb.validate_ai_brief(leaked_nested))
+
+    oversized = dict(good, summary={"pad": "x" * 200})
+    assert any("byte budget" in e for e in cb.validate_ai_brief(oversized, max_bytes=128))
+
+    cb_src = (repo / "tools" / "coach_brief.py").read_text(encoding="utf-8")
+    assert '"--check"' in cb_src
+
+
+def test_dev_ps1_daily_sync_and_studio_unreviewed_filter():
+    repo = Path(__file__).resolve().parent.parent
+    dev_ps1 = (repo / "tools" / "dev.ps1").read_text(encoding="utf-8")
+    studio_html = (repo / "tools" / "pf550_studio.html").read_text(encoding="utf-8")
+    coach_js = (repo / "tools" / "studio" / "coach_view.js").read_text(encoding="utf-8")
+
+    assert '"daily-sync"' in dev_ps1
+    assert "function Invoke-DailySync" in dev_ps1
+    assert 'id="chkCoachUnreviewedOnly"' in studio_html
+    assert "unreviewedOnly:" in coach_js
+    assert "chkCoachUnreviewedOnly" in coach_js
+
+
+def test_studio_trends_csv_and_gas_coach_keyboard_unreviewed():
+    repo = Path(__file__).resolve().parent.parent
+    studio_html = (repo / "tools" / "pf550_studio.html").read_text(encoding="utf-8")
+    coach_js = (repo / "tools" / "studio" / "coach_view.js").read_text(encoding="utf-8")
+    gas_html = (repo / "tools" / "gas_coach_ui.html").read_text(encoding="utf-8")
+
+    assert 'id="btnExportTrendsCsv"' in studio_html
+    assert "function buildTrendsCsv(list)" in coach_js
+    assert "pf550_trends_" in coach_js
+
+    for tok in ("chkGasUnreviewedOnly", "unreviewedOnly:", "keydown", "ArrowUp", "ArrowDown"):
+        assert tok in gas_html, tok
+
+
+def test_serial_monitor_list_ports_and_multi_cmd():
+    import subprocess
+
+    repo = Path(__file__).resolve().parent.parent
+    py = repo / "tools" / ".venv" / "Scripts" / "python.exe"
+    proc = subprocess.run(
+        [str(py), str(repo / "tools" / "serial_monitor.py"), "--list-ports"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    assert "[monitor]" in proc.stdout
+
+    sm_src = (repo / "tools" / "serial_monitor.py").read_text(encoding="utf-8")
+    assert 'split(";")' in sm_src
+    assert '"--list-ports"' in sm_src
+
+
+def test_lab_dataset_stats_banner_and_doctor_strict():
+    repo = Path(__file__).resolve().parent.parent
+    studio_html = (repo / "tools" / "pf550_studio.html").read_text(encoding="utf-8")
+    lab_js = (repo / "tools" / "studio" / "curve_lab.js").read_text(encoding="utf-8")
+    doc_py = (repo / "tools" / "doctor.py").read_text(encoding="utf-8")
+    dev_ps1 = (repo / "tools" / "dev.ps1").read_text(encoding="utf-8")
+
+    assert studio_html.count('id="labDatasetStats"') == 1
+    assert "function renderDatasetStats()" in lab_js
+    assert "renderDatasetStats();" in lab_js
+    assert '"--strict"' in doc_py
+    assert '"reports_index"' in doc_py
+    assert "[switch]$Strict" in dev_ps1
+
+
+def test_repo_no_conflict_markers_in_src_and_tools():
+    repo = Path(__file__).resolve().parent.parent
+    candidates = []
+    for pat in ("src/*.c", "src/*.h", "tools/*.py", "tools/*.gs", "tools/*.html", "tools/studio/*.js"):
+        candidates.extend(repo.glob(pat))
+    assert len(candidates) >= 20
+    markers = ("<" * 7 + " ", ">" * 7 + " ")
+    bad = []
+    for p in candidates:
+        for idx, ln in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
+            for marker in markers:
+                if ln.startswith(marker):
+                    bad.append(f"{p.relative_to(repo)}:{idx}: {marker.strip()}")
+    assert not bad, f"Merge conflict markers found: {bad}"
+
+
+def test_sync_wellness_offline_status_and_dev_ps1(tmp_path):
+    import json
+    import subprocess
+
+    repo = Path(__file__).resolve().parent.parent
+    ctx_path = tmp_path / "wellness_context.json"
+    ctx_path.write_text(
+        json.dumps(
+            {
+                "synced_at": "2026-12-29T12:00:00+08:00",
+                "current_readiness": {
+                    "ctl": 52.3,
+                    "atl": 58.1,
+                    "tsb": -5.8,
+                    "latest_rhr": 54,
+                    "latest_hrv": 51,
+                    "latest_sleep_h": 7.4,
+                    "latest_body_battery_low": 22,
+                    "latest_body_battery_high": 82,
+                    "avg_steps_7d": 8500,
+                    "fatigue_alerts": ["ATL slightly elevated"],
+                },
+                "recent_activities": [
+                    {"date": "2026-12-29", "sport": "rowing", "name": "5000m UT2", "distance_m": 5000, "load": 42}
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    py = repo / "tools" / ".venv" / "Scripts" / "python.exe"
+    proc = subprocess.run(
+        [str(py), str(repo / "tools" / "sync_wellness.py"), "--status", "--out", str(ctx_path)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    assert "CTL=52.3" in proc.stdout
+    assert "TSB=-5.8" in proc.stdout
+    assert "ATL slightly elevated" in proc.stdout
+
+    dev_ps1 = (repo / "tools" / "dev.ps1").read_text(encoding="utf-8")
+    assert "[switch]$Status" in dev_ps1
+    assert '"--status"' in dev_ps1
+
+
+def test_pages_sync_copy_log_button():
+    repo = Path(__file__).resolve().parent.parent
+    sync_html = (repo / "tools" / "pf550_sync.html").read_text(encoding="utf-8")
+    assert 'id="btnCopyLog"' in sync_html
+    assert "btnCopyLog" in sync_html
+    assert "已复制传输日志" in sync_html
+
+
+def test_studio_serial_quick_cmds_ver_cfg_scan():
+    repo = Path(__file__).resolve().parent.parent
+    studio_html = (repo / "tools" / "pf550_studio.html").read_text(encoding="utf-8")
+    dev_js = (repo / "tools" / "studio" / "device_sync.js").read_text(encoding="utf-8")
+    for btn_id, cmd in (("btnCmdVer", "pf ver"), ("btnCmdCfg", "pf cfg"), ("btnCmdScan", "pf scan")):
+        assert f'id="{btn_id}"' in studio_html, btn_id
+        assert f"sendSerialCmd('{cmd}')" in dev_js, cmd
+
+
+def test_gas_coach_trends_csv_export():
+    repo = Path(__file__).resolve().parent.parent
+    gas_html = (repo / "tools" / "gas_coach_ui.html").read_text(encoding="utf-8")
+    assert 'id="btnGasExportTrendsCsv"' in gas_html
+    assert "function buildGasTrendsCsv(" in gas_html
+    assert "pf550_trends_" in gas_html
+
+
+def test_studio_shortcut_help_modal():
+    repo = Path(__file__).resolve().parent.parent
+    studio_html = (repo / "tools" / "pf550_studio.html").read_text(encoding="utf-8")
+    store_js = (repo / "tools" / "studio" / "store.js").read_text(encoding="utf-8")
+    assert 'id="btnShortcutHelp"' in studio_html
+    assert 'id="shortcutHelpModal"' in studio_html
+    assert "ev.key === '?'" in store_js
+    assert "ev.key === 'Escape'" in store_js
+
+
+def test_init_wellness_history_offline_summary(tmp_path):
+    import json
+    import subprocess
+
+    repo = Path(__file__).resolve().parent.parent
+    bp = tmp_path / "wellness_baseline.json"
+    bp.write_text(
+        json.dumps(
+            {
+                "generated_at": "2026-12-29T12:00:00+08:00",
+                "span": {"start": "2020-05-21", "end": "2026-12-29"},
+                "windows": {
+                    "d30": {
+                        "total_hours": 29.5,
+                        "activities_count": 97,
+                        "rhr": {"median": 55},
+                        "hrv": {"median": 50},
+                        "sleep_h": {"mean": 7.1},
+                        "body_battery_high_avg": 78,
+                        "steps": {"mean": 8100},
+                        "ctl": {"max": 58.9},
+                    },
+                    "d90": {"total_hours": 92.2, "activities_count": 210},
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    py = repo / "tools" / ".venv" / "Scripts" / "python.exe"
+    proc = subprocess.run(
+        [str(py), str(repo / "tools" / "init_wellness_history.py"), "--summary", "--baseline-out", str(bp)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    assert "d30" in proc.stdout and "29.5" in proc.stdout
+    assert "d90" in proc.stdout and "92.2" in proc.stdout
+
+
+def test_wellness_init_summary_real_schema_and_dev_ps1(tmp_path):
+    import json
+    import subprocess
+
+    repo = Path(__file__).resolve().parent.parent
+    bp = tmp_path / "wellness_baseline.json"
+    bp.write_text(
+        json.dumps(
+            {
+                "generated_at": "2026-12-29T11:46:32",
+                "span": {
+                    "first_date": "2020-05-21",
+                    "last_date": "2026-12-29",
+                    "total_wellness_days": 2414,
+                    "total_activities": 2036,
+                },
+                "windows": {
+                    "d30": {
+                        "total_hours": 29.5,
+                        "activities_count": 97,
+                        "rhr": {"median": 55},
+                        "hrv": {"median": 51.5},
+                        "sleep_h": {"avg": 7.29},
+                        "steps": {"avg": 7762},
+                        "ctl": {"peak": 51.6},
+                        "body_battery_high_avg": 78.6,
+                        "weight_kg": {"first": 87.8, "latest": 87.4},
+                    }
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    py = repo / "tools" / ".venv" / "Scripts" / "python.exe"
+    proc = subprocess.run(
+        [str(py), str(repo / "tools" / "init_wellness_history.py"), "--summary", "--baseline-out", str(bp)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    for expected in ("2020-05-21 .. 2026-12-29", "7.29", "7762", "51.6", "87.8->87.4"):
+        assert expected in proc.stdout, expected
+
+    dev_ps1 = (repo / "tools" / "dev.ps1").read_text(encoding="utf-8")
+    assert "[switch]$Summary" in dev_ps1
+    assert '"--summary"' in dev_ps1
+
+
+def test_studio_serial_log_stat_list_buttons():
+    repo = Path(__file__).resolve().parent.parent
+    studio_html = (repo / "tools" / "pf550_studio.html").read_text(encoding="utf-8")
+    dev_js = (repo / "tools" / "studio" / "device_sync.js").read_text(encoding="utf-8")
+    for btn_id, cmd in (("btnCmdLogStat", "pf log stat"), ("btnCmdLogList", "pf log list")):
+        assert f'id="{btn_id}"' in studio_html, btn_id
+        assert f"sendSerialCmd('{cmd}')" in dev_js, cmd
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 

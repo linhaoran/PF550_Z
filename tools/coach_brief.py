@@ -514,6 +514,45 @@ def build_ai_brief(
     return brief
 
 
+_FORBIDDEN_RAW_KEYS = (
+    "stroke_series",
+    "raw_pts",
+    "pm5_pts",
+    "valleys",
+    "time_series",
+    "samples",
+)
+
+
+def validate_ai_brief(brief: dict[str, Any], max_bytes: int = 24576) -> list[str]:
+    """Validate compact AI brief schema, absence of raw arrays, and byte budget."""
+    issues: list[str] = []
+    if not isinstance(brief, dict):
+        return ["brief must be a JSON object"]
+    if brief.get("schema_version") != "pf550_ai_brief_v1":
+        issues.append(f"unexpected schema_version: {brief.get('schema_version')!r}")
+    sess = brief.get("session")
+    if not isinstance(sess, dict):
+        issues.append("missing required object: session")
+    else:
+        for req in ("session_id", "sport"):
+            if not sess.get(req):
+                issues.append(f"missing required key: session.{req}")
+    if not brief.get("summary"):
+        issues.append("missing required key: summary")
+    for bad in _FORBIDDEN_RAW_KEYS:
+        if bad in brief:
+            issues.append(f"forbidden raw array key at top level: {bad}")
+        for sub_name in ("summary", "biomechanics"):
+            sub = brief.get(sub_name)
+            if isinstance(sub, dict) and bad in sub:
+                issues.append(f"forbidden raw array key in {sub_name}: {bad}")
+    size_bytes = len(json.dumps(brief, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    if size_bytes > max_bytes:
+        issues.append(f"brief exceeds byte budget: {size_bytes} > {max_bytes}")
+    return issues
+
+
 def write_ai_brief_for_report(
     report: dict[str, Any],
     out_path: Path | None = None,
@@ -654,6 +693,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Copy generated JSON to clipboard (UTF-8 safe on Windows)",
     )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Validate generated brief schema, absence of raw arrays, and byte budget",
+    )
     args = parser.parse_args(argv)
 
     report_path = _resolve_report_path(args.report, args.session_id, args.sport)
@@ -729,6 +773,13 @@ def main(argv: list[str] | None = None) -> int:
         f"      Total raw     : {raw_bytes / 1024:.1f} KB -> {brief_bytes / 1024:.1f} KB "
         f"({reduction_pct:.1f}% reduction)"
     )
+    if args.check:
+        issues = validate_ai_brief(brief)
+        if issues:
+            for msg in issues:
+                print(f"[ERR] Brief validation: {msg}", file=sys.stderr)
+            return 2
+        print(f"[OK]  Brief schema/budget check passed ({brief_bytes} B <= 24576 B)")
     return 0
 
 
