@@ -166,7 +166,7 @@ BUILD_ASSERT(sizeof(struct fl_sess_hdr) == 64u, "fl_sess_hdr must remain 64B");
   "proto": 2,
   "mtu": 200,
   "sync_state": "CONNECTED",
-  "caps": ["time","sys","flush","wake","cfg","led","dump_range","reboot","uf2"]
+  "caps": ["time","sys","flush","wake","cfg","led","dump_range","reboot","scan"]
 }
 ```
 
@@ -202,7 +202,7 @@ BUILD_ASSERT(sizeof(struct fl_sess_hdr) == 64u, "fl_sess_hdr must remain 64B");
   "up_s": 4820,
   "epoch": 1766912400,
   "tz": 32,
-  "rower": {"state": "SUBSCRIBED", "live": false, "bat": 86, "hr": 0, "rx": 14280, "drop_r": 0, "drop_a": 0, "scan_r": 12, "grace": false, "standby": false, "idle_s": 142, "timeout_s": 900},
+  "rower": {"state": "SUBSCRIBED", "name": "PF-R550-0200011", "live": false, "bat": 86, "hr": 0, "rx": 14280, "drop_r": 0, "drop_a": 0, "scan_r": 12, "grace": false, "standby": false, "idle_s": 142, "timeout_s": 900},
   "ble": {"pf550": "ADV", "pf_tx": 14250, "pm5": "ADV", "csafe": 4, "curves": 412, "ftms": "ADV", "ft_tx": 1420, "sync": "CONNECTED", "mtu": 200},
   "ant": {"open": true, "dev": 55000, "ticks": 19280},
   "led": {"mode": "SYNC_CONN", "override": -1, "dim": 0},
@@ -222,19 +222,31 @@ BUILD_ASSERT(sizeof(struct fl_sess_hdr) == 64u, "fl_sess_hdr must remain 64B");
 #### 2. `WAKE`（退出休眠 / 恢复表头扫描）
 - 通过 `main.c` 注册的回调钩子清除 `idle_standby`、刷新 `last_activity_ms` 并调用 `rower_central_exit_idle_sleep()`，返回 `{"ok":true}`。
 
-#### 3. `CFG`（运行参数热修改 + 永不丢失的 A 区持久化）
-受控参数白名单：
+#### 3. `CFG`（运行参数 + 上行/下行信号设置热修改与 A 区持久化）
+受控参数白名单（支持 `CFG reset` 一键恢复出厂默认，保留 B 区历史训练日志）：
 
 | Key | 类型与合法范围 | 默认值 | 说明 |
 | :--- | :--- | :---: | :--- |
 | `idle_timeout` | `0` 或 `60..3600` (s) | `900` | 无动作进入待机休眠秒数（`0` = 禁用） |
 | `led_dim` | `0` 正常 / `1` 夜间20%低亮 / `2` 夜间熄灭仅告警闪 | `0` | `status_led.c` 统一缩放 PWM 占空比 |
 | `sync_idle_s` | `30..300` (s) | `60` | Mode 3 停桨后开启 `PF550-Sync` 广播延迟 |
+| `rx_mode` | `0` 通配符 (`*`/`?`) / `1` 指定名称 | `0` | 上行表头匹配模式 |
+| `rx_name` | `1..24` 可打印 ASCII（禁 `"` `\`） | `PF-R550*` | 上行接收蓝牙名或通配符规则（强制排除自身广播名） |
+| `out_mask` | `0..15` (`bit0`=PF550 `bit1`=PM5 `bit2`=FTMS `bit3`=ANT+) | `15` | 下行四路独立开关（不影响 `PF550-Sync`） |
+| `pf550_name` | `1..15` 可打印 ASCII（禁 `"` `\`） | `PF-R550-0200012` | 船道 APP 范式广播名（Legacy AD 上限 15B） |
+| `pm5_name` | `1..24` 可打印 ASCII（禁 `"` `\`，允许空格） | `PM5 430550012 Row` | ErgData 范式广播名（Scan Response） |
+| `ftms_name` | `1..15` 可打印 ASCII（禁 `"` `\`） | `PF550-FTMS-Row` | FTMS 范式广播名（Legacy AD 上限 15B） |
+| `ant_dev_num` | `1..65535` 整数 | `55000` | ANT+ FE-C 数字设备号（Page 81 序列号同步） |
 
 - **持久化防覆盖机制（零新增分区）**：
-  - 修改配置时写入一条标准 A 区事件：`CFG idle_timeout=900 led_dim=1 sync_idle_s=60`（~52 B）并触发异步刷盘。
-  - **换页自动续写保护**：当 `ev_open_page_locked()` 擦除并开启 A 区新页时，若当前配置与出厂默认不同，自动在新页首条补写一条 `CFG ...`（仅占 64 B/页）。这样即使 A 区跑满 7 页循环覆盖，用户配置也**永不丢失**；而执行 `CLEAR events` 可一键恢复出厂默认。
-  - 开机 `flight_log_init()` 顺序扫描 A 区时，顺带提取最后一条 `CFG` 记录恢复参数。
+  - 使用紧凑拆分记录写入 A 区：`CFG idle=%u dim=%u sync=%u ant=%u mask=%u rxm=%u`、`CFG_RX %s`、`CFG_PF %s`、`CFG_PM5 %s`、`CFG_FTMS %s` 与 `CFG_RESET`（每条均 `< FL_EV_MAX_TEXT = 104B`）。
+  - **换页自动续写保护**：当 `ev_open_page_locked()` 擦除并开启 A 区新页时，自动补写非默认的数值 `CFG` 与自定义名称记录。即使 A 区跑满 7 页循环覆盖，用户配置也**永不丢失**；执行 `CLEAR events`、`CFG reset` 或 `pf cfg reset` 可恢复出厂默认。
+  - **硬件防误配兜底**：① `P0.17`（nice!nano v2 左侧相邻 `GND + 017` 焊盘）支持**通电运行中热短接 >=1s**（蓝灯快闪 5 下 + 立即刷盘 `CFG_RESET` + 冷重启）及开机 `250ms` 消抖触发；② `NRF_POWER->GPREGRET2`（index 1，不冲突 UF2 `GPREGRET`）在 15s 内连续异常重启 3 次自动回滚默认配置。
+  - 开机 `flight_log_init()` 顺序扫描 A 区回放全部 `CFG*` 记录恢复参数。
+
+#### 3b. `SCAN [pattern]`（上行表头 4 秒实扫探针）
+- 响应 `cmd_id='N'`，调用 `rower_central_scan_probe(pat, 4000, ...)` 开启 4 秒有界主动扫描（匹配通配符 `*`/`?`，强制排除自身广播名；若当前已连接表头则置顶标注 `connected:true`）。
+- 返回按连接状态与 RSSI 降序去重的候选列表：`{"ok":true,"pattern":"PF-R550*","devices":[{"name":"PF-R550-0200011","rssi":-48,"addr":"AA:BB:CC:DD:EE:FF","connected":false}]}`。
 
 #### 4. `LED` 与 `SIM`
 - `LED <0..10|auto>`：复用 `status_led_set_override()`，返回 `{"ok":true,"override":...}`。

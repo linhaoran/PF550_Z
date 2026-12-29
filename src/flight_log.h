@@ -128,15 +128,39 @@ int  flight_log_set_clock(uint32_t unix_s, int8_t tz_qhr);
 int  flight_log_set_clock_from_rower(uint32_t unix_s);
 bool flight_log_get_clock(uint32_t *epoch_out, int8_t *tz_out);
 
-/* ---------- Lightweight Persisted Runtime Config (A-Zone CFG record, zero DTS change) ---------- */
+/* ---------- Lightweight Persisted Runtime Config (A-Zone CFG records, zero DTS change) ---------- */
+#define FL_CFG_RX_MAX_LEN        24u
+#define FL_CFG_PF550_MAX_LEN     15u
+#define FL_CFG_PM5_MAX_LEN       24u
+#define FL_CFG_FTMS_MAX_LEN      15u
+
+#define FL_CFG_RX_MODE_WILDCARD  0u
+#define FL_CFG_RX_MODE_EXACT     1u
+
+#define FL_CFG_OUT_PF550         BIT(0)
+#define FL_CFG_OUT_PM5           BIT(1)
+#define FL_CFG_OUT_FTMS          BIT(2)
+#define FL_CFG_OUT_ANT           BIT(3)
+#define FL_CFG_OUT_ALL           0x0Fu
+
 struct fl_persisted_cfg {
 	uint16_t idle_timeout_s; /* 0 or 60..3600 (default CONFIG_PF550_IDLE_TIMEOUT_SEC) */
 	uint8_t  led_dim;        /* 0=normal, 1=night 20%, 2=night off (alerts only) */
 	uint16_t sync_idle_s;    /* 30..300 (default 60) */
+	uint8_t  rx_mode;        /* 0=wildcard (*,?), 1=exact */
+	char     rx_name[FL_CFG_RX_MAX_LEN + 1];
+	uint8_t  out_enable_mask; /* FL_CFG_OUT_* bitmask (default FL_CFG_OUT_ALL) */
+	char     pf550_name[FL_CFG_PF550_MAX_LEN + 1];
+	char     pm5_name[FL_CFG_PM5_MAX_LEN + 1];
+	char     ftms_name[FL_CFG_FTMS_MAX_LEN + 1];
+	uint16_t ant_dev_num;    /* 1..65535 (default CONFIG_PF550_ANT_DEVICE_NUM) */
 };
 
+void flight_log_cfg_set_defaults(struct fl_persisted_cfg *out);
+bool flight_log_cfg_validate(const struct fl_persisted_cfg *cfg);
 void flight_log_get_cfg(struct fl_persisted_cfg *out);
 int  flight_log_save_cfg(const struct fl_persisted_cfg *cfg);
+int  flight_log_reset_cfg(void);
 
 /* ---------- Binary / JSON Query Helpers for BLE Sync Service v2 (src/ble_sync.c) ---------- */
 struct fl_sync_sess_info {

@@ -15,7 +15,13 @@ static struct k_spinlock conn_lock;
 static bool adv_running[BLE_ID_COUNT];
 static bool adv_enabled;
 static bool sync_adv_enabled;
+static uint8_t out_enable_mask = 0x0Fu;
 static dual_adv_conn_cb_t user_cb;
+
+/* Mutable downstream advertising name buffers (persist across bt_le_ext_adv_set_data) */
+static char adv_name_pf550[16] = CONFIG_PF550_ADV_NAME;
+static char adv_name_pm5[25]   = CONFIG_PM5_ADV_NAME;
+static char adv_name_ftms[16]  = CONFIG_FTMS_ADV_NAME;
 
 static struct k_work_delayable adv_restart_work;
 static struct k_work_delayable sync_adv_restart_work;
@@ -59,51 +65,64 @@ static void periph_param_handler(struct k_work *work)
 static const char *id_adv_name(enum pf550_ble_id id)
 {
 	switch (id) {
-	case BLE_ID_PF550: return CONFIG_PF550_ADV_NAME;
-	case BLE_ID_PM5:   return CONFIG_PM5_ADV_NAME;
-	case BLE_ID_FTMS:  return CONFIG_FTMS_ADV_NAME;
+	case BLE_ID_PF550: return adv_name_pf550;
+	case BLE_ID_PM5:   return adv_name_pm5;
+	case BLE_ID_FTMS:  return adv_name_ftms;
 	case BLE_ID_SYNC:  return CONFIG_PF550_SYNC_ADV_NAME;
 	default:           return "?";
 	}
 }
 
 /*
- * Identity 0: PF-R550-0200012 (Legacy ADV_IND = 31 bytes exact)
- *   Flags (3B) + UUID16 0x1826 (4B) + Service Data 0x16 {26 18 01 10 00} (7B) + Name (17B) = 31B
+ * Identity 0: PF-R550-0200012 (Legacy ADV_IND <= 31 bytes)
+ *   Flags (3B) + UUID16 0x1826 (4B) + Service Data 0x16 {26 18 01 10 00} (7B) + Name (2+N B, max N=15)
  */
 static const uint8_t ftms_rower_svc_data[] = { 0x26, 0x18, 0x01, 0x10, 0x00 };
 
-static const struct bt_data pf550_ad[] = {
+static struct bt_data pf550_ad[] = {
 	BT_DATA_BYTES(BT_DATA_FLAGS, (BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR)),
 	BT_DATA_BYTES(BT_DATA_UUID16_ALL, BT_UUID_16_ENCODE(0x1826)),
 	BT_DATA(BT_DATA_SVC_DATA16, ftms_rower_svc_data, sizeof(ftms_rower_svc_data)),
-	BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_PF550_ADV_NAME, sizeof(CONFIG_PF550_ADV_NAME) - 1),
+	{ .type = BT_DATA_NAME_COMPLETE, .data_len = 0, .data = (const uint8_t *)adv_name_pf550 },
 };
 
 /*
  * Identity 1: PM5 430550012 Row
  *   AD: Flags (3B) + Concept2 Discovery 128-bit UUID ce060000-... (18B) = 21B
- *   SD: Complete Local Name "PM5 430550012 Row" (19B)
+ *   SD: Complete Local Name (2+N B, max N=24)
  */
 static const struct bt_data pm5_ad[] = {
 	BT_DATA_BYTES(BT_DATA_FLAGS, (BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR)),
 	BT_DATA_BYTES(BT_DATA_UUID128_ALL, C2_UUID_VAL(0x0000)),
 };
 
-static const struct bt_data pm5_sd[] = {
-	BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_PM5_ADV_NAME, sizeof(CONFIG_PM5_ADV_NAME) - 1),
+static struct bt_data pm5_sd[] = {
+	{ .type = BT_DATA_NAME_COMPLETE, .data_len = 0, .data = (const uint8_t *)adv_name_pm5 },
 };
 
 /*
  * Identity 2: PF550-FTMS-Row (Standard Bluetooth SIG FTMS Rower for MyWhoosh / EXR / Kinomap)
- *   AD: Flags (3B) + UUID16 0x1826 (4B) + Service Data 0x16 {26 18 01 10 00} (7B) + Name (16B) = 30B
+ *   AD: Flags (3B) + UUID16 0x1826 (4B) + Service Data 0x16 {26 18 01 10 00} (7B) + Name (2+N B, max N=15)
  */
-static const struct bt_data ftms_ad[] = {
+static struct bt_data ftms_ad[] = {
 	BT_DATA_BYTES(BT_DATA_FLAGS, (BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR)),
 	BT_DATA_BYTES(BT_DATA_UUID16_ALL, BT_UUID_16_ENCODE(0x1826)),
 	BT_DATA(BT_DATA_SVC_DATA16, ftms_rower_svc_data, sizeof(ftms_rower_svc_data)),
-	BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_FTMS_ADV_NAME, sizeof(CONFIG_FTMS_ADV_NAME) - 1),
+	{ .type = BT_DATA_NAME_COMPLETE, .data_len = 0, .data = (const uint8_t *)adv_name_ftms },
 };
+
+static void sync_adv_name_lens(void)
+{
+	size_t n0 = strlen(adv_name_pf550);
+	size_t n1 = strlen(adv_name_pm5);
+	size_t n2 = strlen(adv_name_ftms);
+	pf550_ad[3].data = (const uint8_t *)adv_name_pf550;
+	pf550_ad[3].data_len = (uint8_t)((n0 > 15u) ? 15u : n0);
+	pm5_sd[0].data = (const uint8_t *)adv_name_pm5;
+	pm5_sd[0].data_len = (uint8_t)((n1 > 24u) ? 24u : n1);
+	ftms_ad[3].data = (const uint8_t *)adv_name_ftms;
+	ftms_ad[3].data_len = (uint8_t)((n2 > 15u) ? 15u : n2);
+}
 
 /*
  * Identity 3: PF550-Sync (Idle / Post-Workout BLE Log & COACH Blackbox Sync)
@@ -125,7 +144,9 @@ static void start_adv_for(enum pf550_ble_id id)
 	bool connected = (periph_conns[id] != NULL);
 	k_spin_unlock(&conn_lock, key);
 
-	bool enabled = (id == BLE_ID_SYNC) ? sync_adv_enabled : adv_enabled;
+	bool enabled = (id == BLE_ID_SYNC)
+			       ? sync_adv_enabled
+			       : (adv_enabled && ((out_enable_mask & BIT(id)) != 0u));
 	if (!enabled || !adv_sets[id] || connected || adv_running[id]) {
 		return;
 	}
@@ -387,6 +408,7 @@ int dual_adv_init(dual_adv_conn_cb_t cb)
 			(unsigned)i, id_adv_name((enum pf550_ble_id)i), str);
 	}
 
+	sync_adv_name_lens();
 	err = create_adv_set(BLE_ID_PF550, pf550_ad, ARRAY_SIZE(pf550_ad), NULL, 0);
 	if (err) {
 		return err;
@@ -425,6 +447,59 @@ void dual_adv_set_enabled(bool enable)
 			stop_adv_for((enum pf550_ble_id)i);
 		}
 	}
+}
+
+void dual_adv_apply_radio_cfg(uint8_t out_mask,
+			      const char *pf550_name,
+			      const char *pm5_name,
+			      const char *ftms_name)
+{
+	out_enable_mask = out_mask & 0x0Fu;
+	if (pf550_name && pf550_name[0] != '\0') {
+		strncpy(adv_name_pf550, pf550_name, sizeof(adv_name_pf550) - 1u);
+		adv_name_pf550[sizeof(adv_name_pf550) - 1u] = '\0';
+	}
+	if (pm5_name && pm5_name[0] != '\0') {
+		strncpy(adv_name_pm5, pm5_name, sizeof(adv_name_pm5) - 1u);
+		adv_name_pm5[sizeof(adv_name_pm5) - 1u] = '\0';
+	}
+	if (ftms_name && ftms_name[0] != '\0') {
+		strncpy(adv_name_ftms, ftms_name, sizeof(adv_name_ftms) - 1u);
+		adv_name_ftms[sizeof(adv_name_ftms) - 1u] = '\0';
+	}
+	sync_adv_name_lens();
+
+	for (int i = 0; i < BLE_ID_BIZ_COUNT; i++) {
+		enum pf550_ble_id id = (enum pf550_ble_id)i;
+		if (!adv_sets[id]) {
+			continue;
+		}
+		bool was_running = adv_running[id];
+		if (was_running) {
+			stop_adv_for(id);
+		}
+		int err = 0;
+		if (id == BLE_ID_PF550) {
+			err = bt_le_ext_adv_set_data(adv_sets[id], pf550_ad, ARRAY_SIZE(pf550_ad), NULL, 0);
+		} else if (id == BLE_ID_PM5) {
+#if IS_ENABLED(CONFIG_PF550_ENABLE_PM5)
+			err = bt_le_ext_adv_set_data(adv_sets[id], pm5_ad, ARRAY_SIZE(pm5_ad), pm5_sd, ARRAY_SIZE(pm5_sd));
+#endif
+		} else if (id == BLE_ID_FTMS) {
+			err = bt_le_ext_adv_set_data(adv_sets[id], ftms_ad, ARRAY_SIZE(ftms_ad), NULL, 0);
+		}
+		if (err) {
+			LOG_WRN("Dynamic adv_set_data id=%d err=%d", id, err);
+		}
+		if ((out_enable_mask & BIT(id)) == 0u) {
+			/* Ensure disabled identity is not advertising (keep existing conn clean or disconnect) */
+			stop_adv_for(id);
+		} else if (adv_enabled) {
+			start_adv_for(id);
+		}
+	}
+	LOG_INF("Downstream BLE cfg applied: mask=0x%x PF=\"%s\" PM5=\"%s\" FTMS=\"%s\"",
+		out_enable_mask, adv_name_pf550, adv_name_pm5, adv_name_ftms);
 }
 
 void dual_adv_sync_set_enabled(bool enable)

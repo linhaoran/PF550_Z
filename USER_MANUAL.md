@@ -237,6 +237,7 @@ git commit -m "chore: bump version to vX.Y.Z"
 | `pf sim on\|off\|stop` | 无物理划船机时在桌面开启/关闭模拟划桨，或注入一次全局停机 |
 | `pf timeout <秒>` | 临时调整无拉桨自动休眠时长（默认 `900`，`0` 为禁用） |
 | `pf wake` | 强制退出 `WAIT_OFF` 休眠并恢复扫描 |
+| `pf cfg [reset]` | 查看或一键恢复当前持久化配置（含上行/下行信号名称、开关与休眠/灯效参数；保留 B 区训练记录） |
 | `pf led <0..10\|auto>` | 强制预览指定灯效，或恢复自动状态机 |
 | `pf dump on\|off` | 开关原始 `0x2AD1` 十六进制报文打印 |
 
@@ -256,7 +257,7 @@ git commit -m "chore: bump version to vX.Y.Z"
 
 1. **GitHub Pages 极简蓝牙拉取器（公开 HTTPS，零个人隐私数据）**：
    - 源文件为单页零依赖 [tools/pf550_sync.html](tools/pf550_sync.html)，由 [.github/workflows/pages.yml](.github/workflows/pages.yml) 在合并至 `main` 后约 30 秒自动发布至 `https://linhaoran.github.io/PF550_Z/`（仅部署 `index.html` / `pf550_sync.html`，**不含任何 `coach_reports/` 或空壳教练页**）。
-   - 专注解决「PC 距划船机 >10m 扫不到蓝牙」的痛点，全面支持 **`PF550-Sync` v2 原生 JSON 协议**：连上自动静默校时（`TIME`，在列表和导出 JSON 中写入真实训练日期时间）、**Flash 水位进度条 / DEV-PROD 板识别 / 实时系统与表头电量快照（`SYS`）**、增量同步记忆与「⚡ 一键同步新场次」、**⚡ 立即落盘（`FLUSH`）**、72 B 二进制头 + 缺包区间精准补传（`DUMP <id> start cnt`）、**RPE 主观体感备注写入 JSON**、单次力曲线抽查、A 区事件过滤、折叠「⚙️ 运维与设置」抽屉（`CFG` 休眠/夜间 LED 亮度持久化、`WAKE`、`LED` 找板、`REBOOT`、`BOOT UF2` 免按键进刷机盘）、带二次确认的安全 `CLEAR` 清空、导出逐桨 CSV / 分享，以及配合只写上传桥 [tools/gas_log_upload.gs](tools/gas_log_upload.gs) **一键直传 Google Drive**。
+   - 专注解决「PC 距划船机 >10m 扫不到蓝牙」的痛点，全面支持 **`PF550-Sync` v2 原生 JSON 协议**：连上自动静默校时（`TIME`，在列表和导出 JSON 中写入真实训练日期时间）、**Flash 水位进度条 / DEV-PROD 板识别 / 实时系统与表头电量快照（`SYS`）**、增量同步记忆与「⚡ 一键同步新场次」、**⚡ 立即落盘（`FLUSH`）**、72 B 二进制头 + 缺包区间精准补传（`DUMP <id> start cnt`）、**RPE 主观体感备注写入 JSON**、单次力曲线抽查、A 区事件过滤、折叠「⚙️ 运维与设置」抽屉（`CFG` 休眠/夜间 LED 亮度持久化、**「上行信号设置」**通配符/指定名称匹配与 `SCAN` 实扫选型、**「下行信号设置」**四路独立开关与 BLE 名称/ANT+ 设备号自定义、悬停/聚焦限制提示与违规禁保存、`WAKE`、`LED` 找板、`REBOOT`、`BOOT UF2` 免按键进刷机盘）、带二次确认的安全 `CLEAR` 清空、导出逐桨 CSV / 分享，以及配合只写上传桥 [tools/gas_log_upload.gs](tools/gas_log_upload.gs) **一键直传 Google Drive**。
    - **手机端浏览器要求**：**Android** 直接使用 Chrome / Edge（推荐「添加到主屏幕」）；**iPhone (iOS)** 请使用支持 Web Bluetooth 的 **Bluefy – Web BLE Browser**。
 2. **Google Drive + Apps Script 私人在线 AI 教练（仅自己登录可见，跨设备随时看）**：
    - 由 [tools/gas_wellness_sync.gs](tools/gas_wellness_sync.gs) + [tools/gas_coach_ui.html](tools/gas_coach_ui.html) 组成，部署为 `Who has access: Only myself`，直接读取你的 Google Drive `中转/划船机/coach_reports/` 与 `wellness/`，详见第 7.3 节。
@@ -268,7 +269,7 @@ git commit -m "chore: bump version to vX.Y.Z"
 
 PC 本地 `PF550_Z Studio` 三大功能 Tab 一览：
 - **默认 Tab 1 — `🔬 力曲线实验室`**：实时查看每一桨力曲线与视觉放大镜（`ErgData 1.5:1` / `1:1` / 纵轴放大 / 红蓝差值带 / 峰谷标注 / 分片体检表），支持**横轴同步显示采样点序 + 10% 细粒度进度百分比**（鼠标悬停同步显示精确进度 %），并内置**理想基准曲线（Benchmark）对比**（支持「经典圆拱单峰 / 前驱饱满型 / 有氧稳态型」3 种模板、「按峰值 / 按均力等功」双对齐方式、±5% 理想通道带、理想贴合度定量卡片与「相对理想偏差」辅助图）；顶部快捷栏可直接连串口实时抓包、切换数据集或一键跳转蓝牙拉取。
-- **Tab 2 — `📡 设备与日志采集`**：所有硬件入口收口于此——包含 `PF550-Sync` v2 无线蓝牙工作台（自动 `TIME` 校时、Flash 水位与 DEV/PROD 识别、`SYS` 实时电台/电量快照、`FLUSH` 立即落盘、`CFG` 休眠与夜间灯效持久化、`WAKE`/`LED`/`SIM`(仅DEV)/`REBOOT`/`BOOT UF2`、增量新场次记忆、缺包区间精准补传、RPE 体感备注、逐桨 CSV、A 区事件过滤、二次确认 `CLEAR` 及全局 8 秒倒计时横幅）、USB 串口交互终端（`pf curve on/off`、`pf sim`、`pf stat`、`pf log events`）、BLE PF-R550 / PM5 旁路直连与统一本地文件导入。
+- **Tab 2 — `📡 设备与日志采集`**：所有硬件入口收口于此——包含 `PF550-Sync` v2 无线蓝牙工作台（自动 `TIME` 校时、Flash 水位与 DEV/PROD 识别、`SYS` 实时电台/电量快照、`FLUSH` 立即落盘、`CFG` 休眠/夜间灯效及「上行信号设置 / 下行信号设置」持久化、`SCAN` 通配符实扫选型、`WAKE`/`LED`/`SIM`(仅DEV)/`REBOOT`/`BOOT UF2`、增量新场次记忆、缺包区间精准补传、RPE 体感备注、逐桨 CSV、A 区事件过滤、二次确认 `CLEAR` 及全局 8 秒倒计时横幅）、USB 串口交互终端（`pf curve on/off`、`pf sim`、`pf stat`、`pf cfg`、`pf log events`）、BLE PF-R550 / PM5 旁路直连与统一本地文件导入。
 - **Tab 3 — `🏆 AI 复盘教练`**：共享同一会话库，包含**常规 / 严肃双版本 Tab 切换**、单场深度复盘、多场历史趋势、内置「📖 AI 复盘操作说明」（Google Drive 归档路径与反传指引）与网页直调 Gemini API（支持一次生成双版本）。
 
 ---
@@ -313,7 +314,15 @@ PC 本地 `PF550_Z Studio` 三大功能 Tab 一览：
   3. **上传到 Google Drive（二选一）**：
      - **一键直传（最省事）**：提前在页面右上角「☁️ 云端配置」填入独立只写上传桥（[tools/gas_log_upload.gs](tools/gas_log_upload.gs)）的 URL 与 `UPLOAD_TOKEN`，点击「⚡ 拉取并直传 N 场新记录」或 **「☁️ 一键直传 Google Drive」** 即可直接写入 `中转/划船机/`；
      - **手动保存**：点 **「💾 下载 JSON」** 或 **「📤 分享 JSON」**，将 `pf550_ble_*.json` 保存到 Google Drive `中转/划船机/`（或直接打开私人教练页点「📤 上传日志/报告」）。
-  4. 如需清理板载旧数据，可在页面底部的 **「🗑️ 板载存储清理」** 中选择目标（`events` / `coach` / `all`）经二次确认安全擦除（划船中固件会自动拒绝擦除）。
+  4. **上行 / 下行信号设置与硬件防误配兜底**：
+     - **上行信号设置（对接划船机表头）**：支持「通配符匹配」（默认 `PF-R550*`，`*` 匹配任意字符、`?` 匹配单个字符）与「指定名称（精确匹配）」。通配符模式下可点 **`🔍 搜索`**（`SCAN <pattern>`）让开发板实扫 4 秒并列出附近表头，确认所选型号后自动切回「指定名称」精准绑定；板子始终自动排除自身对外名称，不会发生自连。
+     - **下行信号设置（对接 APP 与运动手表）**：四路均提供独立开关（关闭即停用该路广播/通道并置灰输入框；`PF550-Sync` 运维通道始终保留）：
+       - 船道 APP 范式（POWERFUN）：1–15 个 ASCII 字符（默认 `PF-R550-0200012`）；
+       - ErgData 范式（C2 PM5）：1–24 个 ASCII 字符（允许空格，默认 `PM5 430550012 Row`）；
+       - FTMS 范式（Zwift / MyWhoosh）：1–15 个 ASCII 字符（默认 `PF550-FTMS-Row`）；
+       - ANT+ 范式（运动手表）：1–65535 纯数字设备号（默认 `55000`，手表显示 `FE-C 55000`）。
+     - **硬件触点 RESET（非刷机模式，不丢训练记录）**：**通电运行中直接用镊子短接** nice!nano v2 左侧边缘相邻的 **`GND` 与 `017` (`P0.17`)** 焊盘约 **1 秒**（或上电/按 `RST` 复位时短接），板载蓝灯快闪 5 下并自动重启，即清空错误参数并恢复出厂默认配置（保留 B 区全部历史划船日志）。此外，固件利用空闲的 `GPREGRET2` 寄存器提供**启动保护**：15 秒内连续异常重启 3 次将自动回滚至默认配置。
+  5. 如需清理板载旧数据，可在页面底部的 **「🗑️ 板载存储清理」** 中选择目标（`events` / `coach` / `all`）经二次确认安全擦除（划船中固件会自动拒绝擦除）。
 
 ### 6.2 方式二：USB 串口一键拉取（`COACH` 版）
 

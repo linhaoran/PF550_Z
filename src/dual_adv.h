@@ -20,6 +20,16 @@ int dual_adv_init(dual_adv_conn_cb_t cb);
 void dual_adv_set_enabled(bool enable);
 
 /**
+ * Dynamically apply downstream BLE enable bitmask (bits 0..2: PF550, PM5, FTMS)
+ * and advertising local names. Safe to call before dual_adv_init() or at runtime.
+ * Never affects BLE_ID_SYNC.
+ */
+void dual_adv_apply_radio_cfg(uint8_t out_mask,
+			      const char *pf550_name,
+			      const char *pm5_name,
+			      const char *ftms_name);
+
+/**
  * Get the currently connected peripheral bt_conn for the given identity (or NULL).
  * For presence checks only; use dual_adv_ref_conn() when passing to GATT TX APIs.
  */

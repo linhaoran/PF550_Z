@@ -3,6 +3,7 @@
 #include "pf550_ver_info.h"
 #include "dual_adv.h"
 #include "flight_log.h"
+#include "rower_central.h"
 #include "status_led.h"
 
 #include <ctype.h>
@@ -51,7 +52,7 @@ LOG_MODULE_REGISTER(ble_sync, LOG_LEVEL_INF);
 #define ADAFRUIT_DFU_MAGIC_UF2    0x57u
 
 struct sync_cmd_msg {
-	char text[64];
+	char text[96];
 };
 K_MSGQ_DEFINE(sync_cmd_q, sizeof(struct sync_cmd_msg), 8, 4);
 
@@ -356,7 +357,7 @@ static void handle_one_cmd(struct bt_conn *conn, const char *cmd)
 		char hw_id[17];
 		format_hw_id_local(hw_id);
 		const char *caps =
-			"\"time\",\"sys\",\"flush\",\"wake\",\"cfg\",\"led\",\"dump_range\",\"reboot\""
+			"\"time\",\"sys\",\"flush\",\"wake\",\"cfg\",\"led\",\"dump_range\",\"reboot\",\"scan\""
 #if IS_ENABLED(CONFIG_PF550_SYNC_ALLOW_UF2)
 			",\"uf2\""
 #endif
@@ -632,7 +633,7 @@ static void handle_one_cmd(struct bt_conn *conn, const char *cmd)
 		return;
 	}
 
-	/* 10. CFG [key val] */
+	/* 10. CFG [reset | key val...] */
 	if (strncasecmp(cmd, "CFG", 3) == 0) {
 		struct fl_persisted_cfg cfg;
 		flight_log_get_cfg(&cfg);
@@ -640,7 +641,14 @@ static void handle_one_cmd(struct bt_conn *conn, const char *cmd)
 		while (*arg == ' ') {
 			++arg;
 		}
-		if (*arg != '\0') {
+		if (strcasecmp(arg, "reset") == 0) {
+			(void)flight_log_reset_cfg();
+			flight_log_get_cfg(&cfg);
+			ble_sync_set_idle_delay_s(cfg.sync_idle_s);
+			if (g_ops.apply_cfg) {
+				g_ops.apply_cfg(&cfg);
+			}
+		} else if (*arg != '\0') {
 			char kbuf[24];
 			size_t ki = 0u;
 			while (*arg && *arg != ' ' && ki < sizeof(kbuf) - 1u) {
@@ -650,9 +658,7 @@ static void handle_one_cmd(struct bt_conn *conn, const char *cmd)
 			while (*arg == ' ') {
 				++arg;
 			}
-			char *vend = NULL;
-			int val = (int)strtol(arg, &vend, 10);
-			if (ki == 0u || !vend || vend == arg) {
+			if (ki == 0u || *arg == '\0') {
 				int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
 						 "{\"ok\":false,\"err\":\"usage_cfg_key_val\"}\n");
 				sync_send_json_reply(conn, 'G', SYNC_ST_ERR, (const char *)sync_text_buf,
@@ -660,26 +666,72 @@ static void handle_one_cmd(struct bt_conn *conn, const char *cmd)
 				return;
 			}
 			bool matched = true;
-			if (strcasecmp(kbuf, "idle_timeout") == 0) {
-				if (val != 0 && (val < 60 || val > 3600)) {
+			if (strcasecmp(kbuf, "rx_name") == 0) {
+				if (strlen(arg) > FL_CFG_RX_MAX_LEN) {
 					matched = false;
 				} else {
-					cfg.idle_timeout_s = (uint16_t)val;
+					strncpy(cfg.rx_name, arg, FL_CFG_RX_MAX_LEN);
+					cfg.rx_name[FL_CFG_RX_MAX_LEN] = '\0';
 				}
-			} else if (strcasecmp(kbuf, "led_dim") == 0) {
-				if (val < 0 || val > 2) {
+			} else if (strcasecmp(kbuf, "pf550_name") == 0) {
+				if (strlen(arg) > FL_CFG_PF550_MAX_LEN) {
 					matched = false;
 				} else {
-					cfg.led_dim = (uint8_t)val;
+					strncpy(cfg.pf550_name, arg, FL_CFG_PF550_MAX_LEN);
+					cfg.pf550_name[FL_CFG_PF550_MAX_LEN] = '\0';
 				}
-			} else if (strcasecmp(kbuf, "sync_idle_s") == 0) {
-				if (val < 30 || val > 300) {
+			} else if (strcasecmp(kbuf, "pm5_name") == 0) {
+				if (strlen(arg) > FL_CFG_PM5_MAX_LEN) {
 					matched = false;
 				} else {
-					cfg.sync_idle_s = (uint16_t)val;
+					strncpy(cfg.pm5_name, arg, FL_CFG_PM5_MAX_LEN);
+					cfg.pm5_name[FL_CFG_PM5_MAX_LEN] = '\0';
+				}
+			} else if (strcasecmp(kbuf, "ftms_name") == 0) {
+				if (strlen(arg) > FL_CFG_FTMS_MAX_LEN) {
+					matched = false;
+				} else {
+					strncpy(cfg.ftms_name, arg, FL_CFG_FTMS_MAX_LEN);
+					cfg.ftms_name[FL_CFG_FTMS_MAX_LEN] = '\0';
 				}
 			} else {
-				matched = false;
+				char *vend = NULL;
+				int val = (int)strtol(arg, &vend, 10);
+				if (!vend || vend == arg) {
+					matched = false;
+				} else if (strcasecmp(kbuf, "idle_timeout") == 0) {
+					cfg.idle_timeout_s = (uint16_t)val;
+					if (val != 0 && (val < 60 || val > 3600)) {
+						matched = false;
+					}
+				} else if (strcasecmp(kbuf, "led_dim") == 0) {
+					cfg.led_dim = (uint8_t)val;
+					if (val < 0 || val > 2) {
+						matched = false;
+					}
+				} else if (strcasecmp(kbuf, "sync_idle_s") == 0) {
+					cfg.sync_idle_s = (uint16_t)val;
+					if (val < 30 || val > 300) {
+						matched = false;
+					}
+				} else if (strcasecmp(kbuf, "rx_mode") == 0) {
+					cfg.rx_mode = (uint8_t)val;
+					if (val < 0 || val > 1) {
+						matched = false;
+					}
+				} else if (strcasecmp(kbuf, "out_mask") == 0) {
+					cfg.out_enable_mask = (uint8_t)val;
+					if (val < 0 || val > (int)FL_CFG_OUT_ALL) {
+						matched = false;
+					}
+				} else if (strcasecmp(kbuf, "ant_dev_num") == 0) {
+					cfg.ant_dev_num = (uint16_t)val;
+					if (val < 1 || val > 65535) {
+						matched = false;
+					}
+				} else {
+					matched = false;
+				}
 			}
 			if (!matched || flight_log_save_cfg(&cfg) != 0) {
 				int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
@@ -694,10 +746,66 @@ static void handle_one_cmd(struct bt_conn *conn, const char *cmd)
 			}
 		}
 		int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
-				 "{\"ok\":true,\"idle_timeout\":%u,\"led_dim\":%u,\"sync_idle_s\":%u}\n",
-				 cfg.idle_timeout_s, cfg.led_dim, cfg.sync_idle_s);
+				 "{\"ok\":true,\"idle_timeout\":%u,\"led_dim\":%u,\"sync_idle_s\":%u,"
+				 "\"rx_mode\":%u,\"rx_name\":\"%s\",\"out_mask\":%u,"
+				 "\"pf550_name\":\"%s\",\"pm5_name\":\"%s\",\"ftms_name\":\"%s\","
+				 "\"ant_dev_num\":%u}\n",
+				 cfg.idle_timeout_s, cfg.led_dim, cfg.sync_idle_s,
+				 cfg.rx_mode, cfg.rx_name, cfg.out_enable_mask,
+				 cfg.pf550_name, cfg.pm5_name, cfg.ftms_name,
+				 cfg.ant_dev_num);
 		sync_send_json_reply(conn, 'G', SYNC_ST_OK, (const char *)sync_text_buf,
 				     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+		return;
+	}
+
+	/* 10b. SCAN [pattern] (bounded 4s upstream rower scan probe) */
+	if (strncasecmp(cmd, "SCAN", 4) == 0) {
+		const char *arg = cmd + 4;
+		while (*arg == ' ') {
+			++arg;
+		}
+		char pat[FL_CFG_RX_MAX_LEN + 1];
+		if (*arg != '\0') {
+			size_t pl = strlen(arg);
+			if (pl > FL_CFG_RX_MAX_LEN) {
+				pl = FL_CFG_RX_MAX_LEN;
+			}
+			memcpy(pat, arg, pl);
+			pat[pl] = '\0';
+		} else {
+			strcpy(pat, "PF-R550*");
+		}
+		struct rower_scan_entry entries[12];
+		size_t cnt = 0u;
+		int err = rower_central_scan_probe(pat, 4000u, entries, ARRAY_SIZE(entries), &cnt);
+		if (err != 0) {
+			int n = snprintk((char *)sync_text_buf, sizeof(sync_text_buf),
+					 "{\"ok\":false,\"err\":\"%s\"}\n",
+					 (err == -EBUSY) ? "scan_busy" : "scan_failed");
+			sync_send_json_reply(conn, 'N', (err == -EBUSY) ? SYNC_ST_BUSY : SYNC_ST_ERR,
+					     (const char *)sync_text_buf,
+					     clamp_snprintk_len(n, sizeof(sync_text_buf)));
+			return;
+		}
+		size_t pos = 0u;
+		pos += clamp_snprintk_len(
+			snprintk((char *)sync_text_buf + pos, sizeof(sync_text_buf) - pos,
+				 "{\"ok\":true,\"pattern\":\"%s\",\"devices\":[", pat),
+			sizeof(sync_text_buf) - pos);
+		for (size_t i = 0; i < cnt && pos < sizeof(sync_text_buf) - 80u; i++) {
+			pos += clamp_snprintk_len(
+				snprintk((char *)sync_text_buf + pos, sizeof(sync_text_buf) - pos,
+					 "%s{\"name\":\"%s\",\"rssi\":%d,\"addr\":\"%s\",\"connected\":%s}",
+					 i ? "," : "",
+					 entries[i].name, entries[i].rssi, entries[i].addr,
+					 entries[i].connected ? "true" : "false"),
+				sizeof(sync_text_buf) - pos);
+		}
+		pos += clamp_snprintk_len(
+			snprintk((char *)sync_text_buf + pos, sizeof(sync_text_buf) - pos, "]}\n"),
+			sizeof(sync_text_buf) - pos);
+		sync_send_json_reply(conn, 'N', SYNC_ST_OK, (const char *)sync_text_buf, pos);
 		return;
 	}
 

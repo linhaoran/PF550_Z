@@ -15,6 +15,11 @@
 #if IS_ENABLED(CONFIG_HWINFO)
 #include <zephyr/drivers/hwinfo.h>
 #endif
+#if IS_ENABLED(CONFIG_GPIO)
+#include <zephyr/drivers/gpio.h>
+#endif
+#include <zephyr/sys/reboot.h>
+#include <hal/nrf_power.h>
 
 #include "app_config.h"
 #include "pf550_ver_info.h"
@@ -771,13 +776,20 @@ static int cmd_pf_ver(const struct shell *sh, size_t argc, char **argv)
 	ARG_UNUSED(argc); ARG_UNUSED(argv);
 	char hw_id[17];
 	format_hw_id(hw_id);
+	struct fl_persisted_cfg rcfg;
+	flight_log_get_cfg(&rcfg);
 	shell_print(sh, "FW   : PF550_Z v%s [%s] (git=%s, branch=%s, built=%s)",
 		    PF550_FW_VERSION, PF550_LOG_PROFILE_NAME,
 		    PF550_GIT_SHA, PF550_GIT_BRANCH, PF550_BUILD_TIME);
 	shell_print(sh, "HW-ID: %s (nRF52840 / S340 0x00031000)", hw_id);
-	shell_print(sh, "Radio: PF550=\"%s\" | PM5=\"%s\" | FTMS=\"%s\" | SYNC=\"%s\" | ANT+=%u",
-		    CONFIG_PF550_ADV_NAME, CONFIG_PM5_ADV_NAME, CONFIG_FTMS_ADV_NAME,
-		    CONFIG_PF550_SYNC_ADV_NAME, CONFIG_PF550_ANT_DEVICE_NUM);
+	shell_print(sh, "RX   : mode=%s pattern=\"%s\"",
+		    rcfg.rx_mode ? "EXACT" : "WILDCARD", rcfg.rx_name);
+	shell_print(sh, "Radio: PF550=\"%s\"(%s) | PM5=\"%s\"(%s) | FTMS=\"%s\"(%s) | SYNC=\"%s\" | ANT+=%u(%s)",
+		    rcfg.pf550_name, (rcfg.out_enable_mask & FL_CFG_OUT_PF550) ? "ON" : "OFF",
+		    rcfg.pm5_name,   (rcfg.out_enable_mask & FL_CFG_OUT_PM5)   ? "ON" : "OFF",
+		    rcfg.ftms_name,  (rcfg.out_enable_mask & FL_CFG_OUT_FTMS)  ? "ON" : "OFF",
+		    CONFIG_PF550_SYNC_ADV_NAME,
+		    ant_fec_get_dev_num(), (rcfg.out_enable_mask & FL_CFG_OUT_ANT) ? "ON" : "OFF");
 	return 0;
 }
 
@@ -812,7 +824,7 @@ static int cmd_pf_stat(const struct shell *sh, size_t argc, char **argv)
 		    ble_sync_state_name(ble_sync_get_state()));
 	shell_print(sh, "ANT+ : %s (dev=%u ticks=%u) | LED=%s (override=%d)",
 		    ant_fec_is_open() ? "OPEN" : "CLOSED",
-		    CONFIG_PF550_ANT_DEVICE_NUM, ant_fec_get_tx_ticks(),
+		    ant_fec_get_dev_num(), ant_fec_get_tx_ticks(),
 		    status_led_mode_name(lm), status_led_get_override());
 	return 0;
 }
@@ -988,9 +1000,35 @@ SHELL_STATIC_SUBCMD_SET_CREATE(sub_pf_log,
 	SHELL_SUBCMD_SET_END
 );
 
+static void sync_op_apply_cfg(const struct fl_persisted_cfg *cfg);
+
+static int cmd_pf_cfg(const struct shell *sh, size_t argc, char **argv)
+{
+	if (argc >= 2 && strcasecmp(argv[1], "reset") == 0) {
+		(void)flight_log_reset_cfg();
+		struct fl_persisted_cfg def;
+		flight_log_get_cfg(&def);
+		sync_op_apply_cfg(&def);
+		ble_sync_set_idle_delay_s(def.sync_idle_s);
+		shell_print(sh, "Persisted config reset to factory defaults (B-zone workout logs preserved)");
+		return 0;
+	}
+	struct fl_persisted_cfg c;
+	flight_log_get_cfg(&c);
+	shell_print(sh, "idle_timeout=%us | led_dim=%u | sync_idle_s=%us",
+		    c.idle_timeout_s, c.led_dim, c.sync_idle_s);
+	shell_print(sh, "rx_mode=%u (%s) | rx_name=\"%s\"",
+		    c.rx_mode, c.rx_mode ? "EXACT" : "WILDCARD", c.rx_name);
+	shell_print(sh, "out_mask=0x%x | pf550=\"%s\" | pm5=\"%s\" | ftms=\"%s\" | ant=%u",
+		    c.out_enable_mask, c.pf550_name, c.pm5_name, c.ftms_name, c.ant_dev_num);
+	shell_print(sh, "Usage: pf cfg [reset]");
+	return 0;
+}
+
 SHELL_STATIC_SUBCMD_SET_CREATE(sub_pf,
 	SHELL_CMD(ver,     NULL, "Show firmware version, git SHA, build time & chip HW-ID", cmd_pf_ver),
 	SHELL_CMD(stat,    NULL, "Show live bridge & radio status", cmd_pf_stat),
+	SHELL_CMD(cfg,     NULL, "Show or reset persisted config: [reset]", cmd_pf_cfg),
 	SHELL_CMD(sim,     NULL, "Control desk simulator: on | off | stop", cmd_pf_sim),
 	SHELL_CMD(led,     NULL, "Test onboard LED: 0..10 | auto", cmd_pf_led),
 	SHELL_CMD(dump,    NULL, "Toggle raw hex dump: on | off", cmd_pf_dump),
@@ -1021,9 +1059,12 @@ static int sync_op_format_sys_json(char *buf, size_t len)
 		bt_conn_unref(sync_c);
 	}
 
+	char rname[32];
+	rower_central_get_last_name(rname, sizeof(rname));
+
 	int n = snprintk(buf, len,
 			 "{\"up_s\":%u,\"epoch\":%u,\"tz\":%d,"
-			 "\"rower\":{\"state\":\"%s\",\"live\":%s,\"bat\":%u,\"hr\":%u,"
+			 "\"rower\":{\"state\":\"%s\",\"name\":\"%s\",\"live\":%s,\"bat\":%u,\"hr\":%u,"
 			 "\"rx\":%u,\"drop_r\":%u,\"drop_a\":%u,\"scan_r\":%u,"
 			 "\"grace\":%s,\"standby\":%s,\"idle_s\":%u,\"timeout_s\":%u},"
 			 "\"ble\":{\"pf550\":\"%s\",\"pf_tx\":%u,\"pm5\":\"%s\",\"csafe\":%u,"
@@ -1032,7 +1073,7 @@ static int sync_op_format_sys_json(char *buf, size_t len)
 			 "\"led\":{\"mode\":\"%s\",\"override\":%d,\"dim\":%u},"
 			 "\"sim\":{\"en\":%s,\"paused\":%s}}\n",
 			 up_s, ep, (int)tz,
-			 rower_central_state_str(), live ? "true" : "false",
+			 rower_central_state_str(), rname, live ? "true" : "false",
 			 (rower_battery_pct <= 100u) ? rower_battery_pct : 0u,
 			 get_live_hr_bpm(now),
 			 rx_frames_total, row_drops, aux_drops, rower_central_get_scan_reports(),
@@ -1046,7 +1087,7 @@ static int sync_op_format_sys_json(char *buf, size_t len)
 			 ftms_service_get_tx_ok(),
 			 ble_sync_state_name(ble_sync_get_state()), sync_mtu,
 			 ant_fec_is_open() ? "true" : "false",
-			 CONFIG_PF550_ANT_DEVICE_NUM, ant_fec_get_tx_ticks(),
+			 ant_fec_get_dev_num(), ant_fec_get_tx_ticks(),
 			 status_led_mode_name(lm), status_led_get_override(), status_led_get_dim(),
 			 sim_enabled ? "true" : "false", sim_paused ? "true" : "false");
 	if (n < 0) {
@@ -1069,6 +1110,10 @@ static void sync_op_apply_cfg(const struct fl_persisted_cfg *cfg)
 	}
 	idle_timeout_ms = (uint32_t)cfg->idle_timeout_s * 1000u;
 	status_led_set_dim(cfg->led_dim);
+	rower_central_set_rx_filter(cfg->rx_mode, cfg->rx_name, cfg->pf550_name);
+	dual_adv_apply_radio_cfg(cfg->out_enable_mask,
+				 cfg->pf550_name, cfg->pm5_name, cfg->ftms_name);
+	ant_fec_apply_cfg((cfg->out_enable_mask & FL_CFG_OUT_ANT) != 0u, cfg->ant_dev_num);
 	if (cfg->idle_timeout_s == 0u || idle_standby) {
 		idle_standby = false;
 		last_activity_ms = k_uptime_get_32();
@@ -1106,24 +1151,124 @@ static int sync_op_sim_ctrl(const char *action)
 	return -EINVAL;
 }
 
+#define BOOTLOOP_GPREGRET_MAGIC 0xA0u
+#define BOOTLOOP_GPREGRET_MASK  0xF0u
+#define BOOTLOOP_MAX_FAILS      3u
+#define HW_RESET_PIN            17u /* nice!nano v2 pad 017 (P0.17), adjacent to GND */
+#define HW_RESET_HOLD_MS        1000u
+
+#if IS_ENABLED(CONFIG_GPIO)
+static const struct device *hw_rst_gpio0;
+static uint32_t hw_rst_low_since_ms;
+#endif
+
+static bool check_hw_pad_reset(void)
+{
+#if IS_ENABLED(CONFIG_GPIO)
+	const struct device *g0 = DEVICE_DT_GET(DT_NODELABEL(gpio0));
+	if (!device_is_ready(g0)) {
+		return false;
+	}
+	if (gpio_pin_configure(g0, HW_RESET_PIN, GPIO_INPUT | GPIO_PULL_UP) != 0) {
+		return false;
+	}
+	hw_rst_gpio0 = g0;
+	k_msleep(10);
+	if (gpio_pin_get(g0, HW_RESET_PIN) != 0) {
+		return false;
+	}
+	/* Debounce: 5x50ms = 250ms (UF2 bootloader already waits ~500ms before jumping to app) */
+	for (int i = 0; i < 5; i++) {
+		k_msleep(50);
+		if (gpio_pin_get(g0, HW_RESET_PIN) != 0) {
+			return false;
+		}
+	}
+	/* Visual confirmation: 5 rapid blue LED flashes (LED_MODE_ERROR strobes 60ms/60ms) */
+	for (int i = 0; i < 10; i++) {
+		status_led_update(LED_MODE_ERROR, (uint32_t)(i * 60u));
+		k_msleep(60);
+	}
+	return true;
+#else
+	return false;
+#endif
+}
+
+static bool poll_hw_pad_reset(uint32_t now_ms)
+{
+#if IS_ENABLED(CONFIG_GPIO)
+	if (!hw_rst_gpio0) {
+		return false;
+	}
+	if (gpio_pin_get(hw_rst_gpio0, HW_RESET_PIN) == 0) {
+		if (hw_rst_low_since_ms == 0u) {
+			hw_rst_low_since_ms = now_ms ? now_ms : 1u;
+		} else if ((uint32_t)(now_ms - hw_rst_low_since_ms) >= HW_RESET_HOLD_MS) {
+			return true;
+		}
+	} else {
+		hw_rst_low_since_ms = 0u;
+	}
+#else
+	ARG_UNUSED(now_ms);
+#endif
+	return false;
+}
+
+static bool check_bootloop_guard(void)
+{
+	uint32_t reg = nrf_power_gpregret_get(NRF_POWER, 1);
+	uint8_t cnt = ((reg & BOOTLOOP_GPREGRET_MASK) == BOOTLOOP_GPREGRET_MAGIC)
+			      ? (uint8_t)(reg & 0x0Fu)
+			      : 0u;
+	if (cnt >= BOOTLOOP_MAX_FAILS) {
+		nrf_power_gpregret_set(NRF_POWER, 1, BOOTLOOP_GPREGRET_MAGIC);
+		return true;
+	}
+	nrf_power_gpregret_set(NRF_POWER, 1, BOOTLOOP_GPREGRET_MAGIC | ((cnt + 1u) & 0x0Fu));
+	return false;
+}
+
+static bool bootloop_cleared;
+
 int main(void)
 {
 	boot_ms = k_uptime_get_32();
 	(void)status_led_init();
+
+	bool hw_cfg_reset = check_hw_pad_reset();
+	bool bootloop_rollback = check_bootloop_guard();
+
 	(void)flight_log_init();
 
-	/* Restore persisted runtime configuration (idle_timeout / led_dim / sync_idle_s) */
+	if (hw_cfg_reset) {
+		LOG_WRN("HW pad reset (GND+017) detected -> resetting persisted config to factory defaults");
+		(void)flight_log_reset_cfg();
+		flight_log_event(FL_EV_WRN, "HW_RESET: GND+017 cleared persisted CFG");
+		flight_log_request_flush(false, 0u);
+	} else if (bootloop_rollback) {
+		LOG_WRN("Boot-loop guard triggered (>=3 early resets) -> rolling back persisted CFG to defaults");
+		(void)flight_log_reset_cfg();
+		flight_log_event(FL_EV_WRN, "BOOTLOOP_GUARD: rolled back persisted CFG");
+	}
+
+	/* Restore persisted runtime configuration (timers, LED, upstream & downstream radio cfg) */
 	struct fl_persisted_cfg saved_cfg;
 	flight_log_get_cfg(&saved_cfg);
 	idle_timeout_ms = (uint32_t)saved_cfg.idle_timeout_s * 1000u;
 	status_led_set_dim(saved_cfg.led_dim);
 	ble_sync_set_idle_delay_s(saved_cfg.sync_idle_s);
+	rower_central_set_rx_filter(saved_cfg.rx_mode, saved_cfg.rx_name, saved_cfg.pf550_name);
+	dual_adv_apply_radio_cfg(saved_cfg.out_enable_mask,
+				 saved_cfg.pf550_name, saved_cfg.pm5_name, saved_cfg.ftms_name);
+	ant_fec_apply_cfg((saved_cfg.out_enable_mask & FL_CFG_OUT_ANT) != 0u, saved_cfg.ant_dev_num);
 
 	char hw_id[17];
 	format_hw_id(hw_id);
 	LOG_INF("=== PF550_Z v%s (git=%s branch=%s built=%s) HW=%s | Tri-BLE 2M/21.25ms/lat0/SDC-RX10/+8dBm + HR + FlightLog + 10s WDT + Indep ANT+ %u + 15m Sleep ===",
 		PF550_FW_VERSION, PF550_GIT_SHA, PF550_GIT_BRANCH, PF550_BUILD_TIME, hw_id,
-		CONFIG_PF550_ANT_DEVICE_NUM);
+		saved_cfg.ant_dev_num);
 
 	/* Initialize ANT+ stack before bt_enable() for clean MPSL radio coexistence */
 	int err = ant_fec_init();
@@ -1279,6 +1424,12 @@ int main(void)
 			}
 		}
 
+		/* Clear boot-loop guard counter after 15s of stable uptime */
+		if (!bootloop_cleared && (now - boot_ms) >= 15000u) {
+			bootloop_cleared = true;
+			nrf_power_gpregret_set(NRF_POWER, 1, BOOTLOOP_GPREGRET_MAGIC);
+		}
+
 		/* Runtime desk simulator (active when sim_enabled && no real rower subscribed) */
 		if (sim_enabled && !rower_central_is_subscribed()) {
 			feed_simulated_telemetry(now);
@@ -1327,6 +1478,36 @@ int main(void)
 
 		/* 11-State PWM Soft-Glow Blue LED */
 		status_led_update(compute_led_mode(now, rower_live), now);
+
+		/* Runtime HW pad reset (GND + 017 held LOW >= 1s -> reset CFG, flash LED, reboot) */
+		if (poll_hw_pad_reset(now)) {
+			LOG_WRN("HW_RESET: runtime GND+017 -> resetting persisted CFG & rebooting");
+			(void)flight_log_reset_cfg();
+			flight_log_event(FL_EV_WRN, "HW_RESET: runtime GND+017 cleared persisted CFG");
+			flight_log_request_flush(false, 0u);
+			struct fl_persisted_cfg def_cfg;
+			flight_log_get_cfg(&def_cfg);
+			sync_op_apply_cfg(&def_cfg);
+			ble_sync_set_idle_delay_s(def_cfg.sync_idle_s);
+			for (int i = 0; i < 10; i++) {
+#if IS_ENABLED(CONFIG_WATCHDOG) && DT_NODE_HAS_STATUS(DT_ALIAS(watchdog0), okay)
+				if (wdt_ch >= 0) {
+					(void)wdt_feed(wdt_dev, wdt_ch);
+				}
+#endif
+				status_led_update(LED_MODE_ERROR, (uint32_t)(i * 60u));
+				k_msleep(60);
+			}
+			for (int i = 0; i < 20 && flight_log_is_flushing(); i++) {
+#if IS_ENABLED(CONFIG_WATCHDOG) && DT_NODE_HAS_STATUS(DT_ALIAS(watchdog0), okay)
+				if (wdt_ch >= 0) {
+					(void)wdt_feed(wdt_dev, wdt_ch);
+				}
+#endif
+				k_msleep(25);
+			}
+			sys_reboot(SYS_REBOOT_COLD);
+		}
 
 		/* Periodic diagnostic heartbeat every 5 seconds */
 		if (now - last_status_log >= 5000u) {

@@ -10,7 +10,7 @@
 | --- | --- |
 | `dev.ps1` | 统一 PowerShell 入口（编译 / UF2 校验 / 自动刷机 / 串口监视 / PC 蓝牙自动化测试 / 协议单测） |
 | `serial_monitor.py` | 智能 USB-C 串口日志监视器（自动识别 `VID=0x2FE3`、掉线/重启/重刷自动重连、毫秒时间戳、彩色分级、正则过滤、自动保存纯净 UTF-8 日志到 `logs/`、退出时输出诊断汇总） |
-| `pf550_sync.html` | **GitHub Pages 极简 nRF52840 蓝牙日志与运维工作台**（`https://linhaoran.github.io/PF550_Z/`，单文件零依赖、零个人隐私）：全面支持 `PF550-Sync` v2 JSON 协议（自动 `TIME` 校时、`SYS` 实时电台/电量快照、`FLUSH` 立即落盘、`CFG` 休眠与夜间灯效持久化、`WAKE`/`LED`/`REBOOT`/`BOOT UF2`、缺包区间精准补传、Flash 水位与 DEV/PROD 识别、增量同步记忆、RPE 体感备注、单桨力曲线抽查、A 区事件过滤、二次确认 `CLEAR`、CSV 导出/分享及一键直传 Google Drive） |
+| `pf550_sync.html` | **GitHub Pages 极简 nRF52840 蓝牙日志与运维工作台**（`https://linhaoran.github.io/PF550_Z/`，单文件零依赖、零个人隐私）：全面支持 `PF550-Sync` v2 JSON 协议（自动 `TIME` 校时、`SYS` 实时电台/电量快照、`FLUSH` 立即落盘、两段式运维抽屉：`CFG` 休眠与夜间灯效持久化 + **上行/下行信号设置**、通配符 `SCAN` 实扫选型、四路独立开关与悬停/聚焦强校验、`WAKE`/`LED`/`REBOOT`/`BOOT UF2`、缺包区间精准补传、Flash 水位与 DEV/PROD 识别、增量同步记忆、RPE 体感备注、单桨力曲线抽查、A 区事件过滤、二次确认 `CLEAR`、CSV 导出/分享及一键直传 Google Drive） |
 | `pf550_studio.html` + `studio/` | PC 本地完整 Web 工作台（`.\tools\dev.ps1 studio` / `lab` / `coach`）：集 **🔬 力曲线逐桨实验室**、**📡 设备与日志采集（BLE + USB Serial）** 与 **🏆 全项 AI 复盘教练** 于一体 |
 | `pull_board.py` | 板载黑匣子拉取器（`.\tools\dev.ps1 pull [-Ble]`）：支持 USB 串口与无线 `PF550-Sync` 二进制拉取（含 CRC32 校验、COACH v2 78 点 DPCM2 解码、8s 保持保护与 A 区事件导出） |
 | `rowing_analyzer.py` | 划船定量分析与双版本 AI 报告合成 CLI（`extract` / `merge-ai` / `index`）：确定性提取分段、凹陷聚类与固件健康指标，合并 `standard` + `strict` 双版本并重建多项目兼容的 `reports_index.json` / `reports_bundle.js` |
@@ -121,6 +121,7 @@
 - `pf sim on|off|stop` — 桌面动态启停模拟划桨或触发四路同步停机事件（无需重编固件）
 - `pf timeout <秒>` — 动态设置无拉桨真休眠时长（默认 `900` 秒 = 15 分钟，`0` 为关闭）
 - `pf wake` — 立即退出 `WAIT_OFF` 休眠状态并恢复主动扫描
+- `pf cfg [reset]` — 查看或一键恢复持久化配置（含上行/下行信号名称、四路开关、休眠与夜间灯效；保留 B 区训练记录）
 - `pf led <0..10|auto>` — 手动遍历测试 11 态 PWM 柔光蓝灯效果
 - `pf dump on|off` — 动态开关原始 HEX 报文抓包（平时静默，排障时秒开）
 - `pf curve on|off` — 动态开关力曲线诊断流（每桨输出 `FC_FRAG` 原始分片、`FC_POS` 50Hz 手柄位移轨迹与 `FC_PM5_HDR/DAT` 实发 `0x003D` 点阵，配合 `.\tools\dev.ps1 lab` 实时画图分析）

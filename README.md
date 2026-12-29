@@ -20,7 +20,7 @@
 - **双板双 Profile 与 128 KB COACH v2 黑匣子**：`DEBUG`（5s 快照 + 故障保险箱）与 `COACH`（64B/桨，二阶 4-bit DPCM2 压缩每桨最高 78 点高精度力曲线，停桨后后台低优先级异步落盘，划船零擦写）。
 - **四路同步启停 + 15 分钟真休眠（`WAIT_OFF`）**：无拉桨满 15 分钟自动保存 ErgData 摘要、关停无线并主动断开表头等待其熄屏，杜绝表头通宵亮屏。
 - **清晰的 Web 职责拆分（GitHub Pages 极简采集器 + Google Drive 私人教练 + PC 本地工作台）**：
-  - **GitHub Pages 极简蓝牙拉取器**（https://linhaoran.github.io/PF550_Z/ ，由 [.github/workflows/pages.yml](.github/workflows/pages.yml) 仅发布 [tools/pf550_sync.html](tools/pf550_sync.html)，零个人隐私数据）：专职手机 Android Chrome / iOS Bluefy 近距离连接 `PF550-Sync`、CRC32 校验拉取 128KB 黑匣子、即时单桨力曲线抽查，以及配合只写上传桥 [tools/gas_log_upload.gs](tools/gas_log_upload.gs) 一键直传 Google Drive；
+  - **GitHub Pages 极简蓝牙拉取器**（https://linhaoran.github.io/PF550_Z/ ，由 [.github/workflows/pages.yml](.github/workflows/pages.yml) 仅发布 [tools/pf550_sync.html](tools/pf550_sync.html)，零个人隐私数据）：专职手机 Android Chrome / iOS Bluefy 近距离连接 `PF550-Sync`、CRC32 校验拉取 128KB 黑匣子、即时单桨力曲线抽查、两段式运维抽屉（运行参数持久化 + **上行/下行信号设置**、通配符 `SCAN` 实扫选型与四路独立开关），以及配合只写上传桥 [tools/gas_log_upload.gs](tools/gas_log_upload.gs) 一键直传 Google Drive；
   - **Google Drive 私人在线 AI 教练**（[tools/gas_wellness_sync.gs](tools/gas_wellness_sync.gs) + [tools/gas_coach_ui.html](tools/gas_coach_ui.html)）：部署为 Google Apps Script Web App（`Only myself` 仅自己登录可见），跨设备随时查看全项双版本 AI 复盘报告、实时 Intervals+Garmin 体能恢复条、力曲线对比与历史趋势，本地运行 `.\tools\dev.ps1 sync-coach` 一键同步；
   - **PC 本地完整工作台**（`.\tools\dev.ps1 studio` / `lab` / `coach`）：[tools/pf550_studio.html](tools/pf550_studio.html) 完整保留力曲线深度实验室（3 模板理想基准曲线 + 串口分片体检）、硬件调试终端与离线复盘看板。
 - **六位 AGY 教练 Skill + Intervals.icu & Garmin 全景体能/恢复联动**：
@@ -35,16 +35,16 @@
 | --- | --- |
 | [prj.conf](prj.conf) / [Kconfig](Kconfig) | NCS v2.9.3 核心配置（4-ID BLE、ANT+ FE-C `55000`、`2M PHY`、`+8dBm`、`MTU=200/DLE=204B`、`DEBUG`/`COACH` Profile） |
 | [src/app_config.h](src/app_config.h) | PF-R550 / Concept2 PM5 / 标准 FTMS / `PF550-Sync` 全部 UUID 与协议常量 |
-| [src/dual_adv.c](src/dual_adv.c) | 4 路静态随机 MAC 身份、Legacy 广播实例及连接/断线自动重广播 |
-| [src/rower_central.c](src/rower_central.c) | BLE Central 扫描连接真机、小米 15 同款参数协商、DIS/电量/心率镜像、`WAIT_OFF` 真休眠状态机 |
+| [src/dual_adv.c](src/dual_adv.c) | 4 路静态随机 MAC 身份、Legacy 广播实例、运行期动态广播名/按位开关及连接/断线自动重广播 |
+| [src/rower_central.c](src/rower_central.c) | BLE Central 扫描连接真机（支持通配符/指定名称匹配与 4s `SCAN` 探针、强制防自连）、小米 15 同款参数协商、DIS/电量/心率镜像、`WAIT_OFF` 真休眠状态机 |
 | [src/pf550_service.c](src/pf550_service.c) | PF-R550 全透传服务端（`1826`、`7bc4fec0`、`FD00`、`180F`、`180A`） |
 | [src/pm5_service.c](src/pm5_service.c) | Concept2 PM5 服务端、CSAFE、0x003D 力曲线（含丢片线性插值）、`0x0080` Mux 与 8 步完训摘要 |
 | [src/ftms_service.c](src/ftms_service.c) | 标准蓝牙 SIG FTMS 划船机（`2ACC/2AD1/2AD3/2AD9/2ADA`），方案 B 纯从属 |
-| [src/ble_sync.c](src/ble_sync.c) | 第 4 路 `PF550-Sync` 非运动态无线二进制日志拉取服务（CRC32 校验 + 8s 倒计时保持保护） |
-| [src/flight_log.c](src/flight_log.c) | 板载双区黑匣子（A 区持久事件 + B 区 `DEBUG` 5s 快照 / `COACH` v2 78 点 DPCM2 逐桨曲线） |
-| [src/ant_fec.c](src/ant_fec.c) | ANT+ FE-C 划船机（`dev=55000`, 4Hz） |
+| [src/ble_sync.c](src/ble_sync.c) | 第 4 路 `PF550-Sync` 非运动态无线日志拉取与运维服务（CRC32 校验 + 8s 倒计时保持保护 + `CFG`/`SCAN` 无线配置） |
+| [src/flight_log.c](src/flight_log.c) | 板载双区黑匣子（A 区持久事件 + 拆分式 `CFG*` 配置持久化 + B 区 `DEBUG` 5s 快照 / `COACH` v2 78 点 DPCM2 逐桨曲线） |
+| [src/ant_fec.c](src/ant_fec.c) | ANT+ FE-C 划船机（默认 `dev=55000`, 4Hz，支持运行期动态设备号与独立开关） |
 | [src/status_led.c](src/status_led.c) | 11 态高区分度硬件 PWM 柔光状态蓝灯 |
-| [src/main.c](src/main.c) | 主分发循环（`row_frame_q` + `aux_frame_q`）、四路同步 STOP、15m 休眠生命周期、USB Shell (`pf`) |
+| [src/main.c](src/main.c) | 主分发循环（`row_frame_q` + `aux_frame_q`）、四路同步 STOP、15m 休眠生命周期、`GND + 017` 硬件复位与 `GPREGRET2` 连续崩溃回滚、USB Shell (`pf`) |
 | `boards/` | `nice!nano v2` DTS/分区覆盖（保留 UF2 + S340 6.1.1，App 基址 `0x00031000`）、`log_coach.conf`、`log_debug.conf`、`boards.json` |
 | [tools/](tools/README.md) | `dev.ps1`、`pf550_sync.html`（GitHub Pages 极简蓝牙拉取器）、`pf550_studio.html`（本地完整工作台）、`gas_wellness_sync.gs` + `gas_coach_ui.html`（Google Drive 私人在线教练）、`gas_log_upload.gs`（只写上传桥）、`pull_board.py`、`rowing_analyzer.py`、`multisport_analyzer.py`、`coach_brief.py`、`sync_wellness.py`、`init_wellness_history.py`、`serial_monitor.py`、`ble_verify.py`、`test_protocols.py` |
 | [.github/workflows/pages.yml](.github/workflows/pages.yml) | GitHub Actions 自动部署极简 nRF52840 蓝牙日志拉取器 `pf550_sync.html` 至 GitHub Pages（仅 `main` 触发，不含个人报告） |
@@ -99,4 +99,5 @@
 | `pf curve on\|off` | 开关实时力曲线诊断流（配合 `.\tools\dev.ps1 lab` 使用） |
 | `pf sim on\|off\|stop` | 桌面动态启停模拟划桨或注入四路同步停机事件 |
 | `pf timeout <秒>` / `pf wake` | 调整无拉桨自动休眠时长（默认 `900s`）或立即唤醒 |
+| `pf cfg [reset]` | 查看或一键恢复持久化配置（含上行/下行信号名称、四路开关、休眠与夜间灯效；保留 B 区训练记录） |
 | `pf led <0..10\|auto>` / `pf dump on\|off` | 预览 11 态蓝灯或开关原始报文抓包 |

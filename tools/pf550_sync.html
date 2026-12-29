@@ -321,6 +321,148 @@
   }
   .ops-box h4 { margin: 0; font-size: 12px; color: #cbd5e1; }
   .cfg-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+  .ops-tabs {
+    display: flex;
+    gap: 6px;
+    padding: 3px;
+    border-radius: 9px;
+    background: #080d16;
+    border: 1px solid var(--border);
+    margin-bottom: 11px;
+  }
+  .ops-tab {
+    flex: 1;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  }
+  .ops-tab:hover { color: var(--text); background: rgba(56, 189, 248, 0.06); }
+  .ops-tab.active {
+    background: rgba(56, 189, 248, 0.16);
+    border-color: rgba(56, 189, 248, 0.45);
+    color: #e0f2fe;
+  }
+  .sig-wrap { display: flex; flex-direction: column; gap: 10px; }
+  .sig-card {
+    background: #0b111c;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .sig-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #cbd5e1;
+  }
+  .sig-up-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+  }
+  .sig-up-row .sig-input-wrap { flex: 1 1 220px; min-width: 0; display: flex; align-items: center; gap: 6px; }
+  .sig-up-row input { flex: 1; min-width: 0; }
+  .sig-row {
+    display: grid;
+    grid-template-columns: 36px minmax(145px, 190px) minmax(0, 1fr) 68px;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 7px;
+    background: rgba(22, 32, 48, 0.42);
+    border: 1px solid rgba(35, 49, 72, 0.75);
+  }
+  .sig-row-name { display: flex; flex-direction: column; line-height: 1.25; }
+  .sig-row-name b { font-size: 12px; color: #e2e8f0; }
+  .sig-row-name span { font-size: 10.5px; color: var(--muted); }
+  .sig-row input[type="text"], .sig-row input[type="number"] { width: 100%; min-width: 0; }
+  .sig-row input.invalid, .sig-up-row input.invalid { border-color: #fb7185 !important; background: rgba(251, 113, 133, 0.08); }
+  .sig-row input:disabled { opacity: 0.42; cursor: not-allowed; }
+  .sig-cnt { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+  .sig-cnt.err { color: #fda4af; font-weight: 700; }
+  .sig-row .sig-meta { justify-self: end; text-align: right; }
+  @media (max-width: 580px) {
+    .sig-row {
+      grid-template-columns: 36px 1fr auto;
+      grid-template-areas:
+        "sw name meta"
+        "inp inp inp";
+      gap: 6px 8px;
+    }
+    .sig-row > .sig-toggle { grid-area: sw; }
+    .sig-row > .sig-row-name { grid-area: name; }
+    .sig-row > .sig-meta { grid-area: meta; }
+    .sig-row > input { grid-area: inp; }
+  }
+  .sig-toggle {
+    position: relative; display: inline-flex; align-items: center; cursor: pointer;
+    width: 34px; height: 18px; flex-shrink: 0;
+  }
+  .sig-toggle input { opacity: 0; width: 0; height: 0; }
+  .sig-slider {
+    position: absolute; inset: 0; background: #263449; border: 1px solid #3a5073;
+    border-radius: 999px; transition: 0.16s ease;
+  }
+  .sig-slider::before {
+    content: ""; position: absolute; width: 12px; height: 12px; left: 2px; top: 2px;
+    border-radius: 50%; background: #94a3b8; transition: 0.16s ease;
+  }
+  .sig-toggle input:checked + .sig-slider { background: rgba(56, 189, 248, 0.35); border-color: #38bdf8; }
+  .sig-toggle input:checked + .sig-slider::before { transform: translateX(16px); background: #e0f2fe; }
+  .sig-hint-box {
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    background: rgba(56, 189, 248, 0.07);
+    font-size: 11.5px;
+    color: #bae6fd;
+    min-height: 33px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    line-height: 1.4;
+  }
+  .sig-hint-box.err { border-color: rgba(251, 113, 133, 0.55); background: rgba(251, 113, 133, 0.1); color: #fecdd3; }
+  .sig-hint-box.warn { border-color: rgba(251, 191, 36, 0.45); background: rgba(251, 191, 36, 0.08); color: #fde68a; }
+  .sig-scan-panel {
+    padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: #070b11; display: flex; flex-direction: column; gap: 6px;
+  }
+  .sig-scan-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 5px 8px; border-radius: 6px; border: 1px solid transparent; cursor: pointer; font-size: 12px;
+  }
+  .sig-scan-item:hover { background: rgba(56, 189, 248, 0.1); }
+  .sig-scan-item.active { background: rgba(56, 189, 248, 0.18); border-color: #38bdf8; }
+  .sig-notes-fold {
+    font-size: 11.3px;
+    color: var(--muted);
+    background: rgba(11, 17, 28, 0.7);
+    border: 1px solid rgba(35, 49, 72, 0.85);
+    border-radius: 8px;
+    padding: 6px 10px;
+  }
+  .sig-notes-fold summary { cursor: pointer; color: #94a3b8; font-weight: 600; user-select: none; }
+  .sig-notes-fold[open] summary { margin-bottom: 6px; color: #cbd5e1; }
+  .sig-notes-fold .notes-body { line-height: 1.55; }
 
   .danger-strip {
     margin-top: 10px;
@@ -443,78 +585,173 @@
   <!-- Wireless Ops & Runtime Config Drawer (PF550-Sync v2) -->
   <section class="card hidden" id="opsCard">
     <div class="card-title">
-      <span>⚙️ 无线运维控制与持久化配置（PF550-Sync v2）</span>
+      <span>⚙️ 无线运维与设置（PF550-Sync v2）</span>
       <button class="sm" id="btnCloseOps">收起</button>
     </div>
-    <div class="ops-grid">
-      <div class="ops-box">
-        <h4>🎛 运行参数（掉电持久化于 A 区）</h4>
-        <div class="cfg-row">
-          <span>无动作休眠超时</span>
-          <select class="sm" id="selCfgIdle">
-            <option value="0">0s (永不休眠)</option>
-            <option value="300">5 分钟 (300s)</option>
-            <option value="600">10 分钟 (600s)</option>
-            <option value="900">15 分钟 (900s 默认)</option>
-            <option value="1800">30 分钟 (1800s)</option>
-            <option value="3600">60 分钟 (3600s)</option>
-          </select>
-        </div>
-        <div class="cfg-row">
-          <span>夜间 LED 亮度模式</span>
-          <select class="sm" id="selCfgLedDim">
-            <option value="0">正常柔光 (0)</option>
-            <option value="1">夜间 20% 低亮 (1)</option>
-            <option value="2">夜间熄灭·仅告警闪 (2)</option>
-          </select>
-        </div>
-        <div class="cfg-row">
-          <span>停桨自动开同步延迟</span>
-          <select class="sm" id="selCfgSyncIdle">
-            <option value="30">30 秒</option>
-            <option value="60">60 秒 (默认)</option>
-            <option value="120">120 秒</option>
-            <option value="180">180 秒</option>
-          </select>
-        </div>
-        <button class="primary sm" id="btnSaveBoardCfg">💾 写入开发板并持久保存</button>
-      </div>
 
-      <div class="ops-box">
-        <h4>🔧 快捷运维与灯效定位</h4>
-        <div class="btn-row">
-          <button class="sm" id="btnOpsWake">👁 唤醒表头扫描 (WAKE)</button>
-          <button class="sm" id="btnOpsFlush2">⚡ 立即落盘 (FLUSH)</button>
-        </div>
-        <div class="cfg-row">
-          <span>指示灯测试 / 找板子</span>
-          <div class="btn-row" style="gap:4px;">
-            <select class="sm" id="selLedTest">
-              <option value="auto">自动 (auto)</option>
-              <option value="10">10: 快闪找板 (ERROR)</option>
-              <option value="8">8: 警告慢闪 (GRACE)</option>
-              <option value="1">1: 呼吸波 (SEARCH)</option>
-              <option value="4">4: 常亮柔光 (LIVE)</option>
-              <option value="7">7: 三连脉冲 (CONN3)</option>
-            </select>
-            <button class="sm" id="btnOpsLed">应用</button>
-          </div>
-        </div>
-        <div class="hidden" id="opsSimRow" style="border-top:1px solid var(--border); padding-top:7px;">
+    <div class="ops-tabs" role="tablist">
+      <button type="button" class="ops-tab active" id="opsTabGeneral">🎛 运行参数与运维</button>
+      <button type="button" class="ops-tab" id="opsTabSignal">📡 上行 / 下行信号设置 <span class="pill ok" id="sigDirtyBadge" style="padding:1px 7px; font-size:10px;">已同步</span></button>
+    </div>
+
+    <!-- Tab 1: General Runtime Config & Quick Ops -->
+    <div id="opsPaneGeneral">
+      <div class="ops-grid">
+        <div class="ops-box">
+          <h4>🎛 运行参数（掉电持久化于 A 区）</h4>
           <div class="cfg-row">
-            <span>DEV 桌面模拟划桨</span>
+            <span>无动作休眠超时</span>
+            <select class="sm" id="selCfgIdle">
+              <option value="0">0s (永不休眠)</option>
+              <option value="300">5 分钟 (300s)</option>
+              <option value="600">10 分钟 (600s)</option>
+              <option value="900">15 分钟 (900s 默认)</option>
+              <option value="1800">30 分钟 (1800s)</option>
+              <option value="3600">60 分钟 (3600s)</option>
+            </select>
+          </div>
+          <div class="cfg-row">
+            <span>夜间 LED 亮度模式</span>
+            <select class="sm" id="selCfgLedDim">
+              <option value="0">正常柔光 (0)</option>
+              <option value="1">夜间 20% 低亮 (1)</option>
+              <option value="2">夜间熄灭·仅告警闪 (2)</option>
+            </select>
+          </div>
+          <div class="cfg-row">
+            <span>停桨自动开同步延迟</span>
+            <select class="sm" id="selCfgSyncIdle">
+              <option value="30">30 秒</option>
+              <option value="60">60 秒 (默认)</option>
+              <option value="120">120 秒</option>
+              <option value="180">180 秒</option>
+            </select>
+          </div>
+          <button class="primary sm" id="btnSaveBoardCfg">💾 写入开发板并持久保存</button>
+        </div>
+
+        <div class="ops-box">
+          <h4>🔧 快捷运维与灯效定位</h4>
+          <div class="btn-row">
+            <button class="sm" id="btnOpsWake">👁 唤醒表头扫描 (WAKE)</button>
+            <button class="sm" id="btnOpsFlush2">⚡ 立即落盘 (FLUSH)</button>
+          </div>
+          <div class="cfg-row">
+            <span>指示灯测试 / 找板子</span>
             <div class="btn-row" style="gap:4px;">
-              <button class="sm primary" id="btnSimOn">开始</button>
-              <button class="sm warn-btn" id="btnSimStop">停课</button>
-              <button class="sm" id="btnSimOff">关闭</button>
+              <select class="sm" id="selLedTest">
+                <option value="auto">自动 (auto)</option>
+                <option value="10">10: 快闪找板 (ERROR)</option>
+                <option value="8">8: 警告慢闪 (GRACE)</option>
+                <option value="1">1: 呼吸波 (SEARCH)</option>
+                <option value="4">4: 常亮柔光 (LIVE)</option>
+                <option value="7">7: 三连脉冲 (CONN3)</option>
+              </select>
+              <button class="sm" id="btnOpsLed">应用</button>
             </div>
           </div>
-        </div>
-        <div style="border-top:1px solid var(--border); padding-top:7px;" class="btn-row">
-          <button class="warn-btn sm" id="btnOpsReboot">🔄 软重启板子</button>
-          <button class="danger sm" id="btnOpsUf2">🚀 免按键进 UF2 刷机</button>
+          <div class="hidden" id="opsSimRow" style="border-top:1px solid var(--border); padding-top:7px;">
+            <div class="cfg-row">
+              <span>DEV 桌面模拟划桨</span>
+              <div class="btn-row" style="gap:4px;">
+                <button class="sm primary" id="btnSimOn">开始</button>
+                <button class="sm warn-btn" id="btnSimStop">停课</button>
+                <button class="sm" id="btnSimOff">关闭</button>
+              </div>
+            </div>
+          </div>
+          <div style="border-top:1px solid var(--border); padding-top:7px;" class="btn-row">
+            <button class="warn-btn sm" id="btnOpsReboot">🔄 软重启板子</button>
+            <button class="danger sm" id="btnOpsUf2">🚀 免按键进 UF2 刷机</button>
+          </div>
         </div>
       </div>
+    </div>
+
+    <!-- Tab 2: Upstream / Downstream Signal Settings -->
+    <div id="opsPaneSignal" class="sig-wrap hidden">
+      <div class="sig-hint-box" id="sigHintBox">
+        💡 鼠标指向或选中任意输入框，此处会显示限制要求与实时校验状态。
+      </div>
+
+      <!-- Upstream: Console -->
+      <div class="sig-card">
+        <div class="sig-card-head">
+          <span>⬆ 上行信号设置 <span class="muted" style="font-weight:400;">（对接划船机表头）</span></span>
+          <button class="sm" id="btnSigFillLast" type="button" disabled title="将当前或最近连上的物理表头全名填入并切为指定名称">填入当前表头</button>
+        </div>
+        <div class="sig-up-row">
+          <select class="sm" id="selSigRxMode">
+            <option value="0">通配符匹配</option>
+            <option value="1">指定名称</option>
+          </select>
+          <div class="sig-input-wrap">
+            <input type="text" class="sm" id="inpSigRxName" placeholder="如 PF-R550* 或 PF-R550-0200001">
+            <span class="sig-cnt" id="cntSigRxName" style="min-width:34px;">0/24</span>
+          </div>
+          <button class="sm primary" id="btnSigScan" type="button">🔍 搜索</button>
+        </div>
+        <div class="sig-scan-panel hidden" id="sigScanPanel">
+          <div style="display:flex; justify-content:space-between; align-items:center; font-size:11.5px;">
+            <b id="sigScanTitle" style="color:#7dd3fc;">扫描结果</b>
+            <button class="sm" id="btnSigScanClose" type="button" style="padding:2px 7px; font-size:11px;">关闭</button>
+          </div>
+          <div id="sigScanList" style="display:flex; flex-direction:column; gap:4px;"></div>
+          <div class="btn-row" style="justify-content:flex-end;">
+            <button class="sm primary" id="btnSigScanApply" type="button" disabled>确定使用所选型号</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Downstream: Apps & Sports Watch -->
+      <div class="sig-card">
+        <div class="sig-card-head">
+          <span>⬇ 下行信号设置 <span class="muted" style="font-weight:400;">（对接 APP 与运动手表）</span></span>
+          <span class="muted" style="font-size:11px; font-weight:400;">关闭开关即停用该路广播</span>
+        </div>
+
+        <div class="sig-row">
+          <label class="sig-toggle" title="开关船道 APP 广播"><input type="checkbox" id="chkOutPf550" checked><span class="sig-slider"></span></label>
+          <div class="sig-row-name"><b>船道 APP 范式</b><span>POWERFUN 划船机</span></div>
+          <input type="text" class="sm" id="inpSigPf550" placeholder="PF-R550-0200012">
+          <span class="sig-cnt sig-meta" id="cntSigPf550">0/15</span>
+        </div>
+
+        <div class="sig-row">
+          <label class="sig-toggle" title="开关 ErgData 广播"><input type="checkbox" id="chkOutPm5" checked><span class="sig-slider"></span></label>
+          <div class="sig-row-name"><b>ErgData 范式</b><span>C2 划船机 (PM5)</span></div>
+          <input type="text" class="sm" id="inpSigPm5" placeholder="PM5 430550012 Row">
+          <span class="sig-cnt sig-meta" id="cntSigPm5">0/24</span>
+        </div>
+
+        <div class="sig-row">
+          <label class="sig-toggle" title="开关 FTMS 广播"><input type="checkbox" id="chkOutFtms" checked><span class="sig-slider"></span></label>
+          <div class="sig-row-name"><b>FTMS 范式</b><span>Zwift / MyWhoosh</span></div>
+          <input type="text" class="sm" id="inpSigFtms" placeholder="PF550-FTMS-Row">
+          <span class="sig-cnt sig-meta" id="cntSigFtms">0/15</span>
+        </div>
+
+        <div class="sig-row">
+          <label class="sig-toggle" title="开关 ANT+ 通道"><input type="checkbox" id="chkOutAnt" checked><span class="sig-slider"></span></label>
+          <div class="sig-row-name"><b>ANT+ 范式</b><span>运动手表 (数字设备号)</span></div>
+          <input type="number" class="sm" id="inpSigAnt" min="1" max="65535" step="1" placeholder="55000">
+          <span class="pill sig-meta" id="antPreviewPill" style="font-size:10.5px; padding:2px 7px;">FE-C 55000</span>
+        </div>
+      </div>
+
+      <div class="btn-row" style="justify-content:space-between;">
+        <button class="sm" id="btnSigDefaults" type="button">↩ 恢复默认名称</button>
+        <button class="primary sm" id="btnSaveSigCfg" type="button">💾 保存信号配置并持久写入</button>
+      </div>
+
+      <details class="sig-notes-fold">
+        <summary>📖 查看命名限制与硬件防误配复位说明</summary>
+        <div class="notes-body">
+          • <b>上行信号设置</b>：通配符支持 <code>*</code>（任意字符）和 <code>?</code>（单个字符），点击「搜索」可让开发板实扫附近表头，确认后自动切换为「指定名称」精准绑定；板子始终自动排除自身对外名称，不会自连。<br>
+          • <b>下行信号设置</b>：船道与 FTMS 受 BLE 主广播包 31 字节限制，上限 <b>15 个英文/数字/符号</b>；ErgData 上限 <b>24 个字符</b>；ANT+ 不传输文字名称，手表通过 <b>1–65535 数字设备号</b>识别（如 <code>FE-C 55000</code>）。<code>PF550-Sync</code> 运维通道始终保留。<br>
+          • <b>硬件防误配兜底</b>：无需进刷机模式——<b>通电运行中直接用镊子短接</b> nice!nano v2 左侧边缘相邻的 <b><code>GND</code> 与 <code>017</code> (P0.17)</b> 焊盘约 1 秒（或上电/复位时短接），蓝灯快闪 5 下并自动重启，即清空错误参数并恢复出厂默认（<b>保留 B 区历史划船记录</b>）；连续 3 次异常重启也会自动回滚默认配置。
+        </div>
+      </details>
     </div>
   </section>
 
@@ -1250,8 +1487,189 @@
     if (r.json) {
       state.sysInfo = r.json;
       renderSysGrid();
+      if ($('btnSigFillLast')) $('btnSigFillLast').disabled = !(r.json.rower?.name);
       logBle(`[SYS] rower=${r.json.rower?.state} bat=${r.json.rower?.bat}% pf=${r.json.ble?.pf550} pm5=${r.json.ble?.pm5} ftms=${r.json.ble?.ftms} ant=${r.json.ant?.open ? 'OPEN' : 'OFF'}`);
     }
+  }
+
+  const SIG_DEFAULTS = {
+    rx_mode: 0,
+    rx_name: 'PF-R550*',
+    out_mask: 0x0F,
+    pf550_name: 'PF-R550-0200012',
+    pm5_name: 'PM5 430550012 Row',
+    ftms_name: 'PF550-FTMS-Row',
+    ant_dev_num: 55000,
+  };
+  let sigFocusKey = '';
+  let sigScanSelected = '';
+  let sigScanDevices = [];
+  let sigDirty = false;
+
+  const SIG_RULES = {
+    rx_name: { label: '上行接收名称/规则', max: 24, hint: '仅限可打印 ASCII（英文/数字/符号，禁止引号与反斜杠），1–24 字符；通配符模式支持 * 与 ?。' },
+    pf550_name: { label: '船道 APP 名称', max: 15, hint: 'BLE 主广播包上限 1–15 个 ASCII 字符；建议保留 PF-R550 前缀以确保船道 App 秒搜。' },
+    pm5_name: { label: 'ErgData (PM5) 名称', max: 24, hint: '位于 Scan Response，1–24 个 ASCII 字符（允许空格）；建议保留 PM5 前缀。' },
+    ftms_name: { label: 'FTMS 名称', max: 15, hint: 'BLE 主广播包上限 1–15 个 ASCII 字符；用于 Zwift / MyWhoosh / EXR 识别。' },
+    ant_dev_num: { label: 'ANT+ 设备号', hint: 'ANT+ 不传输文字名称，请输入 1–65535 纯数字设备号（手表显示为 FE-C <数字>）。' },
+  };
+
+  function isValidAsciiName(s, maxLen) {
+    if (!s || s.length < 1 || s.length > maxLen) return false;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c < 0x20 || c > 0x7E || s[i] === '"' || s[i] === '\\') return false;
+    }
+    return true;
+  }
+
+  function getSigFormState() {
+    const outMask =
+      ($('chkOutPf550').checked ? 1 : 0) |
+      ($('chkOutPm5').checked ? 2 : 0) |
+      ($('chkOutFtms').checked ? 4 : 0) |
+      ($('chkOutAnt').checked ? 8 : 0);
+    return {
+      rx_mode: Number($('selSigRxMode').value) === 1 ? 1 : 0,
+      rx_name: $('inpSigRxName').value,
+      out_mask: outMask,
+      pf550_name: $('inpSigPf550').value,
+      pm5_name: $('inpSigPm5').value,
+      ftms_name: $('inpSigFtms').value,
+      ant_dev_num: Number($('inpSigAnt').value),
+    };
+  }
+
+  function setSigHint(text, cls = '') {
+    const box = $('sigHintBox');
+    if (!box) return;
+    box.className = `sig-hint-box ${cls}`.trim();
+    box.textContent = text;
+  }
+
+  function validateSigForm(focusHintOnly = false) {
+    const f = getSigFormState();
+    const isWild = f.rx_mode === 0;
+    $('btnSigScan').classList.toggle('hidden', !isWild);
+    $('inpSigPf550').disabled = !(f.out_mask & 1);
+    $('inpSigPm5').disabled = !(f.out_mask & 2);
+    $('inpSigFtms').disabled = !(f.out_mask & 4);
+    $('inpSigAnt').disabled = !(f.out_mask & 8);
+    $('antPreviewPill').textContent = (f.out_mask & 8) ? `FE-C ${Number.isInteger(f.ant_dev_num) && f.ant_dev_num >= 1 && f.ant_dev_num <= 65535 ? f.ant_dev_num : '?'}` : '已关闭';
+
+    const errs = {};
+    const warns = {};
+    const setCnt = (id, len, max, bad) => {
+      const el = $(id);
+      if (!el) return;
+      el.textContent = `${len}/${max}`;
+      el.classList.toggle('err', !!bad);
+    };
+
+    const rxBad = !isValidAsciiName(f.rx_name, 24);
+    setCnt('cntSigRxName', f.rx_name.length, 24, rxBad);
+    if (rxBad) errs.rx_name = '上行接收名称须为 1–24 个可打印 ASCII 字符（不含中文、引号或反斜杠）。';
+
+    const pfOn = !!(f.out_mask & 1);
+    const pfBad = pfOn && !isValidAsciiName(f.pf550_name, 15);
+    setCnt('cntSigPf550', f.pf550_name.length, 15, pfBad);
+    if (pfBad) errs.pf550_name = '船道 APP 名称须为 1–15 个可打印 ASCII 字符（不含中文、引号或反斜杠）。';
+    else if (pfOn && !f.pf550_name.startsWith('PF-R550')) warns.pf550_name = '提示：船道 App 通常按 PF-R550 前缀筛选设备，修改前缀可能导致搜索不到。';
+
+    if (!rxBad && pfOn && !pfBad && f.rx_mode === 1 && f.rx_name === f.pf550_name) {
+      errs.rx_name = '冲突：上行「指定名称」不可与船道 APP 对外广播名称完全相同（防自连）。';
+      errs.pf550_name = errs.rx_name;
+    }
+
+    const pm5On = !!(f.out_mask & 2);
+    const pm5Bad = pm5On && !isValidAsciiName(f.pm5_name, 24);
+    setCnt('cntSigPm5', f.pm5_name.length, 24, pm5Bad);
+    if (pm5Bad) errs.pm5_name = 'ErgData (PM5) 名称须为 1–24 个可打印 ASCII 字符（不含中文、引号或反斜杠）。';
+    else if (pm5On && !f.pm5_name.startsWith('PM5 ')) warns.pm5_name = '提示：建议保留 "PM5 " 前缀以便 ErgData 正常识别展示。';
+
+    const ftmsOn = !!(f.out_mask & 4);
+    const ftmsBad = ftmsOn && !isValidAsciiName(f.ftms_name, 15);
+    setCnt('cntSigFtms', f.ftms_name.length, 15, ftmsBad);
+    if (ftmsBad) errs.ftms_name = 'FTMS 名称须为 1–15 个可打印 ASCII 字符（不含中文、引号或反斜杠）。';
+
+    const antOn = !!(f.out_mask & 8);
+    const antBad = antOn && (!Number.isInteger(f.ant_dev_num) || f.ant_dev_num < 1 || f.ant_dev_num > 65535);
+    if (antBad) errs.ant_dev_num = 'ANT+ 设备号须为 1–65535 之间的整数。';
+
+    $('inpSigRxName').classList.toggle('invalid', !!errs.rx_name);
+    $('inpSigPf550').classList.toggle('invalid', !!errs.pf550_name);
+    $('inpSigPm5').classList.toggle('invalid', !!errs.pm5_name);
+    $('inpSigFtms').classList.toggle('invalid', !!errs.ftms_name);
+    $('inpSigAnt').classList.toggle('invalid', !!errs.ant_dev_num);
+
+    const errKeys = Object.keys(errs);
+    $('btnSaveSigCfg').disabled = errKeys.length > 0;
+    const badge = $('sigDirtyBadge');
+    if (badge) {
+      if (errKeys.length > 0) { badge.className = 'pill err'; badge.textContent = '参数有误'; }
+      else if (sigDirty) { badge.className = 'pill warn'; badge.textContent = '有未保存修改'; }
+      else { badge.className = 'pill ok'; badge.textContent = '已同步'; }
+    }
+
+    if (sigFocusKey && errs[sigFocusKey]) {
+      setSigHint(`❌ ${errs[sigFocusKey]}`, 'err');
+    } else if (errKeys.length > 0 && !focusHintOnly) {
+      setSigHint(`❌ ${errs[errKeys[0]]}（修正后才可保存）`, 'err');
+    } else if (sigFocusKey && warns[sigFocusKey]) {
+      setSigHint(`⚠️ ${warns[sigFocusKey]}`, 'warn');
+    } else if (f.out_mask === 0) {
+      setSigHint('⚠️ 已关闭全部 4 路下行广播（仅保留板载黑匣子记录与 PF550-Sync 运维通道）。', 'warn');
+    } else if (sigFocusKey && SIG_RULES[sigFocusKey]) {
+      setSigHint(`ℹ️ ${SIG_RULES[sigFocusKey].label}：${SIG_RULES[sigFocusKey].hint}`, '');
+    } else if (errKeys.length === 0) {
+      setSigHint('💡 鼠标指向或选中任意输入框，此处会显示该项的命名限制要求与实时校验状态。', '');
+    }
+    return errKeys.length === 0;
+  }
+
+  function applyCfgToSigForm(c) {
+    $('selSigRxMode').value = String(c.rx_mode != null ? c.rx_mode : SIG_DEFAULTS.rx_mode);
+    $('inpSigRxName').value = c.rx_name != null ? c.rx_name : SIG_DEFAULTS.rx_name;
+    const mask = c.out_mask != null ? Number(c.out_mask) : SIG_DEFAULTS.out_mask;
+    $('chkOutPf550').checked = !!(mask & 1);
+    $('chkOutPm5').checked = !!(mask & 2);
+    $('chkOutFtms').checked = !!(mask & 4);
+    $('chkOutAnt').checked = !!(mask & 8);
+    $('inpSigPf550').value = c.pf550_name != null ? c.pf550_name : SIG_DEFAULTS.pf550_name;
+    $('inpSigPm5').value = c.pm5_name != null ? c.pm5_name : SIG_DEFAULTS.pm5_name;
+    $('inpSigFtms').value = c.ftms_name != null ? c.ftms_name : SIG_DEFAULTS.ftms_name;
+    $('inpSigAnt').value = String(c.ant_dev_num != null ? c.ant_dev_num : SIG_DEFAULTS.ant_dev_num);
+    const lastRower = state.sysInfo?.rower?.name || '';
+    $('btnSigFillLast').disabled = !lastRower;
+    sigDirty = false;
+    validateSigForm(true);
+  }
+
+  function renderSigScanList() {
+    const box = $('sigScanList');
+    if (!sigScanDevices.length) {
+      box.innerHTML = '<div class="muted" style="font-size:11.5px; padding:4px;">未发现匹配设备，请确认划船机表头已唤醒或放宽通配符。</div>';
+      $('btnSigScanApply').disabled = true;
+      return;
+    }
+    box.innerHTML = sigScanDevices.map((d, i) => {
+      const active = sigScanSelected === d.name ? 'active' : '';
+      const rssiTxt = d.connected ? '已连接' : `${d.rssi} dBm`;
+      const addrTail = d.addr && d.addr !== 'CONNECTED' ? d.addr.slice(-5) : '';
+      return `<div class="sig-scan-item ${active}" data-idx="${i}">
+        <span><b>${d.name}</b> ${d.connected ? '<span class="pill ok" style="padding:0 6px;font-size:10px;">当前表头</span>' : ''}</span>
+        <span class="muted" style="font-variant-numeric:tabular-nums;">${rssiTxt}${addrTail ? ' · ' + addrTail : ''}</span>
+      </div>`;
+    }).join('');
+    box.querySelectorAll('.sig-scan-item').forEach(el => {
+      el.onclick = () => {
+        const d = sigScanDevices[Number(el.dataset.idx)];
+        if (!d) return;
+        sigScanSelected = d.name;
+        renderSigScanList();
+      };
+    });
+    $('btnSigScanApply').disabled = !sigScanSelected;
   }
 
   async function bleLoadCfg() {
@@ -1261,6 +1679,7 @@
       $('selCfgIdle').value = String(r.json.idle_timeout);
       $('selCfgLedDim').value = String(r.json.led_dim);
       $('selCfgSyncIdle').value = String(r.json.sync_idle_s);
+      applyCfgToSigForm(r.json);
     }
   }
 
@@ -1710,6 +2129,15 @@
     if (!card.classList.contains('hidden')) await bleLoadCfg().catch(e => logBle(`[ERR] CFG: ${e.message}`));
   };
   $('btnCloseOps').onclick = () => $('opsCard').classList.add('hidden');
+  function switchOpsTab(which) {
+    const isSig = which === 'signal';
+    $('opsTabGeneral').classList.toggle('active', !isSig);
+    $('opsTabSignal').classList.toggle('active', isSig);
+    $('opsPaneGeneral').classList.toggle('hidden', isSig);
+    $('opsPaneSignal').classList.toggle('hidden', !isSig);
+  }
+  $('opsTabGeneral').onclick = () => switchOpsTab('general');
+  $('opsTabSignal').onclick = () => switchOpsTab('signal');
 
   $('btnSaveCloudCfg').onclick = () => {
     const upUrl = $('inpUploadUrl').value.trim(), upTok = $('inpUploadToken').value.trim(), coUrl = $('inpCoachUrl').value.trim();
@@ -1794,6 +2222,107 @@
       logBle('[CFG] 参数已写入开发板并持久保存');
       showToast('配置已写入开发板（掉电不丢失）');
     } catch (e) { logBle(`[ERR] ${e.message}`); showToast(e.message, 3500); }
+  };
+
+  // Wire Signal Settings UI (hover/focus hint, toggle disable, validation, SCAN probe)
+  [
+    ['inpSigRxName', 'rx_name'],
+    ['inpSigPf550', 'pf550_name'],
+    ['inpSigPm5', 'pm5_name'],
+    ['inpSigFtms', 'ftms_name'],
+    ['inpSigAnt', 'ant_dev_num'],
+  ].forEach(([id, key]) => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener('mouseenter', () => { sigFocusKey = key; validateSigForm(true); });
+    el.addEventListener('focus', () => { sigFocusKey = key; validateSigForm(true); });
+    el.addEventListener('input', () => { sigDirty = true; sigFocusKey = key; validateSigForm(false); });
+  });
+  ['selSigRxMode', 'chkOutPf550', 'chkOutPm5', 'chkOutFtms', 'chkOutAnt'].forEach(id => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener('change', () => { sigDirty = true; validateSigForm(false); });
+  });
+  $('btnSigFillLast').onclick = () => {
+    const name = state.sysInfo?.rower?.name || '';
+    if (!name) return;
+    $('selSigRxMode').value = '1';
+    $('inpSigRxName').value = name;
+    sigDirty = true;
+    validateSigForm(false);
+    showToast(`已填入当前表头名：${name}`);
+  };
+  $('btnSigDefaults').onclick = () => {
+    applyCfgToSigForm(SIG_DEFAULTS);
+    sigDirty = true;
+    validateSigForm(false);
+    showToast('已回填默认名称，点击「保存信号配置」后写入开发板');
+  };
+  $('btnSigScanClose').onclick = () => $('sigScanPanel').classList.add('hidden');
+  $('btnSigScan').onclick = async () => {
+    const pat = $('inpSigRxName').value.trim() || 'PF-R550*';
+    if (!isValidAsciiName(pat, 24)) { sigFocusKey = 'rx_name'; validateSigForm(false); return; }
+    $('btnSigScan').disabled = true;
+    $('btnSigScan').textContent = '扫描中 (4s)...';
+    $('sigScanPanel').classList.remove('hidden');
+    $('sigScanTitle').textContent = `正在扫描匹配 "${pat}" 的设备...`;
+    $('sigScanList').innerHTML = '<div class="muted" style="font-size:11.5px; padding:4px;">请确保划船机表头处于唤醒状态...</div>';
+    $('btnSigScanApply').disabled = true;
+    try {
+      const r = await bleExecJson(`SCAN ${pat}`, 9000);
+      if (r.status === 0 && r.json?.ok) {
+        sigScanDevices = Array.isArray(r.json.devices) ? r.json.devices : [];
+        sigScanSelected = sigScanDevices.length ? sigScanDevices[0].name : '';
+        $('sigScanTitle').textContent = `扫描完成：共找到 ${sigScanDevices.length} 台设备`;
+        renderSigScanList();
+      } else {
+        throw new Error(r.json?.err || r.text.trim());
+      }
+    } catch (e) {
+      logBle(`[ERR] SCAN: ${e.message}`);
+      $('sigScanTitle').textContent = '扫描失败';
+      $('sigScanList').innerHTML = `<div style="color:#fda4af; font-size:11.5px; padding:4px;">${e.message}</div>`;
+    } finally {
+      $('btnSigScan').disabled = false;
+      $('btnSigScan').textContent = '🔍 搜索';
+    }
+  };
+  $('btnSigScanApply').onclick = () => {
+    if (!sigScanSelected) return;
+    $('inpSigRxName').value = sigScanSelected;
+    $('selSigRxMode').value = '1';
+    $('sigScanPanel').classList.add('hidden');
+    sigDirty = true;
+    validateSigForm(false);
+    showToast(`已锁定表头「${sigScanSelected}」，记得点击保存`);
+  };
+  $('btnSaveSigCfg').onclick = async () => {
+    if (!validateSigForm(false)) return;
+    const f = getSigFormState();
+    try {
+      // Safe order: temporarily switch rx_mode=0 if changing names avoids transient exact==pf550 conflict
+      const pairs = [
+        ['rx_mode', '0'],
+        ['pf550_name', f.pf550_name],
+        ['pm5_name', f.pm5_name],
+        ['ftms_name', f.ftms_name],
+        ['out_mask', String(f.out_mask)],
+        ['ant_dev_num', String(f.ant_dev_num)],
+        ['rx_name', f.rx_name],
+        ['rx_mode', String(f.rx_mode)],
+      ];
+      let lastRes = null;
+      for (const [k, v] of pairs) {
+        const r = await bleExecJson(`CFG ${k} ${v}`, 6000);
+        if (r.status !== 0 || !r.json?.ok) throw new Error(`CFG ${k} 失败: ${r.text.trim()}`);
+        lastRes = r.json;
+      }
+      if (lastRes) state.cfgInfo = lastRes;
+      sigDirty = false;
+      validateSigForm(true);
+      logBle('[CFG] 上行 / 下行信号配置已写入开发板并持久保存');
+      showToast('信号配置已保存（掉电不丢失；手机如缓存旧名请重搜）', 4000);
+    } catch (e) { logBle(`[ERR] ${e.message}`); showToast(e.message, 4000); }
   };
   $('btnOpsWake').onclick = async () => {
     try {

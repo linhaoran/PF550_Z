@@ -793,6 +793,27 @@
     pointer-events: none;
   }
   .toast.show { opacity: 1; transform: translateY(0); }
+  .ops-tabs { display: flex; gap: 6px; padding: 3px; border-radius: 8px; background: #070b11; border: 1px solid var(--border); }
+  .ops-tab { flex: 1; border: 1px solid transparent; background: transparent; color: var(--muted); font-size: 11.5px; font-weight: 600; padding: 5px 9px; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+  .ops-tab:hover { color: var(--text); background: rgba(56,189,248,0.06); }
+  .ops-tab.active { background: rgba(56,189,248,0.16); border-color: rgba(56,189,248,0.45); color: #e0f2fe; }
+  .ops-subcard { background: #0b111c; border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; display: flex; flex-direction: column; gap: 7px; }
+  .ops-subhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; font-size: 11.5px; font-weight: 700; color: #cbd5e1; }
+  .ops-sig-row { display: grid; grid-template-columns: 34px 160px minmax(0,1fr) 68px; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; background: rgba(22,32,48,0.45); border: 1px solid rgba(35,49,72,0.75); }
+  .ops-sig-row .sig-lbl { display: flex; flex-direction: column; line-height: 1.2; }
+  .ops-sig-row .sig-lbl b { font-size: 11.5px; color: #e2e8f0; }
+  .ops-sig-row .sig-lbl span { font-size: 10px; color: var(--muted); }
+  .ops-sig-row input[type="text"], .ops-sig-row input[type="number"] { width: 100%; min-width: 0; padding: 3px 7px; font-size: 11px; background: #070b11; color: #e6edf7; border: 1px solid var(--border); border-radius: 5px; }
+  .ops-sig-row input:disabled { opacity: 0.42; cursor: not-allowed; }
+  .ops-sig-toggle { position: relative; display: inline-flex; align-items: center; cursor: pointer; width: 32px; height: 17px; flex-shrink: 0; }
+  .ops-sig-toggle input { opacity: 0; width: 0; height: 0; }
+  .ops-sig-slider { position: absolute; inset: 0; background: #263449; border: 1px solid #3a5073; border-radius: 999px; transition: 0.16s ease; }
+  .ops-sig-slider::before { content: ""; position: absolute; width: 11px; height: 11px; left: 2px; top: 2px; border-radius: 50%; background: #94a3b8; transition: 0.16s ease; }
+  .ops-sig-toggle input:checked + .ops-sig-slider { background: rgba(56,189,248,0.35); border-color: #38bdf8; }
+  .ops-sig-toggle input:checked + .ops-sig-slider::before { transform: translateX(15px); background: #e0f2fe; }
+  .ops-notes-fold { font-size: 10.8px; color: var(--muted); background: rgba(7,11,17,0.7); border: 1px solid rgba(35,49,72,0.85); border-radius: 7px; padding: 5px 9px; }
+  .ops-notes-fold summary { cursor: pointer; color: #94a3b8; font-weight: 600; }
+  .ops-notes-fold[open] summary { margin-bottom: 5px; color: #cbd5e1; }
 </style>
 </head>
 <body>
@@ -1106,46 +1127,138 @@
           <div class="hidden" id="bleSysGrid" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:6px;"></div>
 
           <!-- Collapsible Wireless Ops & Runtime Config Drawer -->
-          <div class="hidden" id="bleOpsPanel" style="padding:8px 10px; border-radius:8px; background:rgba(16,23,35,0.9); border:1px solid var(--border); display:flex; flex-direction:column; gap:7px; font-size:11.5px;">
-            <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px;">
-              <b>⚙️ 无线持久化参数与板载运维</b>
-              <div style="display:flex; flex-wrap:wrap; gap:5px;">
-                <button id="btnBleOpsWake" style="padding:2px 8px; font-size:11px;">👁 WAKE 唤醒</button>
-                <button id="btnBleOpsFlush" style="padding:2px 8px; font-size:11px;">⚡ FLUSH 落盘</button>
-                <button id="btnBleOpsReboot" style="padding:2px 8px; font-size:11px; color:#fde68a;">🔄 软重启</button>
-                <button class="danger" id="btnBleOpsUf2" style="padding:2px 8px; font-size:11px;">🚀 进 UF2 刷机</button>
+          <div class="hidden" id="bleOpsPanel" style="padding:10px 11px; border-radius:9px; background:rgba(16,23,35,0.92); border:1px solid var(--border); display:flex; flex-direction:column; gap:9px; font-size:11.5px;">
+            <div class="ops-tabs" role="tablist">
+              <button type="button" class="ops-tab active" id="bleOpsTabGeneral">🎛 运行参数与运维</button>
+              <button type="button" class="ops-tab" id="bleOpsTabSignal">📡 上行 / 下行信号设置 <span class="pill ok" id="bleSigDirtyBadge" style="font-size:10px; padding:0 6px;">已同步</span></button>
+            </div>
+
+            <!-- Tab 1: General Config & Quick Ops -->
+            <div id="bleOpsPaneGeneral" style="display:flex; flex-direction:column; gap:8px;">
+              <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:9px;">
+                <div class="ops-subcard">
+                  <div class="ops-subhead"><span>🎛 运行参数（掉电持久化于 A 区）</span></div>
+                  <label style="display:flex; justify-content:space-between; align-items:center;">无动作休眠超时
+                    <select id="selBleCfgIdle" style="padding:2px 6px; font-size:11px;">
+                      <option value="0">0s (关闭)</option><option value="300">300s</option><option value="600">600s</option>
+                      <option value="900">900s (默认)</option><option value="1800">1800s</option><option value="3600">3600s</option>
+                    </select>
+                  </label>
+                  <label style="display:flex; justify-content:space-between; align-items:center;">夜间 LED 亮度
+                    <select id="selBleCfgDim" style="padding:2px 6px; font-size:11px;">
+                      <option value="0">0 正常柔光</option><option value="1">1 低亮20%</option><option value="2">2 熄灭</option>
+                    </select>
+                  </label>
+                  <label style="display:flex; justify-content:space-between; align-items:center;">停桨开同步延迟
+                    <select id="selBleCfgSync" style="padding:2px 6px; font-size:11px;">
+                      <option value="30">30s</option><option value="60">60s (默认)</option><option value="120">120s</option><option value="180">180s</option>
+                    </select>
+                  </label>
+                  <button class="primary" id="btnBleSaveCfg" style="padding:4px 9px; font-size:11px;">💾 写入开发板并持久保存</button>
+                </div>
+
+                <div class="ops-subcard">
+                  <div class="ops-subhead"><span>🔧 快捷运维与灯效定位</span></div>
+                  <div style="display:flex; flex-wrap:wrap; gap:5px;">
+                    <button id="btnBleOpsWake" style="padding:3px 8px; font-size:11px;">👁 WAKE 唤醒</button>
+                    <button id="btnBleOpsFlush" style="padding:3px 8px; font-size:11px;">⚡ FLUSH 落盘</button>
+                  </div>
+                  <label style="display:flex; justify-content:space-between; align-items:center; gap:6px;">指示灯 / 找板子
+                    <span style="display:inline-flex; gap:4px;">
+                      <select id="selBleLedTest" style="padding:2px 6px; font-size:11px;">
+                        <option value="auto">auto</option><option value="10">10 快闪找板</option><option value="1">1 呼吸</option><option value="4">4 常亮</option>
+                      </select>
+                      <button id="btnBleOpsLed" style="padding:2px 8px; font-size:11px;">应用</button>
+                    </span>
+                  </label>
+                  <div class="hidden" id="bleOpsSimRow" style="display:flex; align-items:center; justify-content:space-between; gap:6px; border-top:1px solid var(--border); padding-top:6px;">
+                    <span class="muted">DEV 模拟器</span>
+                    <span style="display:inline-flex; gap:4px;">
+                      <button class="primary" id="btnBleSimOn" style="padding:2px 7px; font-size:11px;">on</button>
+                      <button id="btnBleSimStop" style="padding:2px 7px; font-size:11px;">stop</button>
+                      <button id="btnBleSimOff" style="padding:2px 7px; font-size:11px;">off</button>
+                    </span>
+                  </div>
+                  <div style="display:flex; flex-wrap:wrap; gap:5px; border-top:1px solid var(--border); padding-top:6px;">
+                    <button id="btnBleOpsReboot" style="padding:3px 8px; font-size:11px; color:#fde68a;">🔄 软重启</button>
+                    <button class="danger" id="btnBleOpsUf2" style="padding:3px 8px; font-size:11px;">🚀 进 UF2 刷机</button>
+                  </div>
+                </div>
               </div>
             </div>
-            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
-              <label>休眠:
-                <select id="selBleCfgIdle" style="padding:2px 6px; font-size:11px;">
-                  <option value="0">0s (关闭)</option><option value="300">300s</option><option value="600">600s</option>
-                  <option value="900">900s</option><option value="1800">1800s</option><option value="3600">3600s</option>
-                </select>
-              </label>
-              <label>夜间灯:
-                <select id="selBleCfgDim" style="padding:2px 6px; font-size:11px;">
-                  <option value="0">0 正常</option><option value="1">1 低亮20%</option><option value="2">2 熄灭</option>
-                </select>
-              </label>
-              <label>停桨开同步:
-                <select id="selBleCfgSync" style="padding:2px 6px; font-size:11px;">
-                  <option value="30">30s</option><option value="60">60s</option><option value="120">120s</option><option value="180">180s</option>
-                </select>
-              </label>
-              <button class="primary" id="btnBleSaveCfg" style="padding:2px 9px; font-size:11px;">💾 保存配置</button>
-              <label style="margin-left:auto;">灯效:
-                <select id="selBleLedTest" style="padding:2px 6px; font-size:11px;">
-                  <option value="auto">auto</option><option value="10">10 快闪找板</option><option value="1">1 呼吸</option><option value="4">4 常亮</option>
-                </select>
-                <button id="btnBleOpsLed" style="padding:2px 7px; font-size:11px;">设灯</button>
-              </label>
-            </div>
-            <div class="hidden" id="bleOpsSimRow" style="display:flex; align-items:center; gap:6px; border-top:1px solid var(--border); padding-top:6px;">
-              <span class="muted">DEV 无线模拟器：</span>
-              <button class="primary" id="btnBleSimOn" style="padding:2px 8px; font-size:11px;">SIM on</button>
-              <button id="btnBleSimStop" style="padding:2px 8px; font-size:11px;">SIM stop</button>
-              <button id="btnBleSimOff" style="padding:2px 8px; font-size:11px;">SIM off</button>
+
+            <!-- Tab 2: Upstream / Downstream Signal Settings -->
+            <div id="bleOpsPaneSignal" class="hidden" style="display:flex; flex-direction:column; gap:8px;">
+              <div id="bleSigHintBox" style="padding:6px 9px; border-radius:7px; border:1px solid rgba(56,189,248,0.3); background:rgba(56,189,248,0.08); color:#bae6fd; font-size:11px; line-height:1.4;">
+                💡 鼠标指向或选中任意输入框，此处会显示限制要求与实时校验状态。
+              </div>
+
+              <div class="ops-subcard">
+                <div class="ops-subhead">
+                  <span>⬆ 上行信号设置 <span class="muted" style="font-weight:400;">（对接划船机表头）</span></span>
+                  <button id="btnBleSigFillLast" type="button" disabled style="padding:2px 8px; font-size:10.5px;">填入当前表头</button>
+                </div>
+                <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
+                  <select id="selBleSigRxMode" style="padding:3px 6px; font-size:11px;">
+                    <option value="0">通配符匹配</option>
+                    <option value="1">指定名称</option>
+                  </select>
+                  <input type="text" id="inpBleSigRxName" placeholder="PF-R550*" style="flex:1 1 180px; min-width:0; padding:3px 7px; font-size:11px; background:#070b11; color:#e6edf7; border:1px solid var(--border); border-radius:5px;">
+                  <span id="cntBleSigRxName" class="muted" style="font-size:10.5px; min-width:32px; text-align:right;">0/24</span>
+                  <button id="btnBleSigScan" type="button" class="primary" style="padding:3px 9px; font-size:11px;">🔍 搜索</button>
+                </div>
+                <div class="hidden" id="bleSigScanPanel" style="padding:6px 8px; border-radius:6px; border:1px solid var(--border); background:#070b11; display:flex; flex-direction:column; gap:5px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <b id="bleSigScanTitle" style="color:#7dd3fc; font-size:11px;">扫描结果</b>
+                    <button id="btnBleSigScanClose" type="button" style="padding:1px 6px; font-size:10.5px;">关闭</button>
+                  </div>
+                  <div id="bleSigScanList" style="display:flex; flex-direction:column; gap:3px;"></div>
+                  <button id="btnBleSigScanApply" type="button" class="primary" disabled style="padding:2px 8px; font-size:10.5px; align-self:flex-end;">确定使用所选型号</button>
+                </div>
+              </div>
+
+              <div class="ops-subcard">
+                <div class="ops-subhead">
+                  <span>⬇ 下行信号设置 <span class="muted" style="font-weight:400;">（对接 APP 与运动手表）</span></span>
+                  <span class="muted" style="font-size:10.5px; font-weight:400;">关闭开关即停用该路广播</span>
+                </div>
+                <div class="ops-sig-row">
+                  <label class="ops-sig-toggle" title="开关船道 APP 广播"><input type="checkbox" id="chkBleOutPf550" checked><span class="ops-sig-slider"></span></label>
+                  <div class="sig-lbl"><b>船道 APP 范式</b><span>POWERFUN 划船机</span></div>
+                  <input type="text" id="inpBleSigPf550" placeholder="PF-R550-0200012">
+                  <span id="cntBleSigPf550" class="muted" style="font-size:10.5px; text-align:right;">0/15</span>
+                </div>
+                <div class="ops-sig-row">
+                  <label class="ops-sig-toggle" title="开关 ErgData 广播"><input type="checkbox" id="chkBleOutPm5" checked><span class="ops-sig-slider"></span></label>
+                  <div class="sig-lbl"><b>ErgData 范式</b><span>C2 划船机 (PM5)</span></div>
+                  <input type="text" id="inpBleSigPm5" placeholder="PM5 430550012 Row">
+                  <span id="cntBleSigPm5" class="muted" style="font-size:10.5px; text-align:right;">0/24</span>
+                </div>
+                <div class="ops-sig-row">
+                  <label class="ops-sig-toggle" title="开关 FTMS 广播"><input type="checkbox" id="chkBleOutFtms" checked><span class="ops-sig-slider"></span></label>
+                  <div class="sig-lbl"><b>FTMS 范式</b><span>Zwift / MyWhoosh</span></div>
+                  <input type="text" id="inpBleSigFtms" placeholder="PF550-FTMS-Row">
+                  <span id="cntBleSigFtms" class="muted" style="font-size:10.5px; text-align:right;">0/15</span>
+                </div>
+                <div class="ops-sig-row">
+                  <label class="ops-sig-toggle" title="开关 ANT+ 通道"><input type="checkbox" id="chkBleOutAnt" checked><span class="ops-sig-slider"></span></label>
+                  <div class="sig-lbl"><b>ANT+ 范式</b><span>运动手表 (数字设备号)</span></div>
+                  <input type="number" id="inpBleSigAnt" min="1" max="65535" step="1" placeholder="55000">
+                  <span id="bleAntPreview" class="pill" style="font-size:10px; padding:1px 6px; justify-self:end;">FE-C 55000</span>
+                </div>
+              </div>
+
+              <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px;">
+                <button id="btnBleSigDefaults" type="button" style="padding:3px 9px; font-size:11px;">↩ 恢复默认名称</button>
+                <button id="btnBleSaveSigCfg" type="button" class="primary" style="padding:3px 11px; font-size:11px;">💾 保存信号配置并持久写入</button>
+              </div>
+
+              <details class="ops-notes-fold">
+                <summary>📖 查看命名限制与硬件防误配复位说明</summary>
+                <div style="line-height:1.5;">
+                  通配符支持 <code>*</code>/<code>?</code>；船道与 FTMS 上限 15 ASCII，ErgData 上限 24 ASCII，ANT+ 为 1–65535 数字设备号。<code>PF550-Sync</code> 运维通道始终保留。硬件防误配兜底：<b>通电运行中直接短接</b> nice!nano v2 左侧 <b>GND + 017</b> 焊盘约 1 秒（或上电/复位时短接），蓝灯快闪 5 下并自动重启恢复出厂配置，保留 B 区训练日志。
+                </div>
+              </details>
             </div>
           </div>
         </div>
@@ -1621,9 +1734,9 @@
 
 <!-- Offline bundle fallback so file:// also loads archived reports -->
 <script src="coach_reports/reports_bundle.js?v=20261229b" onerror="void 0"></script>
-<script src="studio/store.js?v=20261229b"></script>
-<script src="studio/curve_lab.js?v=20261229b"></script>
-<script src="studio/coach_view.js?v=20261229b"></script>
-<script src="studio/device_sync.js?v=20261229b"></script>
+<script src="studio/store.js?v=20261229d"></script>
+<script src="studio/curve_lab.js?v=20261229d"></script>
+<script src="studio/coach_view.js?v=20261229d"></script>
+<script src="studio/device_sync.js?v=20261229d"></script>
 </body>
 </html>

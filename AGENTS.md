@@ -18,6 +18,7 @@ This file defines mandatory project-level rules for AI coding agents working in 
 - **Secrets Protection**: Never print, log, or commit `src/ant_key_local.h`, `tools/.secrets.local.json`, `tools/.garth_tokens/`, `tools/.clasp/`, `.clasp.json`, `.clasprc.json`, or personal `logs/wellness_*.json` files.
 - **Force Curve Smoothing**: Keep the existing 1-pass `[1,2,1]/4` smoothing (`PM5_SMOOTH_FORCE_CURVE = 1` in `src/pm5_service.c`) untouched unless explicitly requested by the user.
 - **Zero Flash Erase While Rowing**: Internal Flash erases/writes in `src/flight_log.c` must ONLY run asynchronously after workout stop/sleep on the lowest-priority workqueue (`flight_log_wq`) with `CONFIG_SOC_FLASH_NRF_PARTIAL_ERASE=y` — never during active rowing frames.
+- **Hardware Factory Reset & Boot-Loop Guard**: Keep `P0.17` (`GND + 017` adjacent pads on nice!nano v2, hot-short `>= 1s` during runtime or `250ms` hold at boot) and `NRF_POWER->GPREGRET2` (index `1`, auto-rollback after 3 early resets within 15s) dedicated to resetting persisted A-zone `CFG*` records while preserving B-zone workout logs. Never repurpose `GPREGRET` (index `0`, reserved for Adafruit UF2 magic `0x57`).
 
 ---
 
@@ -39,7 +40,7 @@ This file defines mandatory project-level rules for AI coding agents working in 
 - **Static GitHub Pages Deployment** (`.github/workflows/pages.yml`):
   - Triggers on `main` pushes (and manual `workflow_dispatch`) only — never add `dev` back into `on.push.branches`, as the `github-pages` environment rejects non-`main` deployments.
   - Stages ONLY the standalone minimal nRF52840 Web Bluetooth log downloader (`tools/pf550_sync.html` as `index.html` + `pf550_sync.html`) and explicitly excludes `tools/coach_reports/`, `tools/pf550_studio.html`, and firmware sources.
-  - Live HTTPS URL: `https://linhaoran.github.io/PF550_Z/` (mobile Android Chrome / iOS Bluefy Web Bluetooth pull + single-stroke curve sanity check + optional 1-click upload via write-only `tools/gas_log_upload.gs`).
+  - Live HTTPS URL: `https://linhaoran.github.io/PF550_Z/` (mobile Android Chrome / iOS Bluefy Web Bluetooth pull + single-stroke curve sanity check + 2-tab ops drawer for runtime config, upstream/downstream signal settings & wildcard `SCAN` + optional 1-click upload via write-only `tools/gas_log_upload.gs`).
 - **Private Online AI Coach (Google Drive + Apps Script)**:
   - Lives in `tools/gas_wellness_sync.gs` + `tools/gas_coach_ui.html` (deployed strictly as `Execute as: Me / Who has access: Only myself`) reading `中转/划船机/coach_reports/` and `wellness/`.
   - Sync local `tools/coach_reports/` to Google Drive with `.\tools\dev.ps1 sync-coach`.

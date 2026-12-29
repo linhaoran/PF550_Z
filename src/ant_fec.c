@@ -20,7 +20,6 @@ LOG_MODULE_REGISTER(ant_fec, LOG_LEVEL_INF);
 
 #define ANT_FEC_CHANNEL       0
 #define ANT_FEC_NETWORK       0
-#define ANT_FEC_DEV_NUM       CONFIG_PF550_ANT_DEVICE_NUM /* default 55000 (matches legacy) */
 #define ANT_FEC_DEV_TYPE      17    /* Fitness Equipment (FE-C) */
 #define ANT_FEC_TRANS_TYPE    5
 #define ANT_FEC_RF_FREQ       57    /* 2457 MHz (ANT+) */
@@ -32,10 +31,13 @@ LOG_MODULE_REGISTER(ant_fec, LOG_LEVEL_INF);
 /* Intentionally never broadcast FE_STATE_FINISHED (0x40): ANT+ is fully independent of
  * rower/Chuandao/ErgData start/stop so Garmin watches never wipe distance on course end. */
 
-static bool ant_ready;
-static bool ant_open;
-static bool ant_closing;
-static bool ant_want_open;
+static bool     ant_ready;
+static bool     ant_open;
+static bool     ant_closing;
+static bool     ant_want_open;
+static bool     ant_cfg_enabled = true;
+static uint16_t ant_dev_num = CONFIG_PF550_ANT_DEVICE_NUM;
+static bool     ant_id_dirty;
 
 static struct k_spinlock ant_lock;
 
@@ -114,8 +116,8 @@ static void queue_next_page(void)
 		static const uint8_t p80[8] = { 80, 0xFF, 0xFF, 1, 0xFF, 0x00, 0x26, 0x02 };
 		memcpy(p, p80, sizeof(p));
 	} else if (slot >= 130u) {
-		/* Page 81: Product Information (SW=1.0, Serial=55000=0x0000D6D8) */
-		uint32_t sn = ANT_FEC_DEV_NUM;
+		/* Page 81: Product Information (SW=1.0, Serial=ant_dev_num) */
+		uint32_t sn = ant_dev_num;
 		p[0] = 81; p[1] = 0xFF; p[2] = 0xFF; p[3] = 10;
 		p[4] = (uint8_t)(sn & 0xFF);
 		p[5] = (uint8_t)((sn >> 8) & 0xFF);
@@ -160,7 +162,7 @@ static void open_channel_now(void)
 		LOG_ERR("ant_channel_open failed: 0x%x", err);
 		return;
 	}
-	LOG_INF("ANT+ FE-C Rower channel OPEN (dev=%u, 4Hz)", ANT_FEC_DEV_NUM);
+	LOG_INF("ANT+ FE-C Rower channel OPEN (dev=%u, 4Hz)", ant_dev_num);
 }
 
 static void ant_evt_handler(ant_evt_t *evt)
@@ -182,8 +184,19 @@ static void ant_evt_handler(ant_evt_t *evt)
 		k_spinlock_key_t key = k_spin_lock(&ant_lock);
 		ant_open = false;
 		ant_closing = false;
-		bool reopen = ant_want_open;
+		bool apply_id = ant_id_dirty;
+		uint16_t dev = ant_dev_num;
+		ant_id_dirty = false;
+		bool reopen = ant_want_open && ant_cfg_enabled;
 		k_spin_unlock(&ant_lock, key);
+		if (apply_id) {
+			ant_err_t ierr = ant_channel_id_set(ANT_FEC_CHANNEL, dev, ANT_FEC_DEV_TYPE, ANT_FEC_TRANS_TYPE);
+			if (ierr) {
+				LOG_WRN("ant_channel_id_set(reopen dev=%u) err=0x%x", dev, ierr);
+			} else {
+				LOG_INF("ANT+ FE-C device number updated to %u", dev);
+			}
+		}
 		LOG_INF("ANT+ FE-C channel CLOSED");
 		if (reopen) {
 			open_channel_now();
@@ -218,7 +231,7 @@ int ant_fec_init(void)
 		return -EIO;
 	}
 
-	err = ant_channel_id_set(ANT_FEC_CHANNEL, ANT_FEC_DEV_NUM, ANT_FEC_DEV_TYPE, ANT_FEC_TRANS_TYPE);
+	err = ant_channel_id_set(ANT_FEC_CHANNEL, ant_dev_num, ANT_FEC_DEV_TYPE, ANT_FEC_TRANS_TYPE);
 	if (err) {
 		LOG_ERR("ant_channel_id_set failed: 0x%x", err);
 		return -EIO;
@@ -237,17 +250,78 @@ int ant_fec_init(void)
 	}
 
 	ant_ready = true;
-	LOG_INF("ANT+ FE-C Rower configured (dev=%u, type=%u, freq=24%02uMHz)",
-		ANT_FEC_DEV_NUM, ANT_FEC_DEV_TYPE, ANT_FEC_RF_FREQ);
+	LOG_INF("ANT+ FE-C Rower configured (dev=%u, type=%u, freq=24%02uMHz, enabled=%d)",
+		ant_dev_num, ANT_FEC_DEV_TYPE, ANT_FEC_RF_FREQ, ant_cfg_enabled ? 1 : 0);
 	return 0;
+}
+
+void ant_fec_apply_cfg(bool enabled, uint16_t dev_num)
+{
+	if (dev_num < 1u) {
+		dev_num = CONFIG_PF550_ANT_DEVICE_NUM;
+	}
+	k_spinlock_key_t key = k_spin_lock(&ant_lock);
+	bool dev_changed = (ant_dev_num != dev_num);
+	ant_cfg_enabled = enabled;
+	ant_dev_num = dev_num;
+	bool ready = ant_ready;
+	bool is_open = ant_open;
+	bool is_closing = ant_closing;
+	bool want = ant_want_open;
+	if (!ready) {
+		k_spin_unlock(&ant_lock, key);
+		return;
+	}
+	if (is_open && (!enabled || dev_changed)) {
+		if (dev_changed) {
+			ant_id_dirty = true;
+		}
+		ant_closing = true;
+		ant_open = false;
+		k_spin_unlock(&ant_lock, key);
+		ant_err_t cerr = ant_channel_close(ANT_FEC_CHANNEL);
+		if (cerr) {
+			LOG_WRN("ant_fec_apply_cfg close err=0x%x", cerr);
+		}
+		return;
+	}
+	if (is_closing) {
+		if (dev_changed) {
+			ant_id_dirty = true;
+		}
+		k_spin_unlock(&ant_lock, key);
+		return;
+	}
+	k_spin_unlock(&ant_lock, key);
+
+	if (dev_changed) {
+		ant_err_t ierr = ant_channel_id_set(ANT_FEC_CHANNEL, dev_num, ANT_FEC_DEV_TYPE, ANT_FEC_TRANS_TYPE);
+		if (ierr) {
+			LOG_WRN("ant_channel_id_set(dev=%u) err=0x%x", dev_num, ierr);
+		} else {
+			LOG_INF("ANT+ FE-C device number updated to %u", dev_num);
+		}
+	}
+	if (enabled && want) {
+		open_channel_now();
+	}
+}
+
+uint16_t ant_fec_get_dev_num(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&ant_lock);
+	uint16_t d = ant_dev_num;
+	k_spin_unlock(&ant_lock, key);
+	return d;
 }
 
 void ant_fec_set_enabled(bool enable)
 {
 	k_spinlock_key_t key = k_spin_lock(&ant_lock);
 	ant_want_open = enable;
+	bool eff = enable && ant_cfg_enabled;
 	bool ready = ant_ready;
-	bool do_close = (!enable && ready && ant_open && !ant_closing);
+	bool do_close = (!eff && ready && ant_open && !ant_closing);
 	if (do_close) {
 		ant_closing = true;
 		ant_open = false;
@@ -257,7 +331,7 @@ void ant_fec_set_enabled(bool enable)
 	if (!ready) {
 		return;
 	}
-	if (enable) {
+	if (eff) {
 		open_channel_now();
 	} else if (do_close) {
 		ant_err_t err = ant_channel_close(ANT_FEC_CHANNEL);

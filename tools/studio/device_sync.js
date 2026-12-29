@@ -1239,9 +1239,179 @@
   if ($('btnBleSys')) $('btnBleSys').onclick = async () => {
     try {
       const r = await bleExecJson('SYS', 6000);
-      if (r.json) { bleSync.sysInfo = r.json; renderBleSysGrid(); logBle(`[SYS] rower=${r.json.rower?.state} bat=${r.json.rower?.bat}% ant=${r.json.ant?.open ? 'OPEN' : 'OFF'}`); }
+      if (r.json) {
+        bleSync.sysInfo = r.json;
+        renderBleSysGrid();
+        if ($('btnBleSigFillLast')) $('btnBleSigFillLast').disabled = !(r.json.rower?.name);
+        logBle(`[SYS] rower=${r.json.rower?.state} bat=${r.json.rower?.bat}% ant=${r.json.ant?.open ? 'OPEN' : 'OFF'}`);
+      }
     } catch (e) { logBle(`[ERR] SYS: ${e.message}`); }
   };
+
+  // --- Upstream / Downstream Signal Settings (Studio mirror of pf550_sync.html) ---
+  const BLE_SIG_DEFAULTS = {
+    rx_mode: 0, rx_name: 'PF-R550*', out_mask: 0x0F,
+    pf550_name: 'PF-R550-0200012', pm5_name: 'PM5 430550012 Row',
+    ftms_name: 'PF550-FTMS-Row', ant_dev_num: 55000,
+  };
+  const BLE_SIG_RULES = {
+    rx_name: '仅限可打印 ASCII（禁止引号/反斜杠），1–24 字符；通配符模式支持 * 与 ?。',
+    pf550_name: 'BLE 主广播包上限 1–15 ASCII；建议保留 PF-R550 前缀。',
+    pm5_name: 'Scan Response 上限 1–24 ASCII（允许空格）；建议保留 PM5 前缀。',
+    ftms_name: 'BLE 主广播包上限 1–15 ASCII；用于 Zwift / MyWhoosh 识别。',
+    ant_dev_num: 'ANT+ 不传输文字名称，范围 1–65535 纯数字设备号（手表显示为 FE-C <数字>）。',
+  };
+  let bleSigFocusKey = '';
+  let bleSigDirty = false;
+  let bleSigScanDevices = [];
+  let bleSigScanSelected = '';
+
+  function bleIsValidAsciiName(s, maxLen) {
+    if (!s || s.length < 1 || s.length > maxLen) return false;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c < 0x20 || c > 0x7E || s[i] === '"' || s[i] === '\\') return false;
+    }
+    return true;
+  }
+  function getBleSigForm() {
+    const out_mask =
+      ($('chkBleOutPf550')?.checked ? 1 : 0) |
+      ($('chkBleOutPm5')?.checked ? 2 : 0) |
+      ($('chkBleOutFtms')?.checked ? 4 : 0) |
+      ($('chkBleOutAnt')?.checked ? 8 : 0);
+    return {
+      rx_mode: Number($('selBleSigRxMode')?.value) === 1 ? 1 : 0,
+      rx_name: $('inpBleSigRxName')?.value || '',
+      out_mask,
+      pf550_name: $('inpBleSigPf550')?.value || '',
+      pm5_name: $('inpBleSigPm5')?.value || '',
+      ftms_name: $('inpBleSigFtms')?.value || '',
+      ant_dev_num: Number($('inpBleSigAnt')?.value),
+    };
+  }
+  function setBleSigHint(text, kind = '') {
+    const box = $('bleSigHintBox');
+    if (!box) return;
+    box.textContent = text;
+    if (kind === 'err') {
+      box.style.borderColor = 'rgba(251,113,133,0.55)';
+      box.style.background = 'rgba(251,113,133,0.1)';
+      box.style.color = '#fecdd3';
+    } else if (kind === 'warn') {
+      box.style.borderColor = 'rgba(251,191,36,0.45)';
+      box.style.background = 'rgba(251,191,36,0.08)';
+      box.style.color = '#fde68a';
+    } else {
+      box.style.borderColor = 'rgba(56,189,248,0.3)';
+      box.style.background = 'rgba(56,189,248,0.08)';
+      box.style.color = '#bae6fd';
+    }
+  }
+  function validateBleSigForm(focusOnly = false) {
+    if (!$('inpBleSigRxName')) return true;
+    const f = getBleSigForm();
+    $('btnBleSigScan').classList.toggle('hidden', f.rx_mode !== 0);
+    $('inpBleSigPf550').disabled = !(f.out_mask & 1);
+    $('inpBleSigPm5').disabled = !(f.out_mask & 2);
+    $('inpBleSigFtms').disabled = !(f.out_mask & 4);
+    $('inpBleSigAnt').disabled = !(f.out_mask & 8);
+    $('bleAntPreview').textContent = (f.out_mask & 8) ? `FE-C ${Number.isInteger(f.ant_dev_num) && f.ant_dev_num >= 1 && f.ant_dev_num <= 65535 ? f.ant_dev_num : '?'}` : '已关闭';
+
+    const errs = {};
+    const warns = {};
+    const setC = (id, len, max, bad) => { const el = $(id); if (el) { el.textContent = `${len}/${max}`; el.style.color = bad ? '#fda4af' : ''; } };
+    const rxBad = !bleIsValidAsciiName(f.rx_name, 24);
+    setC('cntBleSigRxName', f.rx_name.length, 24, rxBad);
+    if (rxBad) errs.rx_name = '上行接收名称须为 1–24 个可打印 ASCII 字符（不含中文/引号/反斜杠）。';
+    const pfOn = !!(f.out_mask & 1);
+    const pfBad = pfOn && !bleIsValidAsciiName(f.pf550_name, 15);
+    setC('cntBleSigPf550', f.pf550_name.length, 15, pfBad);
+    if (pfBad) errs.pf550_name = '船道 APP 名称须为 1–15 个可打印 ASCII 字符。';
+    else if (pfOn && !f.pf550_name.startsWith('PF-R550')) warns.pf550_name = '提示：船道 App 通常按 PF-R550 前缀筛选设备。';
+    if (!rxBad && pfOn && !pfBad && f.rx_mode === 1 && f.rx_name === f.pf550_name) {
+      errs.rx_name = '冲突：上行「指定名称」不可与船道对外名称相同。';
+      errs.pf550_name = errs.rx_name;
+    }
+    const pm5On = !!(f.out_mask & 2);
+    const pm5Bad = pm5On && !bleIsValidAsciiName(f.pm5_name, 24);
+    setC('cntBleSigPm5', f.pm5_name.length, 24, pm5Bad);
+    if (pm5Bad) errs.pm5_name = 'ErgData 名称须为 1–24 个可打印 ASCII 字符。';
+    else if (pm5On && !f.pm5_name.startsWith('PM5 ')) warns.pm5_name = '提示：建议保留 "PM5 " 前缀。';
+    const ftmsOn = !!(f.out_mask & 4);
+    const ftmsBad = ftmsOn && !bleIsValidAsciiName(f.ftms_name, 15);
+    setC('cntBleSigFtms', f.ftms_name.length, 15, ftmsBad);
+    if (ftmsBad) errs.ftms_name = 'FTMS 名称须为 1–15 个可打印 ASCII 字符。';
+    const antOn = !!(f.out_mask & 8);
+    const antBad = antOn && (!Number.isInteger(f.ant_dev_num) || f.ant_dev_num < 1 || f.ant_dev_num > 65535);
+    if (antBad) errs.ant_dev_num = 'ANT+ 设备号须为 1–65535 整数。';
+
+    const mark = (id, bad) => { const el = $(id); if (el) el.style.borderColor = bad ? '#fb7185' : 'var(--border)'; };
+    mark('inpBleSigRxName', !!errs.rx_name);
+    mark('inpBleSigPf550', !!errs.pf550_name);
+    mark('inpBleSigPm5', !!errs.pm5_name);
+    mark('inpBleSigFtms', !!errs.ftms_name);
+    mark('inpBleSigAnt', !!errs.ant_dev_num);
+
+    const errKeys = Object.keys(errs);
+    $('btnBleSaveSigCfg').disabled = errKeys.length > 0;
+    const badge = $('bleSigDirtyBadge');
+    if (badge) {
+      badge.className = errKeys.length ? 'pill err' : (bleSigDirty ? 'pill warn' : 'pill ok');
+      badge.textContent = errKeys.length ? '参数有误' : (bleSigDirty ? '有未保存修改' : '已同步');
+    }
+    if (bleSigFocusKey && errs[bleSigFocusKey]) setBleSigHint(`❌ ${errs[bleSigFocusKey]}`, 'err');
+    else if (errKeys.length && !focusOnly) setBleSigHint(`❌ ${errs[errKeys[0]]}（修正后才可保存）`, 'err');
+    else if (bleSigFocusKey && warns[bleSigFocusKey]) setBleSigHint(`⚠️ ${warns[bleSigFocusKey]}`, 'warn');
+    else if (f.out_mask === 0) setBleSigHint('⚠️ 已关闭全部 4 路下行广播（仅保留黑匣子与 PF550-Sync）。', 'warn');
+    else if (bleSigFocusKey && BLE_SIG_RULES[bleSigFocusKey]) setBleSigHint(`ℹ️ ${BLE_SIG_RULES[bleSigFocusKey]}`, '');
+    else setBleSigHint('💡 鼠标指向或选中任意输入框，此处会显示限制要求与实时校验状态。', '');
+    return errKeys.length === 0;
+  }
+  function applyBleCfgToSigForm(c) {
+    if (!$('inpBleSigRxName')) return;
+    $('selBleSigRxMode').value = String(c.rx_mode != null ? c.rx_mode : BLE_SIG_DEFAULTS.rx_mode);
+    $('inpBleSigRxName').value = c.rx_name != null ? c.rx_name : BLE_SIG_DEFAULTS.rx_name;
+    const mask = c.out_mask != null ? Number(c.out_mask) : BLE_SIG_DEFAULTS.out_mask;
+    $('chkBleOutPf550').checked = !!(mask & 1);
+    $('chkBleOutPm5').checked = !!(mask & 2);
+    $('chkBleOutFtms').checked = !!(mask & 4);
+    $('chkBleOutAnt').checked = !!(mask & 8);
+    $('inpBleSigPf550').value = c.pf550_name != null ? c.pf550_name : BLE_SIG_DEFAULTS.pf550_name;
+    $('inpBleSigPm5').value = c.pm5_name != null ? c.pm5_name : BLE_SIG_DEFAULTS.pm5_name;
+    $('inpBleSigFtms').value = c.ftms_name != null ? c.ftms_name : BLE_SIG_DEFAULTS.ftms_name;
+    $('inpBleSigAnt').value = String(c.ant_dev_num != null ? c.ant_dev_num : BLE_SIG_DEFAULTS.ant_dev_num);
+    if ($('btnBleSigFillLast')) $('btnBleSigFillLast').disabled = !(bleSync.sysInfo?.rower?.name);
+    bleSigDirty = false;
+    validateBleSigForm(true);
+  }
+  function renderBleSigScanList() {
+    const box = $('bleSigScanList');
+    if (!bleSigScanDevices.length) {
+      box.innerHTML = '<div class="muted" style="font-size:11px; padding:3px;">未发现匹配设备。</div>';
+      $('btnBleSigScanApply').disabled = true;
+      return;
+    }
+    box.innerHTML = bleSigScanDevices.map((d, i) => {
+      const act = bleSigScanSelected === d.name;
+      return `<div data-idx="${i}" style="display:flex; justify-content:space-between; padding:4px 7px; border-radius:5px; cursor:pointer; font-size:11px; background:${act ? 'rgba(56,189,248,0.2)' : 'transparent'}; border:1px solid ${act ? '#38bdf8' : 'transparent'};"><b>${d.name}</b><span class="muted">${d.connected ? '当前表头' : `${d.rssi} dBm`}</span></div>`;
+    }).join('');
+    box.querySelectorAll('[data-idx]').forEach(el => {
+      el.onclick = () => { const d = bleSigScanDevices[Number(el.dataset.idx)]; if (d) { bleSigScanSelected = d.name; renderBleSigScanList(); } };
+    });
+    $('btnBleSigScanApply').disabled = !bleSigScanSelected;
+  }
+
+  function switchBleOpsTab(which) {
+    const isSig = which === 'signal';
+    if ($('bleOpsTabGeneral')) $('bleOpsTabGeneral').classList.toggle('active', !isSig);
+    if ($('bleOpsTabSignal')) $('bleOpsTabSignal').classList.toggle('active', isSig);
+    if ($('bleOpsPaneGeneral')) $('bleOpsPaneGeneral').classList.toggle('hidden', isSig);
+    if ($('bleOpsPaneSignal')) $('bleOpsPaneSignal').classList.toggle('hidden', !isSig);
+  }
+  if ($('bleOpsTabGeneral')) $('bleOpsTabGeneral').onclick = () => switchBleOpsTab('general');
+  if ($('bleOpsTabSignal')) $('bleOpsTabSignal').onclick = () => switchBleOpsTab('signal');
+
   if ($('btnBleToggleOps')) $('btnBleToggleOps').onclick = async () => {
     const p = $('bleOpsPanel');
     p.classList.toggle('hidden');
@@ -1252,9 +1422,90 @@
           $('selBleCfgIdle').value = String(r.json.idle_timeout);
           $('selBleCfgDim').value = String(r.json.led_dim);
           $('selBleCfgSync').value = String(r.json.sync_idle_s);
+          applyBleCfgToSigForm(r.json);
         }
       } catch (e) { logBle(`[ERR] CFG: ${e.message}`); }
     }
+  };
+  [
+    ['inpBleSigRxName', 'rx_name'], ['inpBleSigPf550', 'pf550_name'],
+    ['inpBleSigPm5', 'pm5_name'], ['inpBleSigFtms', 'ftms_name'], ['inpBleSigAnt', 'ant_dev_num'],
+  ].forEach(([id, key]) => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener('mouseenter', () => { bleSigFocusKey = key; validateBleSigForm(true); });
+    el.addEventListener('focus', () => { bleSigFocusKey = key; validateBleSigForm(true); });
+    el.addEventListener('input', () => { bleSigDirty = true; bleSigFocusKey = key; validateBleSigForm(false); });
+  });
+  ['selBleSigRxMode', 'chkBleOutPf550', 'chkBleOutPm5', 'chkBleOutFtms', 'chkBleOutAnt'].forEach(id => {
+    if ($(id)) $(id).addEventListener('change', () => { bleSigDirty = true; validateBleSigForm(false); });
+  });
+  if ($('btnBleSigFillLast')) $('btnBleSigFillLast').onclick = () => {
+    const name = bleSync.sysInfo?.rower?.name || '';
+    if (!name) return;
+    $('selBleSigRxMode').value = '1';
+    $('inpBleSigRxName').value = name;
+    bleSigDirty = true;
+    validateBleSigForm(false);
+  };
+  if ($('btnBleSigDefaults')) $('btnBleSigDefaults').onclick = () => {
+    applyBleCfgToSigForm(BLE_SIG_DEFAULTS);
+    bleSigDirty = true;
+    validateBleSigForm(false);
+  };
+  if ($('btnBleSigScanClose')) $('btnBleSigScanClose').onclick = () => $('bleSigScanPanel').classList.add('hidden');
+  if ($('btnBleSigScan')) $('btnBleSigScan').onclick = async () => {
+    const pat = ($('inpBleSigRxName').value || '').trim() || 'PF-R550*';
+    if (!bleIsValidAsciiName(pat, 24)) { bleSigFocusKey = 'rx_name'; validateBleSigForm(false); return; }
+    $('btnBleSigScan').disabled = true;
+    $('btnBleSigScan').textContent = '扫描中...';
+    $('bleSigScanPanel').classList.remove('hidden');
+    $('bleSigScanTitle').textContent = `正在扫描 "${pat}" ...`;
+    $('bleSigScanList').innerHTML = '<div class="muted" style="font-size:11px;">请确保划船机表头已唤醒...</div>';
+    $('btnBleSigScanApply').disabled = true;
+    try {
+      const r = await bleExecJson(`SCAN ${pat}`, 9000);
+      if (r.status === 0 && r.json?.ok) {
+        bleSigScanDevices = Array.isArray(r.json.devices) ? r.json.devices : [];
+        bleSigScanSelected = bleSigScanDevices.length ? bleSigScanDevices[0].name : '';
+        $('bleSigScanTitle').textContent = `扫描完成：${bleSigScanDevices.length} 台`;
+        renderBleSigScanList();
+      } else throw new Error(r.json?.err || r.text);
+    } catch (e) {
+      $('bleSigScanTitle').textContent = '扫描失败';
+      $('bleSigScanList').innerHTML = `<div style="color:#fda4af; font-size:11px;">${e.message}</div>`;
+    } finally {
+      $('btnBleSigScan').disabled = false;
+      $('btnBleSigScan').textContent = '🔍 搜索';
+    }
+  };
+  if ($('btnBleSigScanApply')) $('btnBleSigScanApply').onclick = () => {
+    if (!bleSigScanSelected) return;
+    $('inpBleSigRxName').value = bleSigScanSelected;
+    $('selBleSigRxMode').value = '1';
+    $('bleSigScanPanel').classList.add('hidden');
+    bleSigDirty = true;
+    validateBleSigForm(false);
+    S.showToast(`已锁定表头「${bleSigScanSelected}」`);
+  };
+  if ($('btnBleSaveSigCfg')) $('btnBleSaveSigCfg').onclick = async () => {
+    if (!validateBleSigForm(false)) return;
+    const f = getBleSigForm();
+    try {
+      const pairs = [
+        ['rx_mode', '0'], ['pf550_name', f.pf550_name], ['pm5_name', f.pm5_name],
+        ['ftms_name', f.ftms_name], ['out_mask', String(f.out_mask)],
+        ['ant_dev_num', String(f.ant_dev_num)], ['rx_name', f.rx_name], ['rx_mode', String(f.rx_mode)],
+      ];
+      for (const [k, v] of pairs) {
+        const r = await bleExecJson(`CFG ${k} ${v}`, 6000);
+        if (r.status !== 0 || !r.json?.ok) throw new Error(`CFG ${k} 失败`);
+      }
+      bleSigDirty = false;
+      validateBleSigForm(true);
+      logBle('[CFG] 上行 / 下行信号配置已写入开发板并持久保存');
+      S.showToast('信号配置已持久化写入开发板');
+    } catch (e) { logBle(`[ERR] ${e.message}`); S.showToast(e.message); }
   };
   if ($('btnBleFlushQuick')) $('btnBleFlushQuick').onclick = doBleFlush;
   if ($('btnBleOpsFlush')) $('btnBleOpsFlush').onclick = doBleFlush;

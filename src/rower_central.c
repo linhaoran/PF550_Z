@@ -67,6 +67,115 @@ static struct k_work_delayable wait_off_check_work;
 static volatile uint32_t scan_reports_total;
 static uint32_t scan_reports_last_wd;
 
+/* Runtime upstream match filter & bounded scan probe state */
+#define ROWER_PROBE_MAX_ENTRIES 12u
+static struct k_spinlock filter_lock;
+static uint8_t rx_filter_mode; /* 0=wildcard, 1=exact */
+static char rx_filter_pattern[25] = "PF-R550*";
+static char rx_self_pf550_name[16] = CONFIG_PF550_ADV_NAME;
+static char last_rower_name[32];
+
+static struct k_mutex probe_mutex;
+static bool probe_mutex_inited;
+static volatile bool probe_active;
+static char probe_pattern[25];
+static struct rower_scan_entry probe_entries[ROWER_PROBE_MAX_ENTRIES];
+static size_t probe_count;
+
+static bool wildcard_match(const char *pat, const char *str)
+{
+	if (!pat || !str) {
+		return false;
+	}
+	const char *star = NULL;
+	const char *ss = NULL;
+	while (*str) {
+		if (*pat == '?' || *pat == *str) {
+			++pat;
+			++str;
+		} else if (*pat == '*') {
+			star = pat++;
+			ss = str;
+		} else if (star) {
+			pat = star + 1;
+			str = ++ss;
+		} else {
+			return false;
+		}
+	}
+	while (*pat == '*') {
+		++pat;
+	}
+	return (*pat == '\0');
+}
+
+static bool is_self_adv_name_locked(const char *name)
+{
+	if (!name || name[0] == '\0') {
+		return true;
+	}
+	if (strcmp(name, CONFIG_PF550_ADV_NAME) == 0 ||
+	    strcmp(name, "PF-R550-RELAY") == 0) {
+		return true;
+	}
+	if (rx_self_pf550_name[0] != '\0' && strcmp(name, rx_self_pf550_name) == 0) {
+		return true;
+	}
+	return false;
+}
+
+static void record_probe_candidate(const char *name, int8_t rssi, const bt_addr_le_t *addr)
+{
+	char addr_short[18];
+	bt_addr_le_to_str(addr, addr_short, sizeof(addr_short));
+	/* Trim trailing " (random)" / " (public)" to fit 17B MAC string */
+	char *sp = strchr(addr_short, ' ');
+	if (sp) {
+		*sp = '\0';
+	}
+
+	k_spinlock_key_t key = k_spin_lock(&filter_lock);
+	for (size_t i = 0; i < probe_count; i++) {
+		if (strcmp(probe_entries[i].name, name) == 0 &&
+		    strcmp(probe_entries[i].addr, addr_short) == 0) {
+			if (rssi > probe_entries[i].rssi) {
+				probe_entries[i].rssi = rssi;
+			}
+			k_spin_unlock(&filter_lock, key);
+			return;
+		}
+	}
+	if (probe_count < ROWER_PROBE_MAX_ENTRIES) {
+		struct rower_scan_entry *e = &probe_entries[probe_count++];
+		memset(e, 0, sizeof(*e));
+		strncpy(e->name, name, sizeof(e->name) - 1u);
+		strncpy(e->addr, addr_short, sizeof(e->addr) - 1u);
+		e->rssi = rssi;
+		e->connected = false;
+	} else {
+		/* Replace weakest non-connected entry if stronger */
+		size_t worst = ROWER_PROBE_MAX_ENTRIES;
+		for (size_t i = 0; i < probe_count; i++) {
+			if (probe_entries[i].connected) {
+				continue;
+			}
+			if (worst == ROWER_PROBE_MAX_ENTRIES ||
+			    probe_entries[i].rssi < probe_entries[worst].rssi) {
+				worst = i;
+			}
+		}
+		if (worst < ROWER_PROBE_MAX_ENTRIES && rssi > probe_entries[worst].rssi) {
+			struct rower_scan_entry *e = &probe_entries[worst];
+			memset(e, 0, sizeof(*e));
+			strncpy(e->name, name, sizeof(e->name) - 1u);
+			strncpy(e->addr, addr_short, sizeof(e->addr) - 1u);
+			e->rssi = rssi;
+			e->connected = false;
+		}
+	}
+	k_spin_unlock(&filter_lock, key);
+}
+
 /* Serialized upstream write queue (prevents clobbering in-flight bt_gatt_write_params) */
 struct upstream_tx_item {
 	enum pf550_upstream_char ch;
@@ -1041,43 +1150,70 @@ static void scan_cb(const bt_addr_le_t *addr, int8_t rssi, uint8_t adv_type,
 	struct adv_name_ctx ctx = {0};
 	bt_data_parse(ad, parse_adv_name, &ctx);
 
-	if (ctx.found &&
-	    strncmp(ctx.name, "PF-R550", 7) == 0 &&
-	    strcmp(ctx.name, CONFIG_PF550_ADV_NAME) != 0 &&
-	    strcmp(ctx.name, "PF-R550-RELAY") != 0) {
-		if (wait_console_off) {
-			/* Console is still awake waiting for its own auto-off; do NOT reconnect! */
-			last_rower_adv_ms = k_uptime_get_32();
+	if (ctx.found && ctx.name[0] != '\0') {
+		k_spinlock_key_t fkey = k_spin_lock(&filter_lock);
+		bool is_self = is_self_adv_name_locked(ctx.name);
+		bool is_probe = probe_active;
+		uint8_t mode = rx_filter_mode;
+		char pat_copy[25];
+		strncpy(pat_copy, is_probe ? probe_pattern : rx_filter_pattern, sizeof(pat_copy) - 1u);
+		pat_copy[sizeof(pat_copy) - 1u] = '\0';
+		k_spin_unlock(&filter_lock, fkey);
+
+		if (is_self) {
 			return;
 		}
-		char addr_str[BT_ADDR_LE_STR_LEN];
-		bt_addr_le_to_str(addr, addr_str, sizeof(addr_str));
-		LOG_INF("Found real rower: %s (%s, RSSI %d)", ctx.name, addr_str, rssi);
 
-		bt_le_scan_stop();
-		scanning = false;
-		dialing = true;
-
-		/*
-		 * Prime-number PPCP-compliant interval: 21.25ms (17 * 1.25ms, 47.1 Hz), lat=0, to=4000ms.
-		 * Strictly inside PF-R550's GAP PPCP (20..40ms, lat=0, to=4000ms) and coprime with
-		 * phone peripheral intervals (15/30/45ms) & ANT+ (250ms) to eliminate MPSL phase-lock stalls.
-		 */
-		struct bt_le_conn_param conn_param = BT_LE_CONN_PARAM_INIT(17, 17, 0, 400);
-		struct bt_conn *new_conn = NULL;
-		int err = bt_conn_le_create(addr, BT_CONN_LE_CREATE_CONN,
-					    &conn_param, &new_conn);
-		if (err) {
-			LOG_ERR("bt_conn_le_create failed (err %d)", err);
-			dialing = false;
-			k_work_reschedule(&scan_restart_work, K_MSEC(1000));
-		} else {
-			k_spinlock_key_t key = k_spin_lock(&rower_conn_lock);
-			rower_conn = new_conn;
-			k_spin_unlock(&rower_conn_lock, key);
-			k_work_reschedule(&dial_timeout_work, K_SECONDS(10));
+		if (is_probe) {
+			if (wildcard_match(pat_copy, ctx.name)) {
+				record_probe_candidate(ctx.name, rssi, addr);
+			}
+			return;
 		}
-		return;
+
+		bool matched = (mode == 1u)
+				       ? (strcmp(ctx.name, pat_copy) == 0)
+				       : wildcard_match(pat_copy, ctx.name);
+		if (matched) {
+			if (wait_console_off) {
+				/* Console is still awake waiting for its own auto-off; do NOT reconnect! */
+				last_rower_adv_ms = k_uptime_get_32();
+				return;
+			}
+			fkey = k_spin_lock(&filter_lock);
+			strncpy(last_rower_name, ctx.name, sizeof(last_rower_name) - 1u);
+			last_rower_name[sizeof(last_rower_name) - 1u] = '\0';
+			k_spin_unlock(&filter_lock, fkey);
+
+			char addr_str[BT_ADDR_LE_STR_LEN];
+			bt_addr_le_to_str(addr, addr_str, sizeof(addr_str));
+			LOG_INF("Found real rower: %s (%s, RSSI %d)", ctx.name, addr_str, rssi);
+
+			bt_le_scan_stop();
+			scanning = false;
+			dialing = true;
+
+			/*
+			 * Prime-number PPCP-compliant interval: 21.25ms (17 * 1.25ms, 47.1 Hz), lat=0, to=4000ms.
+			 * Strictly inside PF-R550's GAP PPCP (20..40ms, lat=0, to=4000ms) and coprime with
+			 * phone peripheral intervals (15/30/45ms) & ANT+ (250ms) to eliminate MPSL phase-lock stalls.
+			 */
+			struct bt_le_conn_param conn_param = BT_LE_CONN_PARAM_INIT(17, 17, 0, 400);
+			struct bt_conn *new_conn = NULL;
+			int err = bt_conn_le_create(addr, BT_CONN_LE_CREATE_CONN,
+						    &conn_param, &new_conn);
+			if (err) {
+				LOG_ERR("bt_conn_le_create failed (err %d)", err);
+				dialing = false;
+				k_work_reschedule(&scan_restart_work, K_MSEC(1000));
+			} else {
+				k_spinlock_key_t key = k_spin_lock(&rower_conn_lock);
+				rower_conn = new_conn;
+				k_spin_unlock(&rower_conn_lock, key);
+				k_work_reschedule(&dial_timeout_work, K_SECONDS(10));
+			}
+			return;
+		}
 	}
 
 	/* Minimal rate-limited scan diagnostic for unmatched PF* / FTMS 0x1826 / strong nearby adv */
@@ -1101,9 +1237,10 @@ static void start_scan(void)
 	if (scanning || rower_conn) {
 		return;
 	}
-	/* Use PASSIVE scan during WAIT_OFF so zero SCAN_REQ probes hit the console while powering down */
+	/* Use PASSIVE scan during WAIT_OFF (unless probe_active) so zero SCAN_REQ probes hit the console while powering down */
+	bool want_active = !wait_console_off || probe_active;
 	struct bt_le_scan_param scan_param = {
-		.type = wait_console_off ? BT_LE_SCAN_TYPE_PASSIVE : BT_LE_SCAN_TYPE_ACTIVE,
+		.type = want_active ? BT_LE_SCAN_TYPE_ACTIVE : BT_LE_SCAN_TYPE_PASSIVE,
 		.options = BT_LE_SCAN_OPT_NONE,
 		.interval = BT_GAP_SCAN_FAST_INTERVAL,
 		.window = BT_GAP_SCAN_FAST_WINDOW,
@@ -1125,6 +1262,10 @@ int rower_central_init(const struct rower_central_cbs *cbs)
 	if (cbs) {
 		user_cbs = *cbs;
 	}
+	if (!probe_mutex_inited) {
+		k_mutex_init(&probe_mutex);
+		probe_mutex_inited = true;
+	}
 	k_work_init_delayable(&scan_restart_work, scan_restart_handler);
 	k_work_init_delayable(&dial_timeout_work, dial_timeout_handler);
 	k_work_init_delayable(&disc_timeout_work, disc_timeout_handler);
@@ -1133,6 +1274,138 @@ int rower_central_init(const struct rower_central_cbs *cbs)
 	k_work_init(&upstream_tx_work, upstream_tx_handler);
 	start_scan();
 	k_work_reschedule(&scan_watchdog_work, K_SECONDS(15));
+	return 0;
+}
+
+void rower_central_set_rx_filter(uint8_t mode, const char *pattern, const char *self_pf550_name)
+{
+	k_spinlock_key_t key = k_spin_lock(&filter_lock);
+	rx_filter_mode = (mode == 1u) ? 1u : 0u;
+	if (pattern && pattern[0] != '\0') {
+		strncpy(rx_filter_pattern, pattern, sizeof(rx_filter_pattern) - 1u);
+		rx_filter_pattern[sizeof(rx_filter_pattern) - 1u] = '\0';
+	}
+	if (self_pf550_name && self_pf550_name[0] != '\0') {
+		strncpy(rx_self_pf550_name, self_pf550_name, sizeof(rx_self_pf550_name) - 1u);
+		rx_self_pf550_name[sizeof(rx_self_pf550_name) - 1u] = '\0';
+	}
+	k_spin_unlock(&filter_lock, key);
+	LOG_INF("Upstream RX filter updated: mode=%s pattern=\"%s\" self=\"%s\"",
+		rx_filter_mode ? "EXACT" : "WILDCARD", rx_filter_pattern, rx_self_pf550_name);
+}
+
+void rower_central_get_last_name(char *out, size_t len)
+{
+	if (!out || len == 0u) {
+		return;
+	}
+	k_spinlock_key_t key = k_spin_lock(&filter_lock);
+	strncpy(out, last_rower_name, len - 1u);
+	out[len - 1u] = '\0';
+	k_spin_unlock(&filter_lock, key);
+}
+
+int rower_central_scan_probe(const char *pattern, uint32_t duration_ms,
+			     struct rower_scan_entry *out, size_t max_out, size_t *count_out)
+{
+	if (!out || max_out == 0u || !count_out) {
+		return -EINVAL;
+	}
+	*count_out = 0u;
+	if (!probe_mutex_inited) {
+		k_mutex_init(&probe_mutex);
+		probe_mutex_inited = true;
+	}
+	if (k_mutex_lock(&probe_mutex, K_NO_WAIT) != 0) {
+		return -EBUSY;
+	}
+
+	const char *use_pat = (pattern && pattern[0] != '\0') ? pattern : "PF-R550*";
+	if (duration_ms < 500u) {
+		duration_ms = 500u;
+	} else if (duration_ms > 6000u) {
+		duration_ms = 6000u;
+	}
+
+	k_spinlock_key_t key = k_spin_lock(&filter_lock);
+	probe_count = 0u;
+	strncpy(probe_pattern, use_pat, sizeof(probe_pattern) - 1u);
+	probe_pattern[sizeof(probe_pattern) - 1u] = '\0';
+	if (rower_conn != NULL && last_rower_name[0] != '\0' &&
+	    wildcard_match(probe_pattern, last_rower_name)) {
+		struct rower_scan_entry *e = &probe_entries[probe_count++];
+		memset(e, 0, sizeof(*e));
+		strncpy(e->name, last_rower_name, sizeof(e->name) - 1u);
+		strncpy(e->addr, "CONNECTED", sizeof(e->addr) - 1u);
+		e->rssi = 0;
+		e->connected = true;
+	}
+	probe_active = true;
+	k_spin_unlock(&filter_lock, key);
+
+	bool was_wait_off = wait_console_off;
+	bool started_here = false;
+	if (rower_conn == NULL) {
+		/* Switch to active scan during probe even if in WAIT_OFF */
+		if (scanning && was_wait_off) {
+			(void)bt_le_scan_stop();
+			scanning = false;
+		}
+		if (!scanning) {
+			start_scan();
+			started_here = true;
+		}
+		uint32_t elapsed = 0u;
+		while (elapsed < duration_ms) {
+			if (rower_conn != NULL) {
+				break;
+			}
+			k_msleep(100);
+			elapsed += 100u;
+		}
+	}
+
+	key = k_spin_lock(&filter_lock);
+	probe_active = false;
+	size_t n = probe_count;
+	struct rower_scan_entry local[ROWER_PROBE_MAX_ENTRIES];
+	if (n > 0u) {
+		memcpy(local, probe_entries, n * sizeof(local[0]));
+	}
+	k_spin_unlock(&filter_lock, key);
+
+	if (rower_conn == NULL && (was_wait_off || started_here)) {
+		if (was_wait_off && scanning) {
+			(void)bt_le_scan_stop();
+			scanning = false;
+			start_scan();
+		}
+	}
+
+	/* Sort: connected first, then RSSI descending */
+	for (size_t i = 0; i < n; i++) {
+		for (size_t j = i + 1; j < n; j++) {
+			bool swap = false;
+			if (local[j].connected && !local[i].connected) {
+				swap = true;
+			} else if (local[j].connected == local[i].connected &&
+				   local[j].rssi > local[i].rssi) {
+				swap = true;
+			}
+			if (swap) {
+				struct rower_scan_entry tmp = local[i];
+				local[i] = local[j];
+				local[j] = tmp;
+			}
+		}
+	}
+
+	size_t copy_n = (n < max_out) ? n : max_out;
+	if (copy_n > 0u) {
+		memcpy(out, local, copy_n * sizeof(out[0]));
+	}
+	*count_out = copy_n;
+	k_mutex_unlock(&probe_mutex);
 	return 0;
 }
 

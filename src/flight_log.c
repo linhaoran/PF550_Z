@@ -291,9 +291,16 @@ static uint32_t g_max_known_epoch_s; /* high-water mark from stored trusted sess
 
 /* Persisted runtime config (restored from A-zone CFG records on boot) */
 static struct fl_persisted_cfg g_persisted_cfg = {
-	.idle_timeout_s = CONFIG_PF550_IDLE_TIMEOUT_SEC,
-	.led_dim        = 0u,
-	.sync_idle_s    = 60u,
+	.idle_timeout_s  = CONFIG_PF550_IDLE_TIMEOUT_SEC,
+	.led_dim         = 0u,
+	.sync_idle_s     = 60u,
+	.rx_mode         = FL_CFG_RX_MODE_WILDCARD,
+	.rx_name         = "PF-R550*",
+	.out_enable_mask = FL_CFG_OUT_ALL,
+	.pf550_name      = CONFIG_PF550_ADV_NAME,
+	.pm5_name        = CONFIG_PM5_ADV_NAME,
+	.ftms_name       = CONFIG_FTMS_ADV_NAME,
+	.ant_dev_num     = CONFIG_PF550_ANT_DEVICE_NUM,
 };
 static bool g_cfg_replaying;
 
@@ -358,22 +365,164 @@ static void format_fault_mask(uint16_t mask, char *buf, size_t len)
 	}
 }
 
-static inline bool cfg_is_default(const struct fl_persisted_cfg *c)
+static void cfg_copy_str(char *dst, size_t dst_sz, const char *src)
+{
+	if (!dst || dst_sz == 0u) {
+		return;
+	}
+	if (!src) {
+		dst[0] = '\0';
+		return;
+	}
+	size_t n = strlen(src);
+	if (n >= dst_sz) {
+		n = dst_sz - 1u;
+	}
+	memcpy(dst, src, n);
+	dst[n] = '\0';
+}
+
+static bool is_valid_ascii_name(const char *s, size_t max_len)
+{
+	if (!s) {
+		return false;
+	}
+	size_t len = strlen(s);
+	if (len == 0u || len > max_len) {
+		return false;
+	}
+	for (size_t i = 0; i < len; i++) {
+		unsigned char c = (unsigned char)s[i];
+		if (c < 0x20u || c > 0x7Eu || c == '"' || c == '\\') {
+			return false;
+		}
+	}
+	return true;
+}
+
+void flight_log_cfg_set_defaults(struct fl_persisted_cfg *out)
+{
+	if (!out) {
+		return;
+	}
+	memset(out, 0, sizeof(*out));
+	out->idle_timeout_s  = CONFIG_PF550_IDLE_TIMEOUT_SEC;
+	out->led_dim         = 0u;
+	out->sync_idle_s     = 60u;
+	out->rx_mode         = FL_CFG_RX_MODE_WILDCARD;
+	cfg_copy_str(out->rx_name, sizeof(out->rx_name), "PF-R550*");
+	out->out_enable_mask = FL_CFG_OUT_ALL;
+	cfg_copy_str(out->pf550_name, sizeof(out->pf550_name), CONFIG_PF550_ADV_NAME);
+	cfg_copy_str(out->pm5_name, sizeof(out->pm5_name), CONFIG_PM5_ADV_NAME);
+	cfg_copy_str(out->ftms_name, sizeof(out->ftms_name), CONFIG_FTMS_ADV_NAME);
+	out->ant_dev_num     = CONFIG_PF550_ANT_DEVICE_NUM;
+}
+
+bool flight_log_cfg_validate(const struct fl_persisted_cfg *cfg)
+{
+	if (!cfg) {
+		return false;
+	}
+	if (cfg->idle_timeout_s != 0u &&
+	    (cfg->idle_timeout_s < 60u || cfg->idle_timeout_s > 3600u)) {
+		return false;
+	}
+	if (cfg->led_dim > 2u) {
+		return false;
+	}
+	if (cfg->sync_idle_s < 30u || cfg->sync_idle_s > 300u) {
+		return false;
+	}
+	if (cfg->rx_mode > FL_CFG_RX_MODE_EXACT) {
+		return false;
+	}
+	if (!is_valid_ascii_name(cfg->rx_name, FL_CFG_RX_MAX_LEN)) {
+		return false;
+	}
+	if (cfg->out_enable_mask > FL_CFG_OUT_ALL) {
+		return false;
+	}
+	if (!is_valid_ascii_name(cfg->pf550_name, FL_CFG_PF550_MAX_LEN)) {
+		return false;
+	}
+	if (!is_valid_ascii_name(cfg->pm5_name, FL_CFG_PM5_MAX_LEN)) {
+		return false;
+	}
+	if (!is_valid_ascii_name(cfg->ftms_name, FL_CFG_FTMS_MAX_LEN)) {
+		return false;
+	}
+	if (cfg->ant_dev_num < 1u) {
+		return false;
+	}
+	if (cfg->rx_mode == FL_CFG_RX_MODE_EXACT &&
+	    (cfg->out_enable_mask & FL_CFG_OUT_PF550) &&
+	    strcmp(cfg->rx_name, cfg->pf550_name) == 0) {
+		return false;
+	}
+	return true;
+}
+
+static inline bool cfg_numeric_is_default(const struct fl_persisted_cfg *c)
 {
 	return c->idle_timeout_s == CONFIG_PF550_IDLE_TIMEOUT_SEC &&
 	       c->led_dim == 0u &&
-	       c->sync_idle_s == 60u;
+	       c->sync_idle_s == 60u &&
+	       c->ant_dev_num == CONFIG_PF550_ANT_DEVICE_NUM &&
+	       c->out_enable_mask == FL_CFG_OUT_ALL &&
+	       c->rx_mode == FL_CFG_RX_MODE_WILDCARD;
+}
+
+static bool is_cfg_record_text(const char *txt, uint8_t len)
+{
+	if (!txt || len < 4u) {
+		return false;
+	}
+	return (len >= 5u && memcmp(txt, "CFG ", 4u) == 0) ||
+	       (len >= 8u && memcmp(txt, "CFG_RX ", 7u) == 0) ||
+	       (len >= 8u && memcmp(txt, "CFG_PF ", 7u) == 0) ||
+	       (len >= 9u && memcmp(txt, "CFG_PM5 ", 8u) == 0) ||
+	       (len >= 10u && memcmp(txt, "CFG_FTMS ", 9u) == 0) ||
+	       (len == 9u && memcmp(txt, "CFG_RESET", 9u) == 0);
 }
 
 static void parse_cfg_from_text(const char *txt, uint8_t len, struct fl_persisted_cfg *out)
 {
-	if (!txt || len < 5u || memcmp(txt, "CFG ", 4u) != 0) {
+	if (!txt || !out || !is_cfg_record_text(txt, len)) {
 		return;
 	}
 	char buf[FL_EV_MAX_TEXT + 1];
 	uint8_t n = (len < sizeof(buf) - 1u) ? len : (uint8_t)(sizeof(buf) - 1u);
 	memcpy(buf, txt, n);
 	buf[n] = '\0';
+
+	if (strcmp(buf, "CFG_RESET") == 0) {
+		flight_log_cfg_set_defaults(out);
+		return;
+	}
+	if (strncmp(buf, "CFG_RX ", 7) == 0) {
+		if (is_valid_ascii_name(buf + 7, FL_CFG_RX_MAX_LEN)) {
+			cfg_copy_str(out->rx_name, sizeof(out->rx_name), buf + 7);
+		}
+		return;
+	}
+	if (strncmp(buf, "CFG_PF ", 7) == 0) {
+		if (is_valid_ascii_name(buf + 7, FL_CFG_PF550_MAX_LEN)) {
+			cfg_copy_str(out->pf550_name, sizeof(out->pf550_name), buf + 7);
+		}
+		return;
+	}
+	if (strncmp(buf, "CFG_PM5 ", 8) == 0) {
+		if (is_valid_ascii_name(buf + 8, FL_CFG_PM5_MAX_LEN)) {
+			cfg_copy_str(out->pm5_name, sizeof(out->pm5_name), buf + 8);
+		}
+		return;
+	}
+	if (strncmp(buf, "CFG_FTMS ", 9) == 0) {
+		if (is_valid_ascii_name(buf + 9, FL_CFG_FTMS_MAX_LEN)) {
+			cfg_copy_str(out->ftms_name, sizeof(out->ftms_name), buf + 9);
+		}
+		return;
+	}
 
 	const char *p;
 	if ((p = strstr(buf, "idle=")) != NULL) {
@@ -394,22 +543,36 @@ static void parse_cfg_from_text(const char *txt, uint8_t len, struct fl_persiste
 			out->sync_idle_s = (uint16_t)v;
 		}
 	}
+	if ((p = strstr(buf, "ant=")) != NULL) {
+		int v = atoi(p + 4);
+		if (v >= 1 && v <= 65535) {
+			out->ant_dev_num = (uint16_t)v;
+		}
+	}
+	if ((p = strstr(buf, "mask=")) != NULL) {
+		int v = atoi(p + 5);
+		if (v >= 0 && v <= (int)FL_CFG_OUT_ALL) {
+			out->out_enable_mask = (uint8_t)v;
+		}
+	}
+	if ((p = strstr(buf, "rxm=")) != NULL) {
+		int v = atoi(p + 4);
+		if (v == 0 || v == 1) {
+			out->rx_mode = (uint8_t)v;
+		}
+	}
 }
 
-static void ev_write_cfg_direct_locked(const struct flash_area *fa)
+static void ev_write_one_cfg_rec_locked(const struct flash_area *fa, const char *txt)
 {
-	if (g_cfg_replaying || cfg_is_default(&g_persisted_cfg)) {
+	if (!fa || !txt) {
 		return;
 	}
-	char txt[64];
-	int n = snprintk(txt, sizeof(txt), "CFG idle=%u dim=%u sync=%u",
-			 g_persisted_cfg.idle_timeout_s,
-			 g_persisted_cfg.led_dim,
-			 g_persisted_cfg.sync_idle_s);
-	if (n <= 0) {
+	size_t slen = strlen(txt);
+	if (slen == 0u || slen > FL_EV_MAX_TEXT) {
 		return;
 	}
-	uint8_t tlen = (uint8_t)n;
+	uint8_t tlen = (uint8_t)slen;
 	uint16_t pad = (uint16_t)align4(tlen);
 	uint16_t rsz = (uint16_t)(sizeof(struct fl_ev_rec_hdr) + pad);
 	if (ev_cur_off + rsz > FL_PAGE_SIZE) {
@@ -423,7 +586,7 @@ static void ev_write_cfg_direct_locked(const struct flash_area *fa)
 		.crc32 = 0u,
 	};
 	rh.crc32 = calc_ev_rec_crc(&rh, (const uint8_t *)txt);
-	uint8_t raw[sizeof(rh) + 64u];
+	uint8_t raw[sizeof(rh) + FL_EV_MAX_TEXT];
 	memcpy(raw, &rh, sizeof(rh));
 	memcpy(raw + sizeof(rh), txt, tlen);
 	for (uint16_t i = tlen; i < pad; i++) {
@@ -432,6 +595,47 @@ static void ev_write_cfg_direct_locked(const struct flash_area *fa)
 	off_t dst = (off_t)ev_cur_page * FL_PAGE_SIZE + ev_cur_off;
 	if (flash_area_write(fa, dst, raw, rsz) == 0) {
 		ev_cur_off += rsz;
+	}
+}
+
+static void ev_write_cfg_direct_locked(const struct flash_area *fa)
+{
+	if (g_cfg_replaying) {
+		return;
+	}
+	char txt[FL_EV_MAX_TEXT + 1];
+	if (!cfg_numeric_is_default(&g_persisted_cfg)) {
+		int n = snprintk(txt, sizeof(txt),
+				 "CFG idle=%u dim=%u sync=%u ant=%u mask=%u rxm=%u",
+				 g_persisted_cfg.idle_timeout_s,
+				 g_persisted_cfg.led_dim,
+				 g_persisted_cfg.sync_idle_s,
+				 g_persisted_cfg.ant_dev_num,
+				 g_persisted_cfg.out_enable_mask,
+				 g_persisted_cfg.rx_mode);
+		if (n > 0) {
+			ev_write_one_cfg_rec_locked(fa, txt);
+		}
+	}
+	if (strcmp(g_persisted_cfg.rx_name, "PF-R550*") != 0) {
+		if (snprintk(txt, sizeof(txt), "CFG_RX %s", g_persisted_cfg.rx_name) > 0) {
+			ev_write_one_cfg_rec_locked(fa, txt);
+		}
+	}
+	if (strcmp(g_persisted_cfg.pf550_name, CONFIG_PF550_ADV_NAME) != 0) {
+		if (snprintk(txt, sizeof(txt), "CFG_PF %s", g_persisted_cfg.pf550_name) > 0) {
+			ev_write_one_cfg_rec_locked(fa, txt);
+		}
+	}
+	if (strcmp(g_persisted_cfg.pm5_name, CONFIG_PM5_ADV_NAME) != 0) {
+		if (snprintk(txt, sizeof(txt), "CFG_PM5 %s", g_persisted_cfg.pm5_name) > 0) {
+			ev_write_one_cfg_rec_locked(fa, txt);
+		}
+	}
+	if (strcmp(g_persisted_cfg.ftms_name, CONFIG_FTMS_ADV_NAME) != 0) {
+		if (snprintk(txt, sizeof(txt), "CFG_FTMS %s", g_persisted_cfg.ftms_name) > 0) {
+			ev_write_one_cfg_rec_locked(fa, txt);
+		}
 	}
 }
 
@@ -543,7 +747,7 @@ static void ev_scan_locked(void)
 						if (b > max_boot) {
 							max_boot = b;
 						}
-					} else if (rh.text_len >= 5u && memcmp(txt, "CFG ", 4u) == 0) {
+					} else if (is_cfg_record_text(txt, rh.text_len)) {
 						parse_cfg_from_text(txt, rh.text_len, &g_persisted_cfg);
 					}
 				}
@@ -2780,20 +2984,50 @@ void flight_log_get_cfg(struct fl_persisted_cfg *out)
 
 int flight_log_save_cfg(const struct fl_persisted_cfg *cfg)
 {
-	if (!cfg) {
+	if (!flight_log_cfg_validate(cfg)) {
 		return -EINVAL;
 	}
-	if ((cfg->idle_timeout_s != 0u && (cfg->idle_timeout_s < 60u || cfg->idle_timeout_s > 3600u)) ||
-	    cfg->led_dim > 2u ||
-	    cfg->sync_idle_s < 30u || cfg->sync_idle_s > 300u) {
-		return -EINVAL;
-	}
+	struct fl_persisted_cfg prev;
 	k_spinlock_key_t key = k_spin_lock(&ram_lock);
+	prev = g_persisted_cfg;
 	g_persisted_cfg = *cfg;
 	k_spin_unlock(&ram_lock, key);
 
-	flight_log_event(FL_EV_INF, "CFG idle=%u dim=%u sync=%u",
-			 cfg->idle_timeout_s, cfg->led_dim, cfg->sync_idle_s);
+	if (prev.idle_timeout_s != cfg->idle_timeout_s ||
+	    prev.led_dim != cfg->led_dim ||
+	    prev.sync_idle_s != cfg->sync_idle_s ||
+	    prev.ant_dev_num != cfg->ant_dev_num ||
+	    prev.out_enable_mask != cfg->out_enable_mask ||
+	    prev.rx_mode != cfg->rx_mode) {
+		flight_log_event(FL_EV_INF, "CFG idle=%u dim=%u sync=%u ant=%u mask=%u rxm=%u",
+				 cfg->idle_timeout_s, cfg->led_dim, cfg->sync_idle_s,
+				 cfg->ant_dev_num, cfg->out_enable_mask, cfg->rx_mode);
+	}
+	if (strcmp(prev.rx_name, cfg->rx_name) != 0) {
+		flight_log_event(FL_EV_INF, "CFG_RX %s", cfg->rx_name);
+	}
+	if (strcmp(prev.pf550_name, cfg->pf550_name) != 0) {
+		flight_log_event(FL_EV_INF, "CFG_PF %s", cfg->pf550_name);
+	}
+	if (strcmp(prev.pm5_name, cfg->pm5_name) != 0) {
+		flight_log_event(FL_EV_INF, "CFG_PM5 %s", cfg->pm5_name);
+	}
+	if (strcmp(prev.ftms_name, cfg->ftms_name) != 0) {
+		flight_log_event(FL_EV_INF, "CFG_FTMS %s", cfg->ftms_name);
+	}
+	flight_log_request_flush(false, 200u);
+	return 0;
+}
+
+int flight_log_reset_cfg(void)
+{
+	struct fl_persisted_cfg def;
+	flight_log_cfg_set_defaults(&def);
+	k_spinlock_key_t key = k_spin_lock(&ram_lock);
+	g_persisted_cfg = def;
+	k_spin_unlock(&ram_lock, key);
+
+	flight_log_event(FL_EV_WRN, "CFG_RESET");
 	flight_log_request_flush(false, 200u);
 	return 0;
 }
@@ -3311,9 +3545,7 @@ int flight_log_sync_clear(const char *target, char *json_out, size_t len)
 		ev_stage_len = 0u;
 		ev_stage_drops = 0u;
 		/* Reset persisted runtime CFG to defaults when clearing A-zone */
-		g_persisted_cfg.idle_timeout_s = CONFIG_PF550_IDLE_TIMEOUT_SEC;
-		g_persisted_cfg.led_dim = 0u;
-		g_persisted_cfg.sync_idle_s = 60u;
+		flight_log_cfg_set_defaults(&g_persisted_cfg);
 		k_spin_unlock(&ram_lock, key);
 		(void)erase_entire_part_locked(FIXED_PARTITION_ID(storage_partition), FL_EV_PAGES);
 		const struct flash_area *fa = NULL;

@@ -9,6 +9,12 @@ Branch & board policy:
 
 ## [Unreleased] - 2026-12-29
 ### Added
+- **上行 / 下行信号设置与通配符实扫选型（零分区改动）**：
+  - 扩展 A 区拆分持久化记录（`CFG`、`CFG_RX`、`CFG_PF`、`CFG_PM5`、`CFG_FTMS`、`CFG_RESET`），支持配置上行划船机表头匹配模式（通配符 `*`/`?` 或指定名称，强制排除自身广播名）与下行四路独立开关 + 名称/设备号（船道 APP ≤15B、ErgData ≤24B、FTMS ≤15B、ANT+ 1–65535）。
+  - `rower_central.c` 新增 4s 主动 `SCAN [pattern]` 实扫探针；`dual_adv.c` 与 `ant_fec.c` 支持运行期动态刷新广播名/设备号与开关；`SYS.rower` 返回最近连接表头名。
+- **硬件触点 RESET 与连续崩溃自动回滚**：
+  - nice!nano v2 左侧相邻焊盘 **`GND + 017` (`P0.17`)** 支持通电运行中热短接 ≥1s（或开机 250ms 消抖）触发蓝灯快闪 5 下、立即刷盘 `CFG_RESET` 并冷重启恢复出厂配置（保留 B 区训练日志）；`NRF_POWER->GPREGRET2` 提供 15s 内连续 3 次异常重启自动回滚保护。新增 USB Shell `pf cfg [reset]` 与 BLE `CFG reset`。
+- **Web 运维抽屉两段式重构**：[tools/pf550_sync.html](tools/pf550_sync.html) 与 [tools/pf550_studio.html](tools/pf550_studio.html) + [tools/studio/device_sync.js](tools/studio/device_sync.js)（`?v=20261229d`）统一拆分为「🎛 运行参数与运维」「📡 上行 / 下行信号设置」双 Tab、对齐 4 行滑动开关表单、悬停/聚焦动态提示条与违规禁保存，并将长说明收纳为折叠块。
 - **三级校时可信度与防倒流（零结构体膨胀）**：复用 64B `fl_sess_hdr.tz_qhr`（`-127` = `FL_TZ_UNCHECKED`，`-128` = `FL_TZ_UNKNOWN`）；新增船道 App `0x23` 校时帧（P1 可信锁定，同 `PF550-Sync TIME`）与物理表头 `FEC2` 水位线校验兜底（P2），表头时间倒流或跳变 >1 年时标记 `_unchecked` 且不污染水位线。
 - **确定性防重文件名 + 重拉保留既有 AI 点评**：`pull_board.py`、`pf550_sync.html`、`studio/device_sync.js` 统一以训练开始时间（`YYYYMMDD_HHMMSS` / `*_unchecked` / `notime`）命名，彻底消除重复副本；`rowing_analyzer.preserve_existing_ai()` 确保重拉/重提取自动保留既有 `standard+strict` 双版本点评。
 - **AI 精简摘要包闭环与 Token 直降 ~94%**：新增 `tools/coach_brief.py`（~6–11 KB，确定性 `strict_audit` + 最新恢复基线 + 历史横向/跨项对比），挂入 `pull` / `extract` / `extract-overall` 自动生成；新增 `.\tools\dev.ps1 ai-brief`（`-Copy`）与 `ai-merge`（UTF-8 BOM / 代码块安全 + 自动 `sync-coach`）；全部 6 个 AI 教练 Skill 强制仅读取精简包；三大拉取入口增加「0 AGY 额度 · Gemini App 3 步复盘」提示。

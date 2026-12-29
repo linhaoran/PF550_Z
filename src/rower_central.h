@@ -2,7 +2,15 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include "pf550_service.h"
+
+struct rower_scan_entry {
+	char   name[32];
+	int8_t rssi;
+	char   addr[18];
+	bool   connected;
+};
 
 typedef void (*rower_rx_cb_t)(const uint8_t *data, uint16_t len);
 typedef void (*rower_battery_cb_t)(uint8_t pct);
@@ -25,6 +33,24 @@ struct rower_central_cbs {
  * Initialize and start BLE Central scanner for real PF-R550 rower.
  */
 int rower_central_init(const struct rower_central_cbs *cbs);
+
+/**
+ * Update upstream Central match filter (0=wildcard with * / ?, 1=exact name).
+ * Always excludes self_pf550_name, CONFIG_PF550_ADV_NAME, and "PF-R550-RELAY".
+ */
+void rower_central_set_rx_filter(uint8_t mode, const char *pattern, const char *self_pf550_name);
+
+/**
+ * Get the most recently matched/connected physical rower name (or empty string).
+ */
+void rower_central_get_last_name(char *out, size_t len);
+
+/**
+ * Perform a bounded active scan probe matching `pattern` (wildcards * / ?).
+ * Returns deduplicated candidates sorted with connected device first, then RSSI descending.
+ */
+int rower_central_scan_probe(const char *pattern, uint32_t duration_ms,
+			     struct rower_scan_entry *out, size_t max_out, size_t *count_out);
 
 bool rower_central_is_connecting(void);
 bool rower_central_is_subscribed(void);
