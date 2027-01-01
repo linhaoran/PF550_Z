@@ -105,6 +105,8 @@ def _match_report(
 ) -> tuple[Path, dict[str, Any]] | None:
     sid = str(item.get("session_id") or "").strip()
     fname = str(item.get("filename") or "").strip()
+    act_id = str(item.get("activity_id") or "").strip()
+    clean_act_id = re.sub(r"[^A-Za-z0-9]", "", act_id)[:14]
     hw_key = _extract_hw_key(sid) or _extract_hw_key(fname)
 
     # 1) Exact session_id match
@@ -113,7 +115,17 @@ def _match_report(
             if str(r.get("session_id") or "").strip() == sid:
                 return p, r
 
-    # 2) Hardware monotonic Bxxx_Sxxx token match
+    # 2) Activity ID match (for kind == "activity" queue items)
+    if act_id:
+        for p, r in reports:
+            sm = r.get("summary")
+            if isinstance(sm, dict) and str(sm.get("activity_id") or "").strip() == act_id:
+                return p, r
+            rsid = str(r.get("session_id") or "")
+            if clean_act_id and len(clean_act_id) >= 4 and (rsid.endswith("_" + clean_act_id) or rsid == clean_act_id):
+                return p, r
+
+    # 3) Hardware monotonic Bxxx_Sxxx token match
     if hw_key:
         for p, r in reports:
             rsid = str(r.get("session_id") or "")
@@ -123,7 +135,7 @@ def _match_report(
             if isinstance(sf, dict) and _extract_hw_key(str(sf.get("json") or "")) == hw_key:
                 return p, r
 
-    # 3) Exact source filename match
+    # 4) Exact source filename match
     if fname:
         for p, r in reports:
             sf = r.get("source_files")
@@ -243,16 +255,36 @@ def cmd_list(args: argparse.Namespace) -> int:
     reports = _load_reports(reports_dir)
     rows: list[dict[str, Any]] = []
     for it in items:
+        kind = str(it.get("kind") or "")
+        is_overall = kind == "overall"
+        is_act = kind == "activity"
         fname = str(it.get("filename") or "")
+        act_id = str(it.get("activity_id") or "")
         sid = str(it.get("session_id") or "")
-        raw_path = _resolve_raw_file(root_dir, fname)
+        raw_path = None if (is_act or is_overall) else _resolve_raw_file(root_dir, fname)
         matched = _match_report(it, reports)
+        if is_overall:
+            display_name = f"[overall] 近 {it.get('days') or 14} 天综合复盘 ({it.get('date') or ''})".strip()
+            file_label = "all"
+            item_kind = "overall"
+        elif is_act:
+            display_name = f"[{it.get('sport') or 'other'}] {it.get('source') or 'api'}:{act_id} {it.get('name') or ''}".strip()
+            file_label = "api"
+            item_kind = "activity"
+        else:
+            display_name = fname
+            file_label = "yes" if raw_path is not None else "NO"
+            item_kind = "raw_log"
         rows.append(
             {
+                "kind": item_kind,
                 "status": str(it.get("status") or "pending"),
                 "filename": fname,
+                "activity_id": act_id,
+                "display_name": display_name,
                 "session_id": sid or (str(matched[1].get("session_id") or "") if matched else ""),
-                "file_exists": raw_path is not None,
+                "file_exists": True if (is_act or is_overall) else (raw_path is not None),
+                "file_label": file_label,
                 "report_status": _report_status_label(matched),
                 "queued_at": str(it.get("queued_at") or ""),
                 "completed_at": str(it.get("completed_at") or ""),
@@ -269,12 +301,12 @@ def cmd_list(args: argparse.Namespace) -> int:
 
     pending_cnt = sum(1 for r in rows if r["status"] == "pending")
     print(f"[agy-queue] {len(rows)} item(s) ({pending_cnt} pending) from {queue_path}")
-    print(f"{'STATUS':<8} {'FILE?':<5} {'REPORT':<10} {'QUEUED_AT':<20} {'SESSION_ID':<20} FILENAME")
+    print(f"{'STATUS':<8} {'SRC':<5} {'REPORT':<10} {'QUEUED_AT':<20} {'SESSION_ID':<22} ITEM")
     for r in rows:
         print(
-            f"{r['status']:<8} {'yes' if r['file_exists'] else 'NO':<5} "
+            f"{r['status']:<8} {r['file_label']:<5} "
             f"{r['report_status']:<10} {r['queued_at'][:19]:<20} "
-            f"{(r['session_id'] or '-'):<20} {r['filename']}"
+            f"{(r['session_id'] or '-'):<22} {r['display_name']}"
         )
     return 0
 
@@ -295,14 +327,16 @@ def cmd_extract(args: argparse.Namespace) -> int:
     target_sid = str(args.session_id or "").strip()
 
     targets: list[dict[str, Any]] = []
+    hw_target = _extract_hw_key(target_sid)
     for it in items:
         fname = str(it.get("filename") or "").strip()
         sid = str(it.get("session_id") or "").strip()
+        act_id = str(it.get("activity_id") or "").strip()
         if target_file:
-            if fname == target_file:
+            if fname == target_file or (act_id and act_id == target_file):
                 targets.append(it)
         elif target_sid:
-            if sid == target_sid or _extract_hw_key(sid) == _extract_hw_key(target_sid):
+            if sid == target_sid or (act_id and act_id == target_sid) or (hw_target and _extract_hw_key(sid) == hw_target):
                 targets.append(it)
         elif str(it.get("status") or "pending") == "pending":
             targets.append(it)
@@ -319,6 +353,89 @@ def cmd_extract(args: argparse.Namespace) -> int:
     errors = 0
 
     for it in targets:
+        kind = str(it.get("kind") or "")
+        is_overall = kind == "overall"
+        is_act = kind == "activity"
+        if is_overall:
+            days = int(it.get("days") or 14)
+            item_sid = str(it.get("session_id") or "").strip()
+            cmd = [
+                sys.executable,
+                str(TOOLS_DIR / "multisport_analyzer.py"),
+                "extract-overall",
+                "--days", str(days),
+                "--rebuild-index",
+            ]
+            if reports_dir.resolve() != DEFAULT_REPORTS_DIR.resolve() and item_sid:
+                cmd.extend(["--out", str(reports_dir / f"report_{item_sid}.json")])
+            res = subprocess.run(cmd, cwd=str(REPO_ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace")
+            if res.returncode != 0:
+                print(f"[WRN] Overall extract failed (days={days}); run manually: .\\tools\\dev.ps1 sport-overall -Days {days}", file=sys.stderr)
+                if res.stderr.strip():
+                    print(f"      {res.stderr.strip().splitlines()[-1]}", file=sys.stderr)
+                errors += 1
+                continue
+            reports_now = _load_reports(reports_dir)
+            matched = _match_report(it, reports_now)
+            if not matched:
+                overall_reps = [(p, r) for p, r in reports_now if str(r.get("sport") or "") == "overall"]
+                if overall_reps:
+                    overall_reps.sort(key=lambda pr: str(pr[1].get("date") or pr[1].get("session_id") or ""), reverse=True)
+                    matched = overall_reps[0]
+            if matched:
+                out_path, rep = matched
+                sid = str(rep.get("session_id") or "")
+                if sid and not it.get("session_id"):
+                    it["session_id"] = sid
+                    queue_dirty = True
+                print(f"[OK] Extracted overall {sid} ({days}d) -> {out_path}")
+                extracted.append((sid, out_path, out_path))
+            else:
+                print(f"[OK] multisport_analyzer extract-overall completed ({days}d)")
+            continue
+        if is_act:
+            act_id = str(it.get("activity_id") or "").strip()
+            sport = str(it.get("sport") or "auto").strip().lower()
+            src_raw = str(it.get("source") or "").lower()
+            src_arg = "intervals" if "intervals" in src_raw else ("garmin" if "garmin" in src_raw else "auto")
+            if sport not in ("cycling", "running", "swimming", "other"):
+                sport = "auto"
+            if not act_id:
+                print(f"[WRN] Activity queue item missing activity_id: {it}", file=sys.stderr)
+                errors += 1
+                continue
+            cmd = [
+                sys.executable,
+                str(TOOLS_DIR / "multisport_analyzer.py"),
+                "extract",
+                "--sport", sport,
+                "--source", src_arg,
+                "--activity-id", act_id,
+            ]
+            item_sid = str(it.get("session_id") or "").strip()
+            if reports_dir.resolve() != DEFAULT_REPORTS_DIR.resolve() and item_sid:
+                cmd.extend(["--out", str(reports_dir / f"report_{item_sid}.json")])
+            res = subprocess.run(cmd, cwd=str(REPO_ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace")
+            if res.returncode != 0:
+                print(f"[WRN] Activity extract failed for {act_id}; run manually: .\\tools\\dev.ps1 sport-extract -Sport {sport} -ActivityId {act_id}", file=sys.stderr)
+                if res.stderr.strip():
+                    print(f"      {res.stderr.strip().splitlines()[-1]}", file=sys.stderr)
+                errors += 1
+                continue
+            reports_now = _load_reports(reports_dir)
+            matched = _match_report(it, reports_now)
+            if matched:
+                out_path, rep = matched
+                sid = str(rep.get("session_id") or "")
+                if sid and not it.get("session_id"):
+                    it["session_id"] = sid
+                    queue_dirty = True
+                print(f"[OK] Extracted activity {sid} ({act_id}) -> {out_path}")
+                extracted.append((sid, out_path, out_path))
+            else:
+                print(f"[OK] multisport_analyzer completed for {act_id}")
+            continue
+
         fname = str(it.get("filename") or "").strip()
         raw_path = _resolve_raw_file(root_dir, fname)
         if raw_path is None:
@@ -352,7 +469,8 @@ def cmd_extract(args: argparse.Namespace) -> int:
         bp = _write_brief(rep_obj, reports_dir, briefs_dir)
         brief_paths.append(bp)
         print(f"[OK] AI brief -> {bp} ({bp.stat().st_size / 1024:.1f} KB)")
-        print(f"     Prompt: Read ONLY {bp} and merge dual-edition JSON via .\\tools\\dev.ps1 ai-merge -ReportId {sid}")
+        merge_sport = "-Sport overall " if str(rep_obj.get("sport") or "") == "overall" else ""
+        print(f"     Prompt: Read ONLY {bp} and merge dual-edition JSON via .\\tools\\dev.ps1 ai-merge {merge_sport}-ReportId {sid}")
 
     if queue_dirty:
         data["updated_at"] = _now_iso()
@@ -430,7 +548,8 @@ def cmd_done(args: argparse.Namespace) -> int:
     for it in items:
         fname = str(it.get("filename") or "").strip()
         sid = str(it.get("session_id") or "").strip()
-        if (target_file and fname == target_file) or (target_sid and sid == target_sid):
+        act_id = str(it.get("activity_id") or "").strip()
+        if (target_file and (fname == target_file or act_id == target_file)) or (target_sid and (sid == target_sid or act_id == target_sid)):
             it["status"] = new_status
             if args.reset:
                 it.pop("completed_at", None)

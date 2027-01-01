@@ -30,7 +30,7 @@ import math
 import os
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -433,6 +433,32 @@ def extract_session_report(json_path: Path, log_path: Optional[Path] = None) -> 
         except Exception:
             dt_started = None
 
+    # Defensive guard: legacy exports from Chuandao/rower local pseudo-epoch may have been
+    # shifted forward by an extra local UTC offset (e.g. +08:00), landing after exportedAt.
+    if dt_started is not None and dt_started.tzinfo is not None and exported_at:
+        try:
+            dt_exp = datetime.fromisoformat(exported_at.replace("Z", "+00:00"))
+            if dt_exp.tzinfo is not None:
+                offset = dt_started.utcoffset()
+                if (
+                    offset is not None
+                    and offset >= timedelta(hours=1)
+                    and dt_started > dt_exp + timedelta(minutes=5)
+                ):
+                    candidate = dt_started - offset
+                    if (
+                        candidate <= dt_exp + timedelta(minutes=5)
+                        and (dt_started - dt_exp) < (offset + timedelta(hours=3))
+                    ):
+                        print(
+                            f"[WARN] Corrected double-offset started_at: "
+                            f"{dt_started.isoformat(timespec='seconds')} -> "
+                            f"{candidate.isoformat(timespec='seconds')}"
+                        )
+                        dt_started = candidate
+        except Exception:
+            pass
+
     fn_match = re.search(r"(\d{8})_(\d{6})", json_path.name)
     if dt_started is not None:
         session_id = dt_started.strftime("%Y%m%d_%H%M%S")
@@ -784,6 +810,7 @@ def extract_session_report(json_path: Path, log_path: Optional[Path] = None) -> 
         "sport_label": "划船 Rowing",
         "session_id": session_id,
         "date": date_str,
+        "started_at": dt_started.isoformat(timespec="seconds") if dt_started is not None else "",
         "time_range": f"{stroke_records[0]['time']} – {stroke_records[-1]['time']}",
         "exported_at": exported_at,
         "source_files": {
@@ -930,6 +957,7 @@ def rebuild_index(reports_dir: Path) -> Dict[str, Any]:
             "activity_name": rep.get("activity_name") or "",
             "session_id": rep.get("session_id"),
             "date": rep.get("date"),
+            "started_at": rep.get("started_at") or "",
             "time_range": rep.get("time_range"),
             "distance_m": s.get("distance_m", 0),
             "duration_str": s.get("duration_str", ""),
@@ -951,12 +979,54 @@ def rebuild_index(reports_dir: Path) -> Dict[str, Any]:
             "gap_strokes": fw.get("gap_strokes", 0),
         })
 
-    # Sort newest first for index list
-    entries.sort(key=lambda e: e.get("session_id") or "", reverse=True)
-    full_reports.sort(key=lambda r: r.get("session_id") or "", reverse=True)
+    def _report_sort_epoch(r: Dict[str, Any]) -> float:
+        sa = str(r.get("started_at") or "").strip()
+        if sa:
+            try:
+                dt = datetime.fromisoformat(sa.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.astimezone()
+                return dt.timestamp()
+            except ValueError:
+                pass
+        ymd = str(r.get("date") or "").strip()[:10]
+        sid = str(r.get("session_id") or "")
+        is_overall = str(r.get("sport") or "").lower() == "overall" or "_ALL_" in sid.upper()
+        if is_overall and len(ymd) == 10:
+            try:
+                return datetime.fromisoformat(f"{ymd}T23:59:59").astimezone().timestamp()
+            except ValueError:
+                pass
+        tr = str(r.get("time_range") or "").strip()
+        if len(ymd) == 10 and tr and ("–" not in tr) and ("~" not in tr) and not re.search(r"\d{2}:\d{2}(?::\d{2})?\s*-\s*\d{2}:\d{2}", tr):
+            m_wall = re.match(r"^(\d{2}:\d{2})(?::(\d{2}))?(?:\s|\(|$)", tr)
+            if m_wall:
+                try:
+                    return datetime.fromisoformat(f"{ymd}T{m_wall.group(1)}:{m_wall.group(2) or '00'}").astimezone().timestamp()
+                except ValueError:
+                    pass
+        exp = str(r.get("exported_at") or "").strip()
+        if exp:
+            try:
+                dt = datetime.fromisoformat(exp.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.astimezone()
+                return dt.timestamp()
+            except ValueError:
+                pass
+        if len(ymd) == 10:
+            try:
+                return datetime.fromisoformat(f"{ymd}T00:00:00").astimezone().timestamp()
+            except ValueError:
+                pass
+        return 0.0
+
+    # Sort newest first by real workout timestamp (tie-break by session_id)
+    entries.sort(key=lambda e: (_report_sort_epoch(e), e.get("session_id") or ""), reverse=True)
+    full_reports.sort(key=lambda r: (_report_sort_epoch(r), r.get("session_id") or ""), reverse=True)
 
     index_obj = {
-        "updated_at": datetime.now().isoformat(timespec="seconds"),
+        "updated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "count": len(entries),
         "reports": entries,
     }
@@ -1117,9 +1187,10 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_ext = sub.add_parser("extract", help="Extract deterministic metrics JSON from .json + optional .log")
-    p_ext.add_argument("--json", required=True, help="Path to pf550_curves_*.json")
-    p_ext.add_argument("--log", default="", help="Optional path to pf550_serial_*.log")
-    p_ext.add_argument("--out", required=True, help="Output report_*.json path")
+    p_ext.add_argument("--json", required=True, help="Path to pf550_(ble|curves|board)_*.json")
+    p_ext.add_argument("--log", default="", help="Optional path to pf550_serial_*.log (auto-paired for pf550_curves_*.json)")
+    p_ext.add_argument("--out", default="", help="Output report_*.json path (optional if --out-dir is set)")
+    p_ext.add_argument("--out-dir", default="", help="Output directory; auto-names report_<session_id>.json")
     p_ext.add_argument("--rebuild-index", action="store_true", help="Also rebuild reports_index.json & bundle")
 
     p_m = sub.add_parser("merge-ai", help="Merge AI coach JSON block (single or dual standard+strict) into report_*.json")
@@ -1142,11 +1213,13 @@ def main() -> int:
 
     args = ap.parse_args()
     if args.cmd == "extract":
+        if not args.out and not args.out_dir:
+            ap.error("extract requires either --out or --out-dir")
         jp = Path(args.json)
-        lp = Path(args.log) if args.log else None
-        out = Path(args.out)
-        out.parent.mkdir(parents=True, exist_ok=True)
+        lp = Path(args.log) if args.log else _find_matching_serial_log(jp.parent, jp)
         rep = extract_session_report(jp, lp)
+        out = Path(args.out) if args.out else (Path(args.out_dir) / f"report_{rep['session_id']}.json")
+        out.parent.mkdir(parents=True, exist_ok=True)
         ai_note = " (preserved existing AI review)" if preserve_existing_ai(out, rep) else ""
         out.write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"[OK] Extracted {rep['session_id']} ({rep['summary']['distance_m']}m, {rep['summary']['stroke_count']} strokes) -> {out}{ai_note}")

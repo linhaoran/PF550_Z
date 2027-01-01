@@ -446,7 +446,9 @@
 
     const fnM = (fileName || '').match(/(\d{8})_(\d{6})/);
     const sid = fnM ? `${fnM[1]}_${fnM[2]}` : tsStamp();
-    const dateStr = fnM ? `${fnM[1].slice(0, 4)}-${fnM[1].slice(4, 6)}-${fnM[1].slice(6, 8)}` : new Date().toISOString().slice(0, 10);
+    const _n = new Date();
+    const localYmd = `${_n.getFullYear()}-${String(_n.getMonth() + 1).padStart(2, '0')}-${String(_n.getDate()).padStart(2, '0')}`;
+    const dateStr = fnM ? `${fnM[1].slice(0, 4)}-${fnM[1].slice(4, 6)}-${fnM[1].slice(6, 8)}` : localYmd;
     const dist = Math.max(...recs.map(r => r.m), 0);
     const validW = recs.filter(r => r.w > 0).map(r => r.w);
     const validSpm = recs.filter(r => r.spm > 0).map(r => r.spm);

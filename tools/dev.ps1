@@ -27,6 +27,8 @@
       sport-overall Extract holistic multi-sport & recovery period review (default 14d) into coach_reports/
       ai-brief      Build compact ~5-8KB AI-ready brief JSON from a coach report (logs/ai_brief_*.json)
       ai-merge      Merge AI coach JSON (from clipboard or -AiFile) into a report and sync to Google Drive
+      review-prep   One-shot rowing review prep: sync fresh Drive wellness + extract report & ai_brief
+      review-finish One-shot review finish: merge AI dual-edition JSON, rebuild index, sync Drive & agy_queue
       agy-queue     Consume/reconcile Drive agy_queue.json (list/extract/sync/done) for local AGY reviews
       doctor        Run read-only full-stack health check (git/toolchain/UF2/venv/secrets/Drive/clasp)
       gas           Manage Google Apps Script projects via clasp (status/login/bind/push/deploy/deployments/open)
@@ -38,14 +40,14 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("setup", "build", "verify", "board", "release", "releases", "flash", "monitor", "studio", "lab", "coach", "sync-coach", "sync-raw", "daily-sync", "pull", "wellness", "wellness-init", "sport-list", "sport-extract", "sport-sync", "sport-overall", "ai-brief", "ai-merge", "agy-queue", "doctor", "gas", "test-ble", "test-unit", "help")]
+    [ValidateSet("setup", "build", "verify", "board", "release", "releases", "flash", "monitor", "studio", "lab", "coach", "sync-coach", "sync-raw", "daily-sync", "pull", "wellness", "wellness-init", "sport-list", "sport-extract", "sport-sync", "sport-overall", "ai-brief", "ai-merge", "review-prep", "review-finish", "agy-queue", "doctor", "gas", "test-ble", "test-unit", "help")]
     [string]$Command = "help",
 
     # build / release options
     [switch]$Sim,
     [switch]$Pristine,
     [ValidateSet("debug", "coach")]
-    [string]$LogProfile = "debug",
+    [string]$LogProfile = "coach",
     [string]$Version = "",
     [switch]$AllowDirty,
     [switch]$NoTag,
@@ -100,7 +102,9 @@ param(
     [string]$FitFile = "",
     [switch]$Latest,
 
-    # ai-brief / ai-merge / agy-queue options
+    # ai-brief / ai-merge / review-prep / review-finish / agy-queue options
+    [string]$RawFile = "",
+    [string]$LogFile = "",
     [string]$ReportFile = "",
     [string]$ReportId = "",
     [string]$AiFile = "",
@@ -558,7 +562,9 @@ function Invoke-Release {
     Write-Info "Cutting release $tag (git=$($git.Sha), branch=$($git.Branch))..."
     Ensure-Venv
     Write-Info "Step 1/3: Running offline protocol & UF2 unit tests..."
-    & $VenvPytest -v (Join-Path $ToolsDir "test_protocols.py")
+    $env:PYTHONUTF8 = "1"
+    $env:PYTHONIOENCODING = "utf-8"
+    & $VenvPytest -v --basetemp (Join-Path $RepoRoot ".pytest_cache\tmp") (Join-Path $ToolsDir "test_protocols.py")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Info "Step 2/3: Building & verifying firmware..."
@@ -1101,6 +1107,83 @@ function Invoke-AiMerge {
     exit 0
 }
 
+function Invoke-ReviewPrep {
+    Ensure-Venv
+    $driveRoot = "G:\我的云端硬盘\中转\划船机"
+    $driveWellness = Join-Path $driveRoot "wellness"
+    $reportsDir = Join-Path $ToolsDir "coach_reports"
+
+    # 1) Mirror fresher wellness snapshots from Drive into local logs/ if available
+    if (Test-Path -LiteralPath $driveWellness) {
+        New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
+        foreach ($wf in @("wellness_context.json", "wellness_baseline.json")) {
+            $srcW = Join-Path $driveWellness $wf
+            $dstW = Join-Path $LogsDir $wf
+            if (Test-Path -LiteralPath $srcW) {
+                $needCopy = (-not (Test-Path -LiteralPath $dstW)) -or ((Get-Item -LiteralPath $srcW).LastWriteTimeUtc -gt (Get-Item -LiteralPath $dstW).LastWriteTimeUtc)
+                if ($needCopy) {
+                    Copy-Item -LiteralPath $srcW -Destination $dstW -Force
+                    Write-Info "Synced fresher $wf from Google Drive -> logs\"
+                }
+            }
+        }
+    }
+
+    # 2) Resolve target raw export (explicit -RawFile or newest pf550_*.json in Drive/logs/pulled)
+    $rawPath = ""
+    if ($RawFile) {
+        $rawPath = $RawFile
+        if (-not (Test-Path -LiteralPath $rawPath)) {
+            Write-Err "Raw export file not found: $rawPath"
+            exit 1
+        }
+    } else {
+        $searchDir = if ($OutDir) { $OutDir } elseif (Test-Path -LiteralPath $driveRoot) { $driveRoot } else { Join-Path $LogsDir "pulled" }
+        if (-not (Test-Path -LiteralPath $searchDir)) {
+            Write-Err "Raw export directory not found: $searchDir"
+            exit 1
+        }
+        $latestRaw = Get-ChildItem -LiteralPath $searchDir -File |
+            Where-Object { $_.Name -match '^pf550_(ble|curves|board)_.*\.json$' } |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+        if (-not $latestRaw) {
+            Write-Err "No pf550_(ble|curves|board)_*.json found in $searchDir"
+            exit 1
+        }
+        $rawPath = $latestRaw.FullName
+    }
+
+    Write-Info "Preparing rowing review from: $rawPath"
+    $pyArgs = @(
+        (Join-Path $ToolsDir "rowing_analyzer.py"),
+        "extract",
+        "--json", $rawPath,
+        "--out-dir", $reportsDir
+    )
+    if ($LogFile) {
+        if (-not (Test-Path -LiteralPath $LogFile)) {
+            Write-Err "Serial log file not found: $LogFile"
+            exit 1
+        }
+        $pyArgs += @("--log", $LogFile)
+    }
+
+    & $VenvPython @pyArgs
+    $rc = $LASTEXITCODE
+    if ($rc -ne 0) { exit $rc }
+
+    if ($Copy) {
+        & $VenvPython (Join-Path $ToolsDir "coach_brief.py") --sport rowing --latest --copy
+        exit $LASTEXITCODE
+    }
+    exit 0
+}
+
+function Invoke-ReviewFinish {
+    Invoke-AiMerge
+}
+
 function Write-Utf8NoBom([string]$Path, [string]$Content) {
     $parent = Split-Path -Parent $Path
     if ($parent) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
@@ -1380,7 +1463,9 @@ function Invoke-TestBle {
 function Invoke-TestUnit {
     Ensure-Venv
     Write-Info "Running offline protocol & UF2 unit tests..."
-    & $VenvPytest -v (Join-Path $ToolsDir "test_protocols.py")
+    $env:PYTHONUTF8 = "1"
+    $env:PYTHONIOENCODING = "utf-8"
+    & $VenvPytest -v --basetemp (Join-Path $RepoRoot ".pytest_cache\tmp") (Join-Path $ToolsDir "test_protocols.py")
     exit $LASTEXITCODE
 }
 
@@ -1429,6 +1514,10 @@ Debug & Testing:
                                                  Build compact ~5-8KB AI-ready brief JSON in logs/ai_brief_*.json
   .\tools\dev.ps1 ai-merge [-Sport all|...] [-ReportId <id> | -ReportFile <path>] [-AiFile <path>] [-NoSync]
                                                  Merge AI JSON (clipboard or -AiFile, BOM/fence safe) and sync to Drive
+  .\tools\dev.ps1 review-prep [-RawFile <path>] [-LogFile <path>] [-Copy]
+                                                 One-shot rowing review prep: sync Drive wellness + auto-extract report & ai_brief
+  .\tools\dev.ps1 review-finish [-ReportId <id> | -ReportFile <path>] [-AiFile <path>] [-NoSync]
+                                                 One-shot review finish: merge dual-edition AI JSON + rebuild index + sync Drive
   .\tools\dev.ps1 agy-queue [-QueueAction list|extract|sync|done] [-QueueFile <name> | -ReportId <id>] [-Copy] [-Reset]
                                                  Consume and auto-reconcile Drive agy_queue.json for local AGY reviews
   .\tools\dev.ps1 doctor [-OutDir <drive_root>] [-Strict]
@@ -1465,6 +1554,8 @@ switch ($Command) {
     "sport-overall" { Invoke-SportOverall }
     "ai-brief"      { Invoke-AiBrief }
     "ai-merge"      { Invoke-AiMerge }
+    "review-prep"   { Invoke-ReviewPrep }
+    "review-finish" { Invoke-ReviewFinish }
     "agy-queue"     { Invoke-AgyQueue }
     "doctor"        { Invoke-Doctor }
     "gas"           { Invoke-Gas }

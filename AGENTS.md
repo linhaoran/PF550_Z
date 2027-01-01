@@ -25,12 +25,13 @@ This file defines mandatory project-level rules for AI coding agents working in 
 ## 3. Dual-Board & Dual-Profile Build Discipline
 
 - **Dual Boards** (`boards/boards.json`):
-  - `DEV` board (`0B7464E802311687`): for `dev` branch builds and testing.
-  - `PROD` board: daily rower board; never push/merge to `main` or flash `PROD` unless explicitly requested by the user.
+  - `DEV` board (`0B7464E802311687`, **蓝板**) and `PROD` board (`38F0CD6FE343760E`, **红板**) alternate in daily use with no special hardware difference.
+  - Keep `main` push/merge and `PROD` (`红板`) flash guards in place unless explicitly requested by the user.
 - **Dual Log Profiles** (`Kconfig` `PF550_LOG_PROFILE`):
   - `DEBUG` (`boards/log_debug.conf`): 80 KB 5s snapshots + 48 KB fault vault + `INF` logs.
   - `COACH` (`boards/log_coach.conf`): 128 KB unified 64B/stroke (v2 2nd-order 4-bit DPCM2 up to 78-pt force curve, v1 40-pt read-compat) blackbox + light debug (`WRN/ERR`).
-  - Whenever modifying `src/flight_log.c` or `src/main.c`, verify BOTH `-LogProfile coach` and `-LogProfile debug` compile cleanly with zero warnings, and run `.\tools\dev.ps1 test-unit`.
+  - **Default Flash Profile (Mandatory)**: Always default to **`COACH`** (`-LogProfile coach`) whenever building for flashing or flashing a board, unless the user explicitly asks for `DEBUG`.
+  - Whenever modifying `src/flight_log.c` or `src/main.c`, verify BOTH `-LogProfile coach` and `-LogProfile debug` compile cleanly with zero warnings (build `coach` last so active `build\zephyr\zephyr.uf2` stays `COACH`), and run `.\tools\dev.ps1 test-unit`.
 - **Windows GBK Locale Safety**: Keep `PYTHONUTF8=1` and `PYTHONIOENCODING=utf-8` set in `tools/dev.ps1` `Invoke-Build` so Zephyr's `list_boards.py` never fails on Chinese Windows terminals.
 
 ---
@@ -62,3 +63,7 @@ This file defines mandatory project-level rules for AI coding agents working in 
   - Always compute deterministic metrics via `tools/rowing_analyzer.py` (rowing) or `tools/multisport_analyzer.py` (cycling/running/swimming/other/overall) — never hand-calculate splits, NP/VI, decoupling, SWOLF, or TSB rollups;
   - Full reports (`tools/coach_reports/report_*.json`), raw exports (`pf550_*.json`), and wellness archives are retained on disk for dashboards, force-curve lab, and deep debugging. `extract` / `extract-overall` / `pull` automatically generate compact `logs/ai_brief_<SESSION_ID>.json` (~6–11 KB, ~94% smaller) via `tools/coach_brief.py`; **AI coach skills MUST read ONLY `logs/ai_brief_<SESSION_ID>.json`** (refresh on demand via `.\tools\dev.ps1 ai-brief -ReportId <SESSION_ID>`) and never open raw full reports, wellness archives, or `reports_index.json` during routine reviews;
   - Always synthesize **dual-edition** reports (`ai_coach_editions.standard` + `ai_coach_editions.strict`) and merge via `merge-ai`, rebuilding `tools/coach_reports/reports_index.json` + `tools/coach_reports/reports_bundle.js`.
+- **Timestamp & Timezone Invariant (Mandatory)**:
+  - Always store **timezone-aware ISO-8601** strings (`Z` or `±HH:MM`) for all absolute timestamps across firmware exports, GAS, and Python tools (`started_at`, `start_utc`, `exported_at`, `synced_at`, `generated_at`, `loaded_at`, `updated_at`).
+  - Always convert and display timestamps in the **browser's local timezone** on the frontend (`gas_coach_ui.html`, `tools/studio/coach_view.js`, `tools/studio/store.js`, `pf550_sync.html`) — never hardcode `UTC+8` in display logic or slice naive strings to infer wall-clock hours/days.
+  - Bare calendar dates (`YYYY-MM-DD`, e.g., `overall` report `date`) are compared directly against the browser-local calendar date without timezone shifting.

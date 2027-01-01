@@ -151,6 +151,7 @@ def fetch_intervals(cfg: Dict[str, Any], oldest: str, newest: str) -> Tuple[Dict
                     "source": "intervals.icu",
                     "date": day,
                     "start_local": str(a.get("start_date_local") or ""),
+                    "start_utc": str(a.get("start_date") or ""),
                     "type": str(a.get("type") or "Unknown"),
                     "name": str(a.get("name") or ""),
                     "moving_min": round(m_sec / 60.0, 1),
@@ -257,6 +258,9 @@ def _extract_garmin_sleep_fields(sleep_obj: Dict[str, Any]) -> Dict[str, Any]:
     deep_s = _num(dto.get("deepSleepSeconds"))
     light_s = _num(dto.get("lightSleepSeconds"))
     rem_s = _num(dto.get("remSleepSeconds"))
+    nap_s = _num(dto.get("napTimeSeconds"))
+    if nap_s is None and isinstance(sleep_obj, dict):
+        nap_s = _num(sleep_obj.get("napTimeSeconds"))
     if tot_s and tot_s > 0:
         out["sleep_h"] = round(tot_s / 3600.0, 2)
     if deep_s is not None:
@@ -265,6 +269,8 @@ def _extract_garmin_sleep_fields(sleep_obj: Dict[str, Any]) -> Dict[str, Any]:
         out["sleep_light_h"] = round(light_s / 3600.0, 2)
     if rem_s is not None:
         out["sleep_rem_h"] = round(rem_s / 3600.0, 2)
+    if nap_s is not None and nap_s > 0:
+        out["nap_h"] = round(nap_s / 3600.0, 2)
     scores = dto.get("sleepScores")
     if isinstance(scores, dict):
         overall = scores.get("overall")
@@ -284,6 +290,7 @@ def _normalize_garmin_activity(a: Dict[str, Any], source: str = "garmin_personal
         "source": source,
         "date": str(a.get("startTimeLocal") or a.get("date") or "")[:10],
         "start_local": str(a.get("startTimeLocal") or ""),
+        "start_utc": (str(a.get("startTimeGMT")).replace(" ", "T").rstrip("Z") + "Z") if a.get("startTimeGMT") else "",
         "type": str(tkey),
         "name": str(a.get("activityName") or a.get("name") or ""),
         "moving_min": round((_num(a.get("movingDuration")) or _num(a.get("duration")) or 0) / 60.0, 1),
@@ -498,6 +505,7 @@ def fetch_garmin(cfg: Dict[str, Any], days: int, oldest: str, newest: str) -> Tu
                         "source": "garmin_connect",
                         "date": str(a.get("startTimeLocal") or "")[:10],
                         "start_local": str(a.get("startTimeLocal") or ""),
+                        "start_utc": (str(a.get("startTimeGMT")).replace(" ", "T").rstrip("Z") + "Z") if a.get("startTimeGMT") else "",
                         "type": str(tkey),
                         "name": str(a.get("activityName") or ""),
                         "moving_min": round((_num(a.get("duration")) or 0) / 60.0, 1),
@@ -558,7 +566,7 @@ def merge_and_summarize(
                 continue
             # Prefer Garmin for Body Battery, sleep stages, stress, training readiness, and fill missing RHR/HRV/steps
             if k in ("body_battery_high", "body_battery_low", "body_battery_charged", "body_battery_drained",
-                     "body_battery_latest", "sleep_deep_h", "sleep_light_h", "sleep_rem_h", "stress_avg",
+                     "body_battery_latest", "sleep_deep_h", "sleep_light_h", "sleep_rem_h", "nap_h", "stress_avg",
                      "hrv_weekly_avg", "hrv_status", "hrv_balanced_range", "training_readiness",
                      "training_readiness_level", "active_kcal", "total_kcal", "intensity_min"):
                 row[k] = v
@@ -566,14 +574,56 @@ def merge_and_summarize(
                 row[k] = v
         merged_daily.append(row)
 
-    # Deduplicate activities (prefer Intervals.icu when same date + similar duration/type)
+    # Deduplicate activities (prefer Intervals.icu when same date + sport + start time within 5min or duration within 2min)
+    def _norm_sport(raw_type: Any) -> str:
+        t = str(raw_type or "").lower()
+        if any(k in t for k in ("cycl", "bik", "ride", "virtualride")):
+            return "cycling"
+        if any(k in t for k in ("run", "trail", "treadmill")):
+            return "running"
+        if "swim" in t:
+            return "swimming"
+        if "row" in t:
+            return "rowing"
+        return "other"
+
+    def _parse_utc_epoch(a: Dict[str, Any]) -> Optional[float]:
+        u = str(a.get("start_utc") or "").strip()
+        if u:
+            try:
+                return datetime.fromisoformat(u.replace("Z", "+00:00")).timestamp()
+            except Exception:
+                pass
+        return None
+
+    def _parse_local_epoch(a: Dict[str, Any]) -> Optional[float]:
+        loc = str(a.get("start_local") or "").strip().replace(" ", "T")
+        if len(loc) >= 16:
+            try:
+                return datetime.strptime(loc[:16], "%Y-%m-%dT%H:%M").timestamp()
+            except Exception:
+                pass
+        return None
+
+    def _is_dup_act(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
+        if str(a.get("date") or "") != str(b.get("date") or ""):
+            return False
+        if _norm_sport(a.get("type")) != _norm_sport(b.get("type")):
+            return False
+        ua = _parse_utc_epoch(a)
+        ub = _parse_utc_epoch(b)
+        if ua is not None and ub is not None:
+            return abs(ua - ub) <= 5 * 60
+        la = _parse_local_epoch(a)
+        lb = _parse_local_epoch(b)
+        if la is not None and lb is not None:
+            return abs(la - lb) <= 5 * 60
+        return abs(float(a.get("moving_min") or 0) - float(b.get("moving_min") or 0)) <= 2.0
+
     merged_acts = list(iv_acts)
-    seen_sigs = {(a["date"], int(round(a.get("moving_min") or 0))) for a in iv_acts}
     for ga in gm_acts:
-        sig = (ga["date"], int(round(ga.get("moving_min") or 0)))
-        if sig not in seen_sigs:
+        if not any(_is_dup_act(ex, ga) for ex in merged_acts):
             merged_acts.append(ga)
-            seen_sigs.add(sig)
     merged_acts.sort(key=lambda a: (a.get("start_local") or a.get("date") or ""), reverse=True)
 
     # Compute current readiness snapshot
@@ -600,6 +650,11 @@ def merge_and_summarize(
     hrv_delta_pct = round(((latest_hrv - base_hrv) / base_hrv) * 100.0, 1) if (latest_hrv is not None and base_hrv) else None
 
     latest_sleep_h = latest_with("sleep_h")
+    latest_nap_h = merged_daily[-1].get("nap_h") if merged_daily else None
+    latest_sleep_total_h = round(latest_sleep_h + (latest_nap_h or 0.0), 2) if latest_sleep_h is not None else None
+    nap_7d_vals = [float(r["nap_h"]) for r in last7 if (r.get("nap_h") or 0) > 0]
+    nap_7d_days = len(nap_7d_vals)
+    nap_7d_total_h = round(sum(nap_7d_vals), 2)
     avg_sleep_7d = _avg([r["sleep_h"] for r in last7 if r.get("sleep_h") is not None])
     avg_steps_7d = _avg([r["steps"] for r in last7 if r.get("steps") is not None])
 
@@ -617,7 +672,13 @@ def merge_and_summarize(
     if hrv_delta_pct is not None and hrv_delta_pct <= -15:
         alerts.append(f"夜间 HRV 较基线下滑 {hrv_delta_pct:.1f}% ({latest_hrv:.0f} vs {base_hrv:.1f})")
     if latest_sleep_h is not None and latest_sleep_h < 6.5:
-        alerts.append(f"最近一晚睡眠不足 6.5h ({latest_sleep_h:.1f}h)")
+        if latest_nap_h and latest_nap_h > 0:
+            if latest_sleep_h + latest_nap_h < 7.0:
+                alerts.append(f"最近一晚睡眠不足 6.5h ({latest_sleep_h:.1f}h，白天小睡 +{latest_nap_h:.1f}h 合计 {latest_sleep_h + latest_nap_h:.1f}h)")
+            else:
+                alerts.append(f"最近一晚主睡眠不足 6.5h ({latest_sleep_h:.1f}h，白天已小睡补觉 +{latest_nap_h:.1f}h)")
+        else:
+            alerts.append(f"最近一晚睡眠不足 6.5h ({latest_sleep_h:.1f}h)")
     if bb_high is not None and bb_high < 60:
         alerts.append(f"Body Battery 最高充电仅 {bb_high:.0f} (<60)，未充分恢复")
     if avg_steps_7d is not None and avg_steps_7d < 6000:
@@ -641,6 +702,10 @@ def merge_and_summarize(
         "hrv_delta_pct": hrv_delta_pct,
         "latest_hrv_status": latest_with("hrv_status"),
         "latest_sleep_h": latest_sleep_h,
+        "latest_nap_h": latest_nap_h,
+        "latest_sleep_total_h": latest_sleep_total_h,
+        "nap_7d_days": nap_7d_days,
+        "nap_7d_total_h": nap_7d_total_h,
         "avg_sleep_7d_h": avg_sleep_7d,
         "latest_sleep_score": latest_with("sleep_score"),
         "latest_deep_h": latest_with("sleep_deep_h"),
@@ -656,7 +721,7 @@ def merge_and_summarize(
 
     return {
         "schema_version": "1.0",
-        "synced_at": datetime.now().isoformat(timespec="seconds"),
+        "synced_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "range": {"oldest": oldest, "newest": newest, "days": days},
         "sources": {"intervals": iv_meta, "garmin": gm_meta},
         "current_readiness": readiness,
@@ -705,9 +770,10 @@ def print_offline_status(out_path: Path, explicit_out: bool = False) -> int:
         print(
             f"  Load (7d)     : load={rd.get('load_7d')} ({rd.get('workouts_7d_count', 0)} sessions, {rd.get('workout_kcal_7d', 0)} kcal)"
         )
+    nap_suffix = f" (+{rd.get('latest_nap_h')}h nap)" if rd.get("latest_nap_h") else ""
     print(
         f"  Recovery      : RHR={rd.get('latest_rhr')} HRV={rd.get('latest_hrv')} "
-        f"Sleep={rd.get('latest_sleep_h')}h BB={rd.get('latest_body_battery_low')}..{rd.get('latest_body_battery_high')} "
+        f"Sleep={rd.get('latest_sleep_h')}h{nap_suffix} BB={rd.get('latest_body_battery_low')}..{rd.get('latest_body_battery_high')} "
         f"Steps7d={rd.get('avg_steps_7d')}"
     )
     alerts = rd.get("fatigue_alerts") or []

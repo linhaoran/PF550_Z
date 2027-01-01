@@ -4,48 +4,49 @@
   "sport_label": "骑行 Cycling",
   "session_id": "20261225_CYC_i227476037",
   "date": "2026-12-25",
+  "started_at": "2026-12-25T06:04:00+08:00",
   "time_range": "06:04",
   "activity_name": "室内骑行",
   "data_source": "intervals+garmin",
-  "exported_at": "2026-12-27T12:12:20",
+  "exported_at": "2026-12-27T12:12:20+08:00",
   "summary": {
     "distance_m": 18375,
     "distance_km": 18.37,
-    "duration_sec": 2046.0,
+    "duration_sec": 2046,
     "duration_str": "34:06",
     "calories": 378,
-    "avg_watts": 155.0,
-    "max_watts": 453.0,
-    "normalized_power": 202.0,
+    "avg_watts": 155,
+    "max_watts": 453,
+    "normalized_power": 202,
     "avg_speed_kmh": 32.5,
     "max_speed_kmh": 43.8,
-    "avg_hr": 140.0,
+    "avg_hr": 140,
     "max_hr": 174,
     "avg_cadence": 86.1,
-    "training_load": 43.0
+    "training_load": 43
   },
   "sport_metrics": {
-    "normalized_power": 202.0,
+    "normalized_power": 202,
     "variability_index": 1.303,
     "intensity_factor": 0.867,
-    "tss": 43.0,
-    "ftp": 233.0,
+    "tss": 43,
+    "ftp": 233,
     "ef": 1.44,
-    "decoupling_pct": 4.0,
+    "decoupling_pct": 4,
     "avg_cadence": 86.1,
-    "max_cadence": 116.0,
+    "max_cadence": 116,
     "cadence_std": 18.4,
     "coasting_pct": 3.8,
     "elevation_gain_m": null,
     "lr_balance": null,
     "hr_zone_pcts": [
-      40.0,
-      31.0,
+      40,
+      31,
       11.4,
-      12.0,
+      12,
       4.3,
       1.3,
-      0.0
+      0
     ],
     "power_zone_pcts": []
   },
@@ -55,10 +56,10 @@
       "distance_km": 7.33,
       "duration_str": "13:42",
       "avg_speed_kmh": 32.1,
-      "avg_watts": 131.0,
-      "np": 144.0,
+      "avg_watts": 131,
+      "np": 144,
       "vi": 1.1,
-      "avg_hr": 125.0,
+      "avg_hr": 125,
       "ef": 1.15,
       "avg_cadence": 79.4,
       "elevation_gain_m": null
@@ -68,10 +69,10 @@
       "distance_km": 2.72,
       "duration_str": "4:28",
       "avg_speed_kmh": 36.6,
-      "avg_watts": 213.0,
-      "np": 210.0,
+      "avg_watts": 213,
+      "np": 210,
       "vi": 0.99,
-      "avg_hr": 146.0,
+      "avg_hr": 146,
       "ef": 1.44,
       "avg_cadence": 96.2,
       "elevation_gain_m": null
@@ -81,12 +82,12 @@
       "distance_km": 1.68,
       "duration_str": "3:16",
       "avg_speed_kmh": 30.9,
-      "avg_watts": 108.0,
-      "np": 120.0,
+      "avg_watts": 108,
+      "np": 120,
       "vi": 1.11,
-      "avg_hr": 137.0,
+      "avg_hr": 137,
       "ef": 0.88,
-      "avg_cadence": 72.0,
+      "avg_cadence": 72,
       "elevation_gain_m": null
     },
     {
@@ -94,10 +95,10 @@
       "distance_km": 1.3,
       "duration_str": "1:58",
       "avg_speed_kmh": 39.7,
-      "avg_watts": 333.0,
-      "np": 318.0,
+      "avg_watts": 333,
+      "np": 318,
       "vi": 0.95,
-      "avg_hr": 156.0,
+      "avg_hr": 156,
       "ef": 2.04,
       "avg_cadence": 106.4,
       "elevation_gain_m": null
@@ -107,10 +108,10 @@
       "distance_km": 1.47,
       "duration_str": "2:58",
       "avg_speed_kmh": 29.7,
-      "avg_watts": 106.0,
-      "np": 164.0,
+      "avg_watts": 106,
+      "np": 164,
       "vi": 1.55,
-      "avg_hr": 154.0,
+      "avg_hr": 154,
       "ef": 1.06,
       "avg_cadence": 72.2,
       "elevation_gain_m": null
@@ -120,10 +121,10 @@
       "distance_km": 0.86,
       "duration_str": "1:15",
       "avg_speed_kmh": 41.5,
-      "avg_watts": 318.0,
-      "np": 296.0,
+      "avg_watts": 318,
+      "np": 296,
       "vi": 0.93,
-      "avg_hr": 156.0,
+      "avg_hr": 156,
       "ef": 1.9,
       "avg_cadence": 111.3,
       "elevation_gain_m": null
@@ -133,10 +134,10 @@
       "distance_km": 1.88,
       "duration_str": "3:49",
       "avg_speed_kmh": 29.6,
-      "avg_watts": 128.0,
-      "np": 168.0,
+      "avg_watts": 128,
+      "np": 168,
       "vi": 1.31,
-      "avg_hr": 149.0,
+      "avg_hr": 149,
       "ef": 1.13,
       "avg_cadence": 69.9,
       "elevation_gain_m": null
@@ -146,10 +147,10 @@
       "distance_km": 0.65,
       "duration_str": "0:57",
       "avg_speed_kmh": 41.3,
-      "avg_watts": 306.0,
-      "np": 278.0,
+      "avg_watts": 306,
+      "np": 278,
       "vi": 0.91,
-      "avg_hr": 151.0,
+      "avg_hr": 151,
       "ef": 1.84,
       "avg_cadence": 111.1,
       "elevation_gain_m": null
@@ -159,10 +160,10 @@
       "distance_km": 0.46,
       "duration_str": "1:34",
       "avg_speed_kmh": 17.8,
-      "avg_watts": 93.0,
-      "np": 170.0,
+      "avg_watts": 93,
+      "np": 170,
       "vi": 1.83,
-      "avg_hr": 150.0,
+      "avg_hr": 150,
       "ef": 1.13,
       "avg_cadence": 29.5,
       "elevation_gain_m": null
@@ -170,7 +171,7 @@
   ],
   "time_series": [
     {
-      "t_min": 0.0,
+      "t_min": 0,
       "d_km": 0.01,
       "w": 112,
       "hr": 100,
@@ -233,7 +234,7 @@
       "elev": null
     },
     {
-      "t_min": 2.0,
+      "t_min": 2,
       "d_km": 0.82,
       "w": 109,
       "hr": 118,
@@ -283,7 +284,7 @@
       "w": 104,
       "hr": 118,
       "cad": 83,
-      "spd": 31.0,
+      "spd": 31,
       "elev": null
     },
     {
@@ -296,7 +297,7 @@
       "elev": null
     },
     {
-      "t_min": 4.0,
+      "t_min": 4,
       "d_km": 1.83,
       "w": 112,
       "hr": 114,
@@ -310,7 +311,7 @@
       "w": 112,
       "hr": 115,
       "cad": 80,
-      "spd": 31.0,
+      "spd": 31,
       "elev": null
     },
     {
@@ -346,7 +347,7 @@
       "w": 113,
       "hr": 125,
       "cad": 89,
-      "spd": 33.0,
+      "spd": 33,
       "elev": null
     },
     {
@@ -359,7 +360,7 @@
       "elev": null
     },
     {
-      "t_min": 6.0,
+      "t_min": 6,
       "d_km": 2.97,
       "w": 94,
       "hr": 135,
@@ -373,7 +374,7 @@
       "w": 39,
       "hr": 138,
       "cad": 85,
-      "spd": 31.0,
+      "spd": 31,
       "elev": null
     },
     {
@@ -422,7 +423,7 @@
       "elev": null
     },
     {
-      "t_min": 8.0,
+      "t_min": 8,
       "d_km": 4.15,
       "w": 109,
       "hr": 143,
@@ -485,7 +486,7 @@
       "elev": null
     },
     {
-      "t_min": 10.0,
+      "t_min": 10,
       "d_km": 5.27,
       "w": 147,
       "hr": 125,
@@ -548,12 +549,12 @@
       "elev": null
     },
     {
-      "t_min": 12.0,
+      "t_min": 12,
       "d_km": 6.4,
       "w": 112,
       "hr": 138,
       "cad": 90,
-      "spd": 33.0,
+      "spd": 33,
       "elev": null
     },
     {
@@ -611,7 +612,7 @@
       "elev": null
     },
     {
-      "t_min": 14.0,
+      "t_min": 14,
       "d_km": 7.53,
       "w": 203,
       "hr": 130,
@@ -674,12 +675,12 @@
       "elev": null
     },
     {
-      "t_min": 16.0,
+      "t_min": 16,
       "d_km": 8.74,
       "w": 214,
       "hr": 150,
       "cad": 100,
-      "spd": 37.0,
+      "spd": 37,
       "elev": null
     },
     {
@@ -688,7 +689,7 @@
       "w": 216,
       "hr": 152,
       "cad": 97,
-      "spd": 37.0,
+      "spd": 37,
       "elev": null
     },
     {
@@ -715,7 +716,7 @@
       "w": 221,
       "hr": 154,
       "cad": 99,
-      "spd": 37.0,
+      "spd": 37,
       "elev": null
     },
     {
@@ -787,11 +788,11 @@
       "w": 0,
       "hr": 140,
       "cad": 0,
-      "spd": 6.0,
+      "spd": 6,
       "elev": null
     },
     {
-      "t_min": 20.0,
+      "t_min": 20,
       "d_km": 10.79,
       "w": 112,
       "hr": 132,
@@ -854,7 +855,7 @@
       "elev": null
     },
     {
-      "t_min": 22.0,
+      "t_min": 22,
       "d_km": 11.95,
       "w": 331,
       "hr": 141,
@@ -917,7 +918,7 @@
       "elev": null
     },
     {
-      "t_min": 24.0,
+      "t_min": 24,
       "d_km": 13.2,
       "w": 8,
       "hr": 171,
@@ -949,7 +950,7 @@
       "w": 111,
       "hr": 159,
       "cad": 81,
-      "spd": 30.0,
+      "spd": 30,
       "elev": null
     },
     {
@@ -985,7 +986,7 @@
       "w": 111,
       "hr": 145,
       "cad": 88,
-      "spd": 32.0,
+      "spd": 32,
       "elev": null
     },
     {
@@ -1003,7 +1004,7 @@
       "w": 148,
       "hr": 138,
       "cad": 90,
-      "spd": 36.0,
+      "spd": 36,
       "elev": null
     },
     {
@@ -1070,7 +1071,7 @@
       "elev": null
     },
     {
-      "t_min": 29.0,
+      "t_min": 29,
       "d_km": 15.74,
       "w": 49,
       "hr": 165,
@@ -1093,7 +1094,7 @@
       "w": 112,
       "hr": 153,
       "cad": 83,
-      "spd": 32.0,
+      "spd": 32,
       "elev": null
     },
     {
@@ -1124,12 +1125,12 @@
       "elev": null
     },
     {
-      "t_min": 31.0,
+      "t_min": 31,
       "d_km": 16.6,
       "w": 111,
       "hr": 138,
       "cad": 69,
-      "spd": 33.0,
+      "spd": 33,
       "elev": null
     },
     {
@@ -1147,7 +1148,7 @@
       "w": 111,
       "hr": 135,
       "cad": 93,
-      "spd": 34.0,
+      "spd": 34,
       "elev": null
     },
     {
@@ -1165,7 +1166,7 @@
       "w": 286,
       "hr": 136,
       "cad": 104,
-      "spd": 40.0,
+      "spd": 40,
       "elev": null
     },
     {
@@ -1187,7 +1188,7 @@
       "elev": null
     },
     {
-      "t_min": 33.0,
+      "t_min": 33,
       "d_km": 17.84,
       "w": 307,
       "hr": 165,
@@ -1228,7 +1229,7 @@
       "w": 112,
       "hr": 146,
       "cad": 76,
-      "spd": 29.0,
+      "spd": 29,
       "elev": null
     },
     {

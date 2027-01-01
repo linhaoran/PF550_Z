@@ -28,24 +28,20 @@ description: >-
 
 ## Step-by-Step Procedure
 
-1. **Locate the latest raw export**
-   - List `G:\我的云端硬盘\中转\划船机` (and fall back to `logs/pulled` if unavailable) sorted by `LastWriteTime` descending (note: `G:\` is outside the workspace, so try sandboxed first and retry with `BypassSandbox: true` if denied).
-   - If the user asks to process the AGY review queue ("处理 AGY 队列", or `G:\我的云端硬盘\中转\划船机\agy_queue.json` contains entries with `"status": "pending"`), run `.\tools\dev.ps1 agy-queue -QueueAction extract` to extract pending raw logs and generate `logs/ai_brief_<SESSION_ID>.json`, then review ONLY the brief and finish with `ai-merge` / `sync-coach` (which automatically marks matched `agy_queue.json` entries as `"done"`).
-   - For BLE/board blackbox pulls (`pf550_ble_*.json` / `pf550_board_*.json`), a single JSON file already embeds HR and firmware telemetry.
-   - For PC serial exports (`pf550_curves_*.json`), match with its corresponding `pf550_serial_*.log` from the same workout (timestamps within a few minutes).
-   - Copy the target file(s) into the scratch directory (`<appDataDir>\brain\<conversation-id>\scratch\`) so subsequent analysis runs inside the sandbox.
-
-2. **Extract deterministic metrics (NEVER hand-calculate metrics)**
+1. **One-shot prep: sync fresher wellness + extract deterministic metrics + generate AI brief (PREFERRED — 1 command)**
    Run:
    ```powershell
-   .\tools\.venv\Scripts\python.exe tools/rowing_analyzer.py extract `
-     --json <scratch_json> `
-     [--log <scratch_log>] `
-     --out  tools/coach_reports/report_<SESSION_ID>.json
+   .\tools\dev.ps1 review-prep [-RawFile <path_to_pf550_json>] [-LogFile <optional_serial_log>]
    ```
-   `extract` writes the full report (`tools/coach_reports/report_<SESSION_ID>.json`, **retained on disk for the Studio dashboard, force-curve lab, and deep debugging**) and **automatically generates the compact AI brief** at `logs/ai_brief_<SESSION_ID>.json` (~6–11 KB, ~94% smaller).
-   - **MANDATORY (Token Conservation)**: For AI coach synthesis, **read ONLY `logs/ai_brief_<SESSION_ID>.json`** (if reviewing an older report without a brief or after refreshing wellness, run `.\tools\dev.ps1 ai-brief -ReportId <SESSION_ID>` first).
-   - **DO NOT open or read** full `report_<SESSION_ID>.json`, `wellness_context.json`, `wellness_baseline.json`, `wellness_history.json`, or `reports_index.json` during routine coach review.
+   - Automatically mirrors fresher `wellness_context.json` / `wellness_baseline.json` from `G:\我的云端硬盘\中转\划船机\wellness\` into local `logs\` (quietly skips if Drive is unavailable).
+   - If `-RawFile` is omitted, automatically picks the newest `pf550_(ble|curves|board)_*.json` from `G:\我的云端硬盘\中转\划船机\` (or `logs/pulled/` fallback); for `pf550_curves_*.json`, auto-pairs its matching `pf550_serial_*.log`.
+   - Calls `rowing_analyzer.py extract --out-dir tools/coach_reports`, automatically deriving `<SESSION_ID>`, preserving any existing AI review, writing `tools/coach_reports/report_<SESSION_ID>.json`, and generating `logs/ai_brief_<SESSION_ID>.json` (~6–11 KB, ~94% smaller).
+   - Note: on Windows, `tools\.venv\Scripts\python.exe` and `G:\` sit outside the sandbox, so run `.\tools\dev.ps1 review-prep` directly with `BypassSandbox: true` (a single fixed-prefix command that can be always-allowed) instead of probing Python or copying files across multiple turns.
+   - If the user asks to process the AGY review queue ("处理 AGY 队列", or `G:\我的云端硬盘\中转\划船机\agy_queue.json` contains `"status": "pending"`), run `.\tools\dev.ps1 agy-queue -QueueAction extract` instead.
+
+2. **Read ONLY the compact AI brief (NEVER hand-calculate metrics)**
+   - **MANDATORY (Token Conservation)**: Read ONLY `logs/ai_brief_<SESSION_ID>.json` (printed by `review-prep` as `[OK] Generated AI brief -> ...`; refresh on demand with `.\tools\dev.ps1 ai-brief -ReportId <SESSION_ID>`).
+   - **DO NOT open or read** full `report_<SESSION_ID>.json`, raw `pf550_*.json`, `wellness_context.json`, `wellness_baseline.json`, `wellness_history.json`, or `reports_index.json` during routine coach review.
    - Use the deterministic sections inside `logs/ai_brief_<SESSION_ID>.json`: `summary`, `biomechanics`, `splits`, `firmware_health`, `scores_baseline`, `strict_audit` (`zero_watt_ranges`, `active_watts_std/cv_pct`, `peak_pos_p10_p50_p90`, `dip_streaks`, `worst_dip_strokes`, `featured_strokes`), `wellness` (`current_readiness`, `recent_7d_activities`, `baseline.d30/d90`), and `recent_same_sport`.
    - Incorporate `wellness.current_readiness` (`CTL/ATL/TSB`, RHR/HRV delta vs personal baseline, sleep duration/stages, Body Battery, 7d avg steps / NEAT, fatigue alerts) and `wellness.recent_7d_activities` into BOTH `standard` and `strict` editions to distinguish true physiological fatigue/cross-sport load from pure rowing technique issues. NEVER print or read raw keys from `tools/.secrets.local.json`.
 
@@ -84,18 +80,12 @@ description: >-
    }
    ```
 
-4. **Merge dual editions and rebuild index + offline bundle**
+4. **One-shot finish: merge dual editions, rebuild index/bundle, mirror to Drive, and reconcile queue (1 command)**
    Run:
    ```powershell
-   .\tools\.venv\Scripts\python.exe tools/rowing_analyzer.py merge-ai `
-     --report tools/coach_reports/report_<SESSION_ID>.json `
-     --ai     <scratch_ai_json>
+   .\tools\dev.ps1 review-finish -ReportId <SESSION_ID> -AiFile <scratch_ai_json>
    ```
-   `merge-ai` automatically writes both `ai_coach_editions.standard` and `ai_coach_editions.strict` (plus `ai_coach` pointing to `standard` for backwards compatibility), and rebuilds `tools/coach_reports/reports_index.json` and `tools/coach_reports/reports_bundle.js`.
-   - Then mirror updated reports to Google Drive for the private GAS online coach (when `G:\我的云端硬盘\中转\划船机\` is available):
-     ```powershell
-     .\tools\dev.ps1 sync-coach
-     ```
+   `review-finish` (alias of `ai-merge`) merges both `ai_coach_editions.standard` and `ai_coach_editions.strict` (plus `ai_coach` pointing to `standard`), rebuilds `tools/coach_reports/reports_index.json` + `reports_bundle.js`, mirrors updated reports to `G:\我的云端硬盘\中转\划船机\coach_reports\`, and auto-marks any matching `agy_queue.json` entry as `"done"`. Pass `-NoSync` to skip Google Drive mirroring.
 
 5. **Deliver concise dual-perspective summary to user**
    - Summarize key deterministic metrics plus both **常规教练视角** and **严肃教练视角** core verdicts/scores.

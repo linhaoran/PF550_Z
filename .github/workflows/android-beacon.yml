@@ -1,0 +1,48 @@
+name: Build PF550 Android Time Beacon APK
+
+on:
+  push:
+    branches:
+      - dev
+      - main
+    paths:
+      - 'tools/android_time_beacon/**'
+      - '.github/workflows/android-beacon.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.5'
+
+      - name: Build Debug APK
+        working-directory: tools/android_time_beacon
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Rename APK for download
+        run: |
+          cp tools/android_time_beacon/app/build/outputs/apk/debug/app-debug.apk \
+             tools/android_time_beacon/PF550TimeBeacon-debug.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PF550TimeBeacon-debug-apk
+          path: tools/android_time_beacon/PF550TimeBeacon-debug.apk
+          retention-days: 90

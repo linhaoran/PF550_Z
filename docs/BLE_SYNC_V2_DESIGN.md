@@ -148,6 +148,12 @@ BUILD_ASSERT(sizeof(struct fl_sess_hdr) == 64u, "fl_sess_hdr must remain 64B");
     ```
   - **执行 `DUMP` 发送 `0x02 BIN_HDR` 前**，固件直接在内存副本 `hdr64_copy` 中填入回推后的 `start_time` 与 `tz_qhr`（不修改 Flash 原字节），客户端直接解 `hdr64` 即可拿到精确训练开始时间！**零 Flash 扫描、零额外缓存、代码极简。**
 
+#### 3. 三级校时模型与 `+8h` 未来时钟防护（V3.4.2+ 实装演进）
+- **P1（最高可信）**：船道 App `0x23` 校时帧或 `PF550-Sync` 的 `TIME <unix_s> <tz_qhr>` 命令；锁定 `g_clock_trusted = true` 后，P2 表头时间**不可**覆盖。
+- **P2（物理表头 `FEC2` 兜底）**：仅连接物理表头开划时，先与 Flash 历史可信最晚水位线比较；若倒流或超前 `> 365 天`，标记 `tz_qhr = FL_TZ_UNCHECKED (-127)`（导出文件名带 `_unchecked` 后缀，`clock_status: "unchecked"`），不污染水位线；未获取到有效时间（`< 1700000000`）则标 `FL_TZ_UNKNOWN (-128)`（文件名后缀 `notime`）。
+- **未来时间双偏移防护**：由于部分表头/客户端在 P2 场景下可能误将本地墙钟当成 UTC epoch 写入（产生 `+8h` 双偏移），解析端（`gas_wellness_sync.gs` `summarizeRawLogObj_`）会比对 `start_epoch_s` 与带时区的 `exportedAt`：若 `start_epoch_s > exportedAt + 5min`，且差值在 `8h ± 3h` 内则自动扣减 `8h`，否则回退至 `exportedAt`。
+- **全端统一时区契约**：存储与传输层统一使用带时区的 ISO-8601（`Z` 或 `±HH:MM`），前端展示层统一跟随浏览器本地时区渲染（不写死 `UTC+8`）。
+
 ---
 
 ### 3.2 模块 B：JSON 化控制接口（`VER` / `STAT` / `LIST` / `SYS`）

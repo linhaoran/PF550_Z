@@ -4,9 +4,9 @@
 
 ```text
 物理 PF-R550 表头 (PF-R550-0200011)
-        │  BLE Central (30ms / lat=5 / to=5000ms / 2M PHY / +8dBm / MTU=200 / DLE=204B)
+        │  BLE Central (21.25ms 素数间隔 / lat=0 / to=4000ms / 2M PHY / +8dBm / MTU=200 / DLE=204B)
         ▼
-  单颗 nRF52840 (PF550_Z V3.4.2+ / Zephyr + MPSL + 128KB COACH v2 黑匣子)
+  单颗 nRF52840 (PF550_Z V3.4.2+ / Zephyr + MPSL + 128KB COACH v3 黑匣子)
    ├── BLE ID 0 (MAC A): PF-R550-0200012   ──► 船道 App (100% 双向透传 + 动态镜像版本 + 晚连 START 重放)
    ├── BLE ID 1 (MAC B): PM5 430550012 Row ──► ErgData App (Concept2 PM5 + 0x0080 Mux + 0x003D 力曲线插值 + 完赛自动上传)
    ├── BLE ID 2 (MAC C): PF550-FTMS-Row    ──► MyWhoosh / EXR 等标准 FTMS App (方案 B 纯从属，20B 0x2AD1)
@@ -17,7 +17,7 @@
 ### 核心特性
 - **四身份 BLE GATT 严格隔离**：3 路业务通道（船道 / ErgData / FTMS）+ 1 路按需无线同步通道（`PF550-Sync`，非运动态自动广播、8 秒倒计时保持保护、零射频干扰）。
 - **小米 15 同款高速低功耗 Central 参数**：锁死 `30.00ms` 间隔 + `2M PHY` + `+8dBm` + `MTU=200 / DLE=204B`，支持 0x0140 丢片清脏缓存 + 线性插值防尖峰。
-- **双板双 Profile 与 128 KB COACH v2 黑匣子**：`DEBUG`（5s 快照 + 故障保险箱）与 `COACH`（64B/桨，二阶 4-bit DPCM2 压缩每桨最高 78 点高精度力曲线，停桨后后台低优先级异步落盘，划船零擦写）。
+- **双板双 Profile 与 128 KB COACH v3 黑匣子**：`DEBUG`（5s 快照 + 故障保险箱）与 `COACH`（64B/桨，原生 `start_time`/`tz_qhr` + 二阶 4-bit DPCM2 压缩每桨最高 78 点高精度力曲线，停桨后后台低优先级异步落盘，划船零擦写）。
 - **四路同步启停 + 15 分钟真休眠（`WAIT_OFF`）**：无拉桨满 15 分钟自动保存 ErgData 摘要、关停无线并主动断开表头等待其熄屏，杜绝表头通宵亮屏。
 - **清晰的 Web 职责拆分（GitHub Pages 极简采集器 + Google Drive 私人教练 + PC 本地工作台）**：
   - **GitHub Pages 极简蓝牙拉取器**（https://linhaoran.github.io/PF550_Z/ ，由 [.github/workflows/pages.yml](.github/workflows/pages.yml) 仅发布 [tools/pf550_sync.html](tools/pf550_sync.html)，零个人隐私数据）：专职手机 Android Chrome / iOS Bluefy 近距离连接 `PF550-Sync`、CRC32 校验拉取 128KB 黑匣子、即时单桨力曲线抽查、两段式运维抽屉（运行参数持久化 + **上行/下行信号设置**、通配符 `SCAN` 实扫选型与四路独立开关），以及配合只写上传桥 [tools/gas_log_upload.gs](tools/gas_log_upload.gs) 一键直传 Google Drive；
@@ -83,6 +83,9 @@
 .\tools\dev.ps1 ai-brief [-Sport all|rowing|cycling|running|swimming|other|overall] [-Copy]
                                                    # 按需刷新/复制 AI 专用精简摘要包 (logs/ai_brief_*.json)
 .\tools\dev.ps1 ai-merge [-ReportId <id>]          # 从剪贴板读取 AI 双版本 JSON（兼容 BOM/代码块）合并并同步 Drive
+.\tools\dev.ps1 review-prep [-RawFile <path>]      # 划船复盘一键前置：同步 Drive 最新 wellness + 自动命名提取报告与 ai_brief
+.\tools\dev.ps1 review-finish -ReportId <id> -AiFile <path>
+                                                   # 划船复盘一键收尾：合并双版本 AI JSON + 重建索引 + 同步 Drive 与队列对账
 .\tools\dev.ps1 agy-queue [-QueueAction list|extract|sync|done]
                                                    # 查看/提取/自动回填 Google Drive agy_queue.json 本地复盘队列
 

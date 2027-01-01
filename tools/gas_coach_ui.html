@@ -288,6 +288,20 @@
   th { background: #111927; color: var(--muted); font-size: 11px; font-weight: 600; }
   tr:last-child td { border-bottom: none; }
 
+  .stroke-row { cursor: pointer; }
+  .stroke-row:hover td { background: rgba(56, 189, 248, 0.08); }
+  .stroke-row.active td { background: rgba(56, 189, 248, 0.16); color: #f8fafc; font-weight: 600; }
+  .stroke-filter-btn { font-size: 11px; padding: 3px 8px; }
+  .stroke-filter-btn.active { background: rgba(56, 189, 248, 0.22); border-color: rgba(56, 189, 248, 0.65); color: #e0f2fe; }
+  .stroke-stage { display: flex; justify-content: center; width: 100%; }
+  .stroke-stage.framed { padding: 8px 0; background: #05080d; border: 1px dashed rgba(56, 189, 248, 0.22); border-radius: 10px; }
+  .stroke-canvas-box { width: 100%; height: 270px; background: #070b11; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; position: relative; }
+  .stroke-canvas-box.aspect-ergdata { aspect-ratio: 1.5 / 1; max-width: 580px; height: auto; min-height: 240px; }
+  .stroke-canvas-box.aspect-tall { aspect-ratio: 1 / 1; max-width: 420px; height: auto; min-height: 260px; }
+  .stroke-canvas-box canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+  .stroke-ctrl-select { background: #0b1220; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 3px 7px; font-size: 11px; }
+  .stroke-ctrl-chk { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: #cbd5e1; cursor: pointer; }
+
   .canvas-box {
     width: 100%;
     height: 220px;
@@ -321,6 +335,13 @@
     z-index: 99;
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .toast.err { background: rgba(127, 29, 29, 0.96); border-color: rgba(251, 113, 133, 0.78); color: #ffe4e6; border-radius: 10px; max-width: min(92vw, 640px); text-align: left; }
+  .filter-summary-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; padding: 7px 9px; background: #0b1019; border: 1px solid var(--border); border-radius: 8px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .err-modal-backdrop { position: fixed; inset: 0; background: rgba(5, 8, 13, 0.72); display: none; align-items: center; justify-content: center; z-index: 120; padding: 16px; }
+  .err-modal-backdrop.open { display: flex; }
+  .err-modal-box { width: min(680px, 96vw); max-height: 80vh; display: flex; flex-direction: column; gap: 10px; background: var(--panel); border: 1px solid rgba(251, 113, 133, 0.55); border-radius: 12px; padding: 14px; }
+  .err-modal-list { overflow: auto; max-height: 56vh; display: flex; flex-direction: column; gap: 8px; }
+  .err-item { padding: 8px 10px; border-radius: 8px; background: #0b1019; border-left: 3px solid var(--coral); font-size: 11.5px; word-break: break-word; }
 </style>
 </head>
 <body>
@@ -331,9 +352,11 @@
     <h1>PF550_Z 私人 AI 教练</h1>
     <span class="pill ok">Google Drive 私有</span>
     <span class="pill" id="syncTimeBadge">加载中...</span>
+    <button type="button" id="btnErrorLog" class="hidden" style="font-size:11px; padding:2px 8px; border-color:rgba(251,113,133,0.65); color:#fecdd3; background:rgba(127,29,29,0.35);">⚠️ 错误日志 (0)</button>
   </div>
   <div class="hdr-actions">
     <button id="btnViewSession" class="active-tab">📋 单场复盘</button>
+    <button id="btnViewStrokes">🚣 逐桨明细</button>
     <button id="btnViewTrends">📈 历史趋势</button>
     <button id="btnSyncWellness">🔄 刷新体能</button>
     <button id="btnUploadFile">📤 上传日志/报告</button>
@@ -380,6 +403,18 @@
       </div>
       <div id="rawLogsList" class="muted" style="font-size:11.5px;">加载中...</div>
     </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>🏃 活动记录 (F255 / Intervals)</span>
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          <label style="font-size:11px; color:var(--muted); display:flex; align-items:center; gap:3px; cursor:pointer; font-weight:400;"><input type="checkbox" id="chkActIncludeRowing"> 含划船</label>
+          <label style="font-size:11px; color:var(--muted); display:flex; align-items:center; gap:3px; cursor:pointer; font-weight:400;"><input type="checkbox" id="chkActPendingOnly"> 仅未复盘</label>
+          <span class="pill" id="actCountPill">0</span>
+        </div>
+      </div>
+      <div id="activitiesList" class="muted" style="font-size:11.5px;">加载中...</div>
+    </div>
   </aside>
 
   <main class="main-col">
@@ -399,6 +434,91 @@
             <tr><th>日期</th><th>项目</th><th>距离/周期</th><th>均功/配速</th><th>心率</th><th>常规分</th><th>严肃分</th><th>结论</th></tr>
           </thead>
           <tbody id="trendsBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Rowing Per-Stroke Detail View -->
+    <section class="card hidden" id="strokesPanel">
+      <div class="card-title">
+        <span id="strokesHeaderTitle">🚣 逐桨明细</span>
+        <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+          <span class="pill" id="strokesCurveStatus">—</span>
+          <button type="button" id="btnStrokesBack" style="font-size:11.5px;">← 返回单场复盘</button>
+          <button type="button" id="btnStrokesCsv" style="font-size:11.5px;">📊 导出逐桨 CSV</button>
+        </div>
+      </div>
+
+      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; margin-bottom:10px; align-items:center;">
+        <div style="display:flex; flex-wrap:wrap; gap:5px;" id="strokeFilterBar">
+          <button type="button" class="stroke-filter-btn active" data-sfilter="all">全部</button>
+          <button type="button" class="stroke-filter-btn" data-sfilter="dip">凹陷 ≥1%</button>
+          <button type="button" class="stroke-filter-btn" data-sfilter="deep">中/深凹 ≥3%</button>
+          <button type="button" class="stroke-filter-btn" data-sfilter="gap">插值桨</button>
+          <button type="button" class="stroke-filter-btn" data-sfilter="featured">精选桨</button>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:5px;">
+          <button type="button" id="btnStrokePrev" style="font-size:11px; padding:3px 8px;" title="上一桨 (←)">← 上一桨</button>
+          <button type="button" id="btnStrokeNext" style="font-size:11px; padding:3px 8px;" title="下一桨 (→)">下一桨 →</button>
+          <button type="button" id="btnStrokePeak" style="font-size:11px; padding:3px 8px;">⚡ 最大峰力</button>
+          <button type="button" id="btnStrokeDip" style="font-size:11px; padding:3px 8px;">⚠️ 最大凹陷</button>
+          <button type="button" id="btnStrokeIdeal" style="font-size:11px; padding:3px 8px;">🏆 标杆桨</button>
+          <button type="button" id="btnStrokeExportPng" style="font-size:11px; padding:3px 8px;">🖼️ 导出 PNG</button>
+        </div>
+      </div>
+
+      <div id="strokeFilterSummary" class="filter-summary-bar"></div>
+
+      <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px; padding:7px 9px; background:#0b1220; border:1px solid var(--border); border-radius:8px;">
+        <label style="display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--muted);">画布比例
+          <select id="selStrokeAspect" class="stroke-ctrl-select">
+            <option value="full">宽屏铺满</option>
+            <option value="ergdata">ErgData 1.5:1</option>
+            <option value="tall">1:1 纵横放大</option>
+          </select>
+        </label>
+        <label style="display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--muted);">纵轴缩放
+          <select id="selStrokeYZoom" class="stroke-ctrl-select">
+            <option value="full">0基线全貌</option>
+            <option value="top50">放大顶部 50%</option>
+            <option value="top70">放大顶部 70%</option>
+            <option value="autoMid">自动聚焦中段</option>
+          </select>
+        </label>
+        <label style="display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--muted);">Benchmark
+          <select id="selStrokeIdealPreset" class="stroke-ctrl-select">
+            <option value="haystack">经典圆拱 ~40%</option>
+            <option value="front">前驱饱满 ~34%</option>
+            <option value="steady">有氧稳态 ~45%</option>
+          </select>
+        </label>
+        <label style="display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--muted);">对齐
+          <select id="selStrokeIdealScale" class="stroke-ctrl-select">
+            <option value="peak">按峰值对齐</option>
+            <option value="avg">按均力等功</option>
+          </select>
+        </label>
+        <label class="stroke-ctrl-chk"><input type="checkbox" id="chkStrokeMarkers" checked> 峰谷/抓水点标注</label>
+        <label class="stroke-ctrl-chk"><input type="checkbox" id="chkStrokeIdeal" checked> 理想圆拱 (±5%带)</label>
+        <label class="stroke-ctrl-chk"><input type="checkbox" id="chkStrokeSmooth"> 平滑参考线</label>
+        <label class="stroke-ctrl-chk"><input type="checkbox" id="chkStrokeDiffBand" checked> 红蓝差值带</label>
+        <label class="stroke-ctrl-chk"><input type="checkbox" id="chkStrokeDots"> 采样点</label>
+      </div>
+
+      <div class="stroke-stage" id="strokeCanvasStage">
+        <div class="stroke-canvas-box" id="strokeCanvasWrap"><canvas id="strokeDetailCanvas"></canvas></div>
+      </div>
+      <div id="strokeDetailMeta" style="display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 12px; font-size:11.5px;"></div>
+
+      <div class="table-wrap" style="max-height:460px; overflow:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>#桨号</th><th>距离 m</th><th>功率 W</th><th>配速</th><th>桨频</th><th>心率</th>
+              <th>峰力</th><th>峰均比</th><th>峰位%</th><th>凹陷%</th><th>中段RMS%</th><th>标注</th>
+            </tr>
+          </thead>
+          <tbody id="strokesTableBody"></tbody>
         </table>
       </div>
     </section>
@@ -470,7 +590,10 @@
         <div class="card hidden" id="curveCard">
           <div class="card-title">
             <span>🚣 精选力曲线对比（标杆桨 vs 问题/插值桨）</span>
-            <span class="pill ok">绿=标杆 · 红=凹陷/问题</span>
+            <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+              <span class="pill ok">绿=标杆 · 红=凹陷/问题</span>
+              <button type="button" id="btnOpenStrokesView" style="font-size:11px; padding:2px 8px;">🔍 查看全部逐桨明细</button>
+            </div>
           </div>
           <div class="canvas-box"><canvas id="curveCanvas"></canvas></div>
           <div id="curveNote" class="muted" style="font-size:11.5px; margin-top:6px;"></div>
@@ -480,7 +603,19 @@
         <div class="card">
           <div class="card-title">
             <span id="splitsTitle">分段节奏与有氧效率</span>
-            <span class="pill" id="splitsCount">—</span>
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <div id="overallPromptControls" class="hidden" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <select id="selOverallDays" style="padding:2px 6px; font-size:11px; background:#0b1220; color:var(--text); border:1px solid var(--border); border-radius:6px;">
+                  <option value="7">近 7 天</option>
+                  <option value="14" selected>近 14 天</option>
+                  <option value="28">近 28 天</option>
+                </select>
+                <span class="pill" id="overallStatusPill">—</span>
+                <button type="button" id="btnOverallAgy" style="padding:2px 8px; font-size:11px;" title="加入本地 AGY 队列并复制 endurance-overall-coach 提示词">🤖 AGY 入队并复制指令</button>
+                <button type="button" id="btnOverallCopyCmd" style="padding:2px 8px; font-size:11px;" title="复制 0-AGY Gemini App 2 步复盘命令">📋 本地命令</button>
+              </div>
+              <span class="pill" id="splitsCount">—</span>
+            </div>
           </div>
           <div class="table-wrap">
             <table>
@@ -495,6 +630,19 @@
 </div>
 
 <div class="toast" id="toast"></div>
+<div class="err-modal-backdrop" id="errorLogModal">
+  <div class="err-modal-box">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <b style="color:#fecdd3;">⚠️ 客户端错误日志</b>
+      <div style="display:flex; gap:6px;">
+        <button type="button" id="btnCopyErrorLog" style="font-size:11px; padding:3px 8px;">📋 复制全部</button>
+        <button type="button" id="btnClearErrorLog" style="font-size:11px; padding:3px 8px;">清空</button>
+        <button type="button" id="btnCloseErrorLog" style="font-size:11px; padding:3px 8px;">关闭</button>
+      </div>
+    </div>
+    <div class="err-modal-list" id="errorLogList"></div>
+  </div>
+</div>
 
 <script>
 (() => {
@@ -513,24 +661,51 @@
   const st = {
     reports: [],
     rawLogs: [],
+    agyQueueActivities: {},
     wellness: null,
     hasGeminiKey: false,
     sportFilter: 'all',
     searchQuery: '',
     unreviewedOnly: false,
     rawPendingOnly: false,
+    actIncludeRowing: false,
+    actPendingOnly: false,
     selectedId: null,
     view: 'session',
+    strokeFilter: 'all',
+    selectedStrokeId: null,
+    rawCurvesCache: {},
+    rawCurvesLoading: {},
+    errorLogs: [],
     edition: (() => { try { return localStorage.getItem('pf550_gas_edition') === 'strict' ? 'strict' : 'standard'; } catch { return 'standard'; } })(),
   };
 
   let toastTimer = null;
-  function showToast(msg, ms = 2800) {
+  function showToast(msg, ms = 2800, isErr = false) {
     const el = $('toast');
     el.textContent = msg;
+    el.classList.toggle('err', Boolean(isErr));
     el.classList.add('show');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.remove('show'), ms);
+  }
+
+  function updateErrorBadge() {
+    const btn = $('btnErrorLog');
+    if (!btn) return;
+    const n = st.errorLogs.length;
+    btn.classList.toggle('hidden', n === 0);
+    btn.textContent = `⚠️ 错误日志 (${n})`;
+  }
+
+  function recordError(context, err) {
+    const msg = (err && err.message) ? err.message : String(err || '未知错误');
+    const now = new Date();
+    const ts = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+    st.errorLogs.unshift({ time: ts, context: String(context || '运行时'), message: msg });
+    if (st.errorLogs.length > 20) st.errorLogs.length = 20;
+    updateErrorBadge();
+    showToast(`[${context}] ${msg}`, 8000, true);
   }
 
   function esc(s) {
@@ -598,14 +773,43 @@
       `<span class="rd-chip"><span class="muted">状态 TSB</span> <b style="color:${tsbCol}">${fmtVal(rd.tsb)}</b></span>`,
       `<span class="rd-chip"><span class="muted">静息 RHR</span> <b>${fmtVal(rd.latest_rhr, ' bpm')}</b></span>`,
       `<span class="rd-chip"><span class="muted">夜间 HRV</span> <b style="color:#34d399">${fmtVal(rd.latest_hrv, ' ms')}</b></span>`,
-      `<span class="rd-chip"><span class="muted">睡眠</span> <b>${fmtVal(rd.latest_sleep_h, ' h')}</b></span>`,
+      `<span class="rd-chip"><span class="muted">睡眠</span> <b>${fmtVal(rd.latest_sleep_h, ' h')}${rd.latest_nap_h > 0 ? ` (+${fmtVal(rd.latest_nap_h, 'h')}小睡)` : ''}</b></span>`,
       `<span class="rd-chip"><span class="muted">电量 BB</span> <b>${fmtVal(rd.latest_body_battery_low)}–${fmtVal(rd.latest_body_battery_high)}</b></span>`,
       `<span class="rd-chip"><span class="muted">7日步数</span> <b>${fmtVal(rd.avg_steps_7d)}</b></span>`,
     ].join('');
   }
 
-  function fmtShortDate(dateStr) {
-    const s = String(dateStr || '').slice(0, 10);
+  function parseIsoWithTz(s) {
+    const str = String(s || '').trim();
+    if (!str || !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(str)) return null;
+    const d = new Date(str);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  function fmtLocalYmd(d) {
+    if (!(d instanceof Date) || Number.isNaN(d.getTime())) return '';
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function fmtLocalHm(d) {
+    if (!(d instanceof Date) || Number.isNaN(d.getTime())) return '';
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  function fmtLocalDateTime(d) {
+    const ymd = fmtLocalYmd(d);
+    const hm = fmtLocalHm(d);
+    return (ymd && hm) ? `${ymd} ${hm}` : (ymd || hm || '');
+  }
+
+  function fmtShortDate(input) {
+    let s = '';
+    if (input instanceof Date) {
+      s = fmtLocalYmd(input);
+    } else {
+      const parsed = parseIsoWithTz(input);
+      s = parsed ? fmtLocalYmd(parsed) : String(input || '').slice(0, 10);
+    }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -628,15 +832,122 @@
 
   function extractReportHm(r) {
     if (!r || getSport(r) === 'overall') return '';
+    const startDt = parseIsoWithTz(r.started_at);
+    if (startDt) return fmtLocalHm(startDt);
     const tr = String(r.time_range || '').trim();
-    const mWall = tr.match(/^(\d{2}:\d{2})(?::\d{2})?(?!\s*[–-])/);
-    if (mWall) return mWall[1];
+    if (tr && !/[–~]/.test(tr) && !/\d{2}:\d{2}(?::\d{2})?\s*-\s*\d{2}:\d{2}/.test(tr)) {
+      const mWall = tr.match(/^(\d{2}:\d{2})(?::\d{2})?(?:\s|\(|$)/);
+      if (mWall) return mWall[1];
+    }
     const srcJson = (r.source_files && r.source_files.json) || '';
     const mFn = String(srcJson).match(/_(\d{8})_(\d{2})(\d{2})\d{2}\.json/i);
     if (mFn) return `${mFn[2]}:${mFn[3]}`;
-    const mExp = String(r.exported_at || '').match(/(\d{2}):(\d{2})/);
+    const expDt = parseIsoWithTz(r.exported_at);
+    if (expDt) return fmtLocalHm(expDt);
+    const mExp = String(r.exported_at || '').match(/T(\d{2}):(\d{2})/);
     if (mExp) return `${mExp[1]}:${mExp[2]}`;
     return '';
+  }
+
+  function resolveReportDisplayTime(r) {
+    if (!r) return { ymd: '', hm: '', label: '', tooltip: '' };
+    const isOverall = getSport(r) === 'overall';
+    if (isOverall) {
+      const ymd = String(r.date || '').slice(0, 10);
+      return {
+        ymd,
+        hm: '',
+        label: ymd ? fmtShortDate(ymd) : String(r.session_id || ''),
+        tooltip: `${r.date || ''} ${r.time_range || ''}`.trim(),
+      };
+    }
+    const startDt = parseIsoWithTz(r.started_at);
+    if (startDt) {
+      const ymd = fmtLocalYmd(startDt);
+      const hm = fmtLocalHm(startDt);
+      return {
+        ymd,
+        hm,
+        label: `${fmtShortDate(startDt)} ${hm}`,
+        tooltip: `${ymd} ${hm}${r.time_range ? ' · ' + r.time_range : ''}`.trim(),
+      };
+    }
+    let ymd = String(r.date || '').slice(0, 10);
+    const hm = extractReportHm(r);
+    if (!ymd) {
+      const expDt = parseIsoWithTz(r.exported_at);
+      if (expDt) ymd = fmtLocalYmd(expDt);
+    }
+    const label = ymd ? `${fmtShortDate(ymd)}${hm ? ' ' + hm : ''}` : String(r.session_id || '');
+    return {
+      ymd,
+      hm,
+      label,
+      tooltip: `${ymd || r.date || ''} ${hm || ''}${r.time_range ? ' · ' + r.time_range : ''}`.trim(),
+    };
+  }
+
+  function parseLocalYmdHmMs(ymd, hm) {
+    const mDate = String(ymd || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!mDate) return 0;
+    const mHm = String(hm || '').trim().match(/^(\d{2}):(\d{2})(?::(\d{2}))?/);
+    const d = new Date(
+      Number(mDate[1]),
+      Number(mDate[2]) - 1,
+      Number(mDate[3]),
+      mHm ? Number(mHm[1]) : 0,
+      mHm ? Number(mHm[2]) : 0,
+      mHm && mHm[3] ? Number(mHm[3]) : 0
+    );
+    return Number.isNaN(d.getTime()) ? 0 : d.getTime();
+  }
+
+  function getReportSortMs(r) {
+    if (!r) return 0;
+    const ymd = String(r.date || '').slice(0, 10);
+    if (getSport(r) === 'overall') {
+      const tEnd = parseLocalYmdHmMs(ymd, '23:59:59');
+      if (tEnd) return tEnd;
+      const expDt = parseIsoWithTz(r.exported_at);
+      return expDt ? expDt.getTime() : 0;
+    }
+    const startDt = parseIsoWithTz(r.started_at);
+    if (startDt) return startDt.getTime();
+    const tr = String(r.time_range || '').trim();
+    if (ymd && tr && !/[–~]/.test(tr) && !/\d{2}:\d{2}(?::\d{2})?\s*-\s*\d{2}:\d{2}/.test(tr)) {
+      const mWall = tr.match(/^(\d{2}:\d{2}(?::\d{2})?)(?:\s|\(|$)/);
+      if (mWall) {
+        const tWall = parseLocalYmdHmMs(ymd, mWall[1]);
+        if (tWall) return tWall;
+      }
+    }
+    const expDt = parseIsoWithTz(r.exported_at);
+    if (expDt) return expDt.getTime();
+    return parseLocalYmdHmMs(ymd, '00:00');
+  }
+
+  function getRawLogSortMs(f) {
+    if (!f) return 0;
+    const startDt = parseIsoWithTz(f.started_at_iso);
+    if (startDt) return startDt.getTime();
+    const sa = String(f.started_at || '');
+    const tLocal = parseLocalYmdHmMs(f.started_date || sa.slice(0, 10), f.started_hm || sa.slice(11, 16));
+    if (tLocal) return tLocal;
+    const updDt = parseIsoWithTz(f.updated_at_iso || f.updated_at);
+    return updDt ? updDt.getTime() : 0;
+  }
+
+  function getActivitySortMs(a) {
+    if (!a) return 0;
+    const dt = parseIsoWithTz(a.start_utc || a.started_at || a.start_date);
+    if (dt) return dt.getTime();
+    const sl = String(a.start_local || '').trim();
+    const mSl = sl.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)/);
+    if (mSl) {
+      const tSl = parseLocalYmdHmMs(mSl[1], mSl[2]);
+      if (tSl) return tSl;
+    }
+    return parseLocalYmdHmMs(a.date, '00:00');
   }
 
   function findMatchedReport(f) {
@@ -671,6 +982,7 @@
 
   function renderRawLogs() {
     let rawItems = st.rawLogs.slice();
+    rawItems.sort((a, b) => (getRawLogSortMs(b) - getRawLogSortMs(a)) || String(b.name || '').localeCompare(String(a.name || '')));
     if (st.rawPendingOnly) {
       rawItems = rawItems.filter(f => {
         const m = findMatchedReport(f);
@@ -692,8 +1004,14 @@
     }
     $('rawLogsList').innerHTML = rawItems.slice(0, 10).map((f) => {
       const idx = st.rawLogs.indexOf(f);
-      const sd = fmtShortDate(f.started_date || (f.updated_at || '').slice(0, 10));
-      const hm = f.started_hm || (f.updated_at || '').slice(11, 16);
+      const startDt = parseIsoWithTz(f.started_at_iso);
+      const updDt = parseIsoWithTz(f.updated_at_iso || f.updated_at);
+      const sd = startDt
+        ? fmtShortDate(startDt)
+        : (f.started_date ? fmtShortDate(f.started_date) : (updDt ? fmtShortDate(updDt) : fmtShortDate((f.updated_at || '').slice(0, 10))));
+      const hm = startDt
+        ? fmtLocalHm(startDt)
+        : (f.started_hm || (updDt ? fmtLocalHm(updDt) : (f.updated_at || '').slice(11, 16)));
       const whenRaw = [sd, hm].filter(Boolean).join(' ');
       const when = (f.clock_status === 'unchecked' ? '⚠' : '') + whenRaw;
       const parts = [];
@@ -719,19 +1037,21 @@
         repStatus = f.report_status;
       }
 
-      let stPill = '<span class="pill warn" style="padding:0 5px; font-size:10px;">待分析</span>';
+      let stPill = '<span class="pill warn" style="padding:1px 5px; font-size:10.5px;" title="待分析" aria-label="待分析">🟡</span>';
       if (f.agy_queue_status === 'pending' && repStatus !== 'reviewed') {
-        stPill = '<span class="pill info" style="padding:0 5px; font-size:10px;">AGY排队</span>';
+        stPill = '<span class="pill info" style="padding:1px 5px; font-size:10.5px;" title="AGY 队列等待中" aria-label="AGY 队列等待中">⏳</span>';
       } else if (repStatus === 'reviewed') {
-        stPill = '<span class="pill ok" style="padding:0 5px; font-size:10px;">已复盘</span>';
+        stPill = '<span class="pill ok" style="padding:1px 5px; font-size:10.5px;" title="已复盘（点击左侧条目查看）" aria-label="已复盘">✅</span>';
       } else if (repStatus === 'quant_only') {
-        stPill = '<span class="pill" style="padding:0 5px; font-size:10px;">仅量化</span>';
+        stPill = '<span class="pill" style="padding:1px 5px; font-size:10.5px;" title="仅量化（缺少 AI 点评）" aria-label="仅量化">📊</span>';
       }
 
+      const startedTip = startDt ? fmtLocalDateTime(startDt) : (f.started_at || (updDt ? fmtLocalDateTime(updDt) : (f.updated_at || '—')));
+      const updatedTip = updDt ? fmtLocalDateTime(updDt) : (f.updated_at || '—');
       const tipLines = [
         `文件：${f.name} (${f.size_kb}KB)`,
-        `训练时间：${f.started_at || f.updated_at || '—'}`,
-        `上传时间：${f.updated_at || '—'}`,
+        `训练时间：${startedTip}`,
+        `上传时间：${updatedTip}`,
       ];
       if (matched) tipLines.push(`匹配报告：${matched.session_id}`);
       if (f.clock_status === 'unchecked') tipLines.push('⚠️ 时间状态：表头时间早于历史最晚时间或异常跳变，尚未核验 (unchecked)');
@@ -746,8 +1066,8 @@
         <span ${jumpAttr} style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#cbd5e1; cursor:${matched ? 'pointer' : 'help'};" title="${esc(tip)}">${esc(mainTitle)}</span>
         <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
           ${stPill}
-          <button type="button" data-raw-idx="${idx}" data-action="cloud" style="padding:2px 6px; font-size:10.5px;" ${st.hasGeminiKey ? '' : 'disabled title="请先在脚本属性配置 GEMINI_API_KEY"'}>⚡ 云端</button>
-          <button type="button" data-raw-idx="${idx}" data-action="agy" style="padding:2px 6px; font-size:10.5px;">🤖 AGY</button>
+          <button type="button" data-raw-idx="${idx}" data-action="cloud" style="padding:2px 6px; font-size:11px;" aria-label="云端解析并双版 Gemini 复盘" ${st.hasGeminiKey ? 'title="云端解析并双版 Gemini 复盘"' : 'disabled title="请先在脚本属性配置 GEMINI_API_KEY"'}>⚡</button>
+          <button type="button" data-raw-idx="${idx}" data-action="agy" style="padding:2px 6px; font-size:11px;" aria-label="加入 AGY 本地复盘队列并复制指令" title="加入 AGY 本地复盘队列并复制指令">🤖</button>
         </div>
       </div>`;
     }).join('');
@@ -768,7 +1088,7 @@
         if (action === 'cloud') {
           btn.disabled = true;
           const oldTxt = btn.textContent;
-          btn.textContent = '分析中...';
+          btn.textContent = '⏳';
           showToast(`正在云端解析并调用 Gemini 分析 ${f.name}...`, 4000);
           google.script.run
             .withSuccessHandler(res => {
@@ -818,8 +1138,251 @@
     });
   }
 
+  function classifyActivitySport(type) {
+    const t = String(type || '').toLowerCase();
+    if (/cycl|bik|ride|virtualride/.test(t)) return 'cycling';
+    if (/run|trail|treadmill/.test(t)) return 'running';
+    if (/swim/.test(t)) return 'swimming';
+    if (/row/.test(t)) return 'rowing';
+    return 'other';
+  }
+
+  function makeActivitySessionId(sport, dateStr, actId) {
+    const codeMap = { cycling: 'CYC', running: 'RUN', swimming: 'SWM', rowing: 'ROW', other: 'OTH' };
+    const code = codeMap[sport] || 'OTH';
+    const dCompact = String(dateStr || '').replace(/[^0-9]/g, '').slice(0, 8);
+    const cleanId = String(actId || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 14);
+    return (dCompact && cleanId) ? `${dCompact}_${code}_${cleanId}` : '';
+  }
+
+  function findMatchedActivityReport(act) {
+    if (!act || !st.reports.length) return null;
+    const sport = classifyActivitySport(act.type);
+    const cleanId = String(act.id || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 14);
+    if (cleanId) {
+      const byId = st.reports.find(r => {
+        const sid = String(r.session_id || '');
+        const rActId = String((r.summary && r.summary.activity_id) || '');
+        return (rActId && rActId === String(act.id)) || (cleanId.length >= 4 && (sid.endsWith('_' + cleanId) || sid === cleanId));
+      });
+      if (byId) return byId;
+    }
+    const actDate = String(act.date || String(act.start_local || '').slice(0, 10)).slice(0, 10);
+    if (!actDate) return null;
+    const actDist = Number(act.distance_m || 0);
+    const actMin = Number(act.moving_min || 0);
+    return st.reports.find(r => {
+      if (getSport(r) !== sport) return false;
+      if (String(r.date || '').slice(0, 10) !== actDate) return false;
+      const rDist = Number((r.summary && r.summary.distance_m) || 0);
+      const rMin = Number((r.summary && r.summary.duration_sec) || 0) / 60;
+      const distClose = (actDist > 0 && rDist > 0) && (Math.abs(rDist - actDist) <= Math.max(200, Math.max(rDist, actDist) * 0.1));
+      const durClose = (actMin > 0 && rMin > 0) && (Math.abs(rMin - actMin) <= 2);
+      return distClose || durClose;
+    }) || null;
+  }
+
+  function renderActivities() {
+    const el = $('activitiesList');
+    if (!el) return;
+    const allActs = (st.wellness && Array.isArray(st.wellness.recent_activities)) ? st.wellness.recent_activities : [];
+    let filtered = allActs.slice();
+    filtered.sort((a, b) => (getActivitySortMs(b) - getActivitySortMs(a)) || String(b.id || '').localeCompare(String(a.id || '')));
+    if (!st.actIncludeRowing) {
+      filtered = filtered.filter(a => classifyActivitySport(a.type) !== 'rowing');
+    }
+    if (st.actPendingOnly) {
+      filtered = filtered.filter(a => {
+        const m = findMatchedActivityReport(a);
+        if (m) {
+          const r = resolveCoach(m);
+          if (r.hasStd || r.hasStrict) return false;
+        }
+        return true;
+      });
+    }
+    const shown = filtered.slice(0, 10);
+    if ($('actCountPill')) {
+      $('actCountPill').textContent = (st.actIncludeRowing && !st.actPendingOnly)
+        ? String(shown.length)
+        : `${shown.length}/${allActs.length}`;
+    }
+    if (!shown.length) {
+      el.innerHTML = allActs.length
+        ? '当前筛选条件下没有可展示的活动记录（可勾选「含划船」或取消「仅未复盘」）。'
+        : '暂无 Intervals / Garmin F255 活动记录。';
+      return;
+    }
+
+    const skillMap = {
+      cycling: 'cycling-coach-analysis',
+      running: 'running-coach-analysis',
+      swimming: 'swimming-coach-analysis',
+      rowing: 'rowing-coach-analysis',
+      other: 'other-sport-coach-analysis',
+    };
+    const iconMap = { cycling: '🚴', running: '🏃', swimming: '🏊', rowing: '🚣', other: '🏅' };
+
+    el.innerHTML = shown.map((a, idx) => {
+      const sport = classifyActivitySport(a.type);
+      const icon = iconMap[sport] || '🏅';
+      const startDt = parseIsoWithTz(a.start_utc);
+      const sd = startDt ? fmtShortDate(startDt) : fmtShortDate(a.date || String(a.start_local || '').slice(0, 10));
+      const hm = startDt ? fmtLocalHm(startDt) : String(a.start_local || '').slice(11, 16);
+      const when = [sd, hm].filter(Boolean).join(' ');
+      const srcShort = String(a.source || '').includes('intervals') ? 'IV' : (String(a.source || '').includes('garmin') ? 'F255' : '');
+      const parts = [];
+      const distM = Number(a.distance_m || 0);
+      if (distM > 0) parts.push(distM >= 1000 ? `${(distM / 1000).toFixed(distM >= 10000 ? 1 : 2)}km` : `${Math.round(distM)}m`);
+      if (a.moving_min) parts.push(`${a.moving_min}m`);
+      if (a.avg_watts) parts.push(`${Math.round(a.avg_watts)}W`);
+      if (a.avg_hr) parts.push(`${Math.round(a.avg_hr)}bpm`);
+      const labelName = (a.name && String(a.name).trim()) || '';
+      const mainTitle = parts.length
+        ? `${when} · ${icon} ${parts.join(' · ')}${srcShort ? ' · ' + srcShort : ''}`
+        : `${when} · ${icon} ${labelName || a.type || '活动'}${srcShort ? ' · ' + srcShort : ''}`;
+
+      const matched = findMatchedActivityReport(a);
+      const expectedSid = makeActivitySessionId(sport, a.date || String(a.start_local || '').slice(0, 10), a.id);
+      const qStatus = (a.id && st.agyQueueActivities[String(a.id)]) || (expectedSid && st.agyQueueActivities[expectedSid]) || '';
+      let repStatus = 'pending';
+      let aiEngine = '';
+      if (matched) {
+        const res = resolveCoach(matched);
+        if (res.hasStd || res.hasStrict) {
+          repStatus = 'reviewed';
+          aiEngine = (res.ai && res.ai.engine) || 'AI';
+        } else {
+          repStatus = 'quant_only';
+        }
+      }
+
+      let stPill = '<span class="pill warn" style="padding:1px 5px; font-size:10.5px;" title="待分析" aria-label="待分析">🟡</span>';
+      if (qStatus === 'pending' && repStatus !== 'reviewed') {
+        stPill = '<span class="pill info" style="padding:1px 5px; font-size:10.5px;" title="AGY 队列等待中" aria-label="AGY 队列等待中">⏳</span>';
+      } else if (repStatus === 'reviewed') {
+        stPill = '<span class="pill ok" style="padding:1px 5px; font-size:10.5px;" title="已复盘（点击左侧条目查看）" aria-label="已复盘">✅</span>';
+      } else if (repStatus === 'quant_only') {
+        stPill = '<span class="pill" style="padding:1px 5px; font-size:10.5px;" title="仅量化（缺少 AI 点评）" aria-label="仅量化">📊</span>';
+      }
+
+      const movMin = Number(a.moving_min || 0);
+      let durTip = '—';
+      if (movMin > 0) {
+        const totS = Math.round(movMin * 60);
+        const h = Math.floor(totS / 3600);
+        const mm = Math.floor((totS % 3600) / 60);
+        const ss = totS % 60;
+        const hms = h > 0 ? `${h}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${mm}:${String(ss).padStart(2, '0')}`;
+        durTip = `${hms} (${movMin.toFixed(1)} 分钟)`;
+      }
+      const distTip = distM >= 1000
+        ? `${(distM / 1000).toFixed(2)} km (${Math.round(distM)} m)`
+        : (distM > 0 ? `${Math.round(distM)} m` : '—');
+      const startTip = startDt ? fmtLocalDateTime(startDt) : (a.start_local || a.date || '—');
+      const tipLines = [
+        `活动：${labelName || a.type || '—'} (${srcShort || a.source || '—'})`,
+        `ID：${a.id || '—'}`,
+        `时间：${startTip}`,
+        `运动时长：${durTip}`,
+        `运动距离：${distTip}`,
+      ];
+      if (a.avg_watts && Number(a.avg_watts) > 0) tipLines.push(`平均功率：${Math.round(a.avg_watts)} W`);
+      if (a.avg_hr && Number(a.avg_hr) > 0) tipLines.push(`心率：均 ${Math.round(a.avg_hr)} bpm${a.max_hr ? ' / 最高 ' + Math.round(a.max_hr) + ' bpm' : ''}`);
+      if (a.load !== null && a.load !== undefined) tipLines.push(`训练负荷：${Number(a.load).toFixed(1)}`);
+      if (a.calories) tipLines.push(`消耗：${Math.round(a.calories)} kcal`);
+      if (matched) tipLines.push(`匹配报告：${matched.session_id}`);
+      if (aiEngine) tipLines.push(`已复盘引擎：${aiEngine}`);
+      const tip = tipLines.join('\n');
+
+      const jumpAttr = matched ? `data-act-jump-sid="${esc(matched.session_id)}"` : '';
+      return `<div style="display:flex; align-items:center; justify-content:space-between; gap:6px; padding:5px 0; border-bottom:1px solid rgba(35,49,72,0.5);">
+        <span ${jumpAttr} style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#cbd5e1; cursor:${matched ? 'pointer' : 'help'};" title="${esc(tip)}">${esc(mainTitle)}</span>
+        <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+          ${stPill}
+          <button type="button" data-act-idx="${idx}" data-act-action="cloud" style="padding:2px 6px; font-size:11px;" aria-label="云端 Gemini 双版复盘" ${st.hasGeminiKey ? 'title="云端 Gemini 双版复盘"' : 'disabled title="请先在脚本属性配置 GEMINI_API_KEY"'}>⚡</button>
+          <button type="button" data-act-idx="${idx}" data-act-action="agy" style="padding:2px 6px; font-size:11px;" aria-label="加入 AGY 本地复盘队列并复制指令" title="加入 AGY 本地复盘队列并复制指令">🤖</button>
+        </div>
+      </div>`;
+    }).join('');
+
+    el.querySelectorAll('span[data-act-jump-sid]').forEach(sp => {
+      sp.onclick = () => {
+        st.selectedId = sp.dataset.actJumpSid;
+        st.view = 'session';
+        renderAll();
+      };
+    });
+
+    el.querySelectorAll('button[data-act-action]').forEach(btn => {
+      btn.onclick = async () => {
+        const a = shown[Number(btn.dataset.actIdx)];
+        if (!a) return;
+        const sport = classifyActivitySport(a.type);
+        const expectedSid = makeActivitySessionId(sport, a.date || String(a.start_local || '').slice(0, 10), a.id);
+        const action = btn.dataset.actAction;
+        if (action === 'cloud') {
+          btn.disabled = true;
+          const oldTxt = btn.textContent;
+          btn.textContent = '⏳';
+          showToast(`正在云端生成报告并调用 Gemini 分析活动 ${a.name || a.id}...`, 4000);
+          google.script.run
+            .withSuccessHandler(res => {
+              const idx = st.reports.findIndex(x => x.session_id === res.report.session_id);
+              if (idx >= 0) st.reports[idx] = res.report;
+              else st.reports.unshift(res.report);
+              st.selectedId = res.report.session_id;
+              saveCache({ loaded_at: new Date().toISOString(), has_gemini_key: st.hasGeminiKey, wellness_context: st.wellness, raw_logs: st.rawLogs, agy_queue_activities: st.agyQueueActivities, reports: st.reports });
+              renderAll();
+              const sec = res.elapsed_ms ? (res.elapsed_ms / 1000).toFixed(1) + 's' : '';
+              const meta = [res.model_used || '', sec, res.brief_kb ? res.brief_kb + 'KB' : ''].filter(Boolean).join(' · ');
+              showToast('云端活动分析完成' + (meta ? ' (' + meta + ')' : '') + '，已写入 Drive 报告库', 5000);
+            })
+            .withFailureHandler(err => {
+              showToast(`云端分析失败：${err.message || err}`, 6000);
+              btn.disabled = false;
+              btn.textContent = oldTxt;
+            })
+            .analyzeActivityInCloud(a);
+        } else if (action === 'agy') {
+          btn.disabled = true;
+          const skill = skillMap[sport] || 'other-sport-coach-analysis';
+          const srcLabel = String(a.source || '').includes('intervals') ? 'Intervals.icu' : (String(a.source || '').includes('garmin') ? 'Garmin F255' : (a.source || '活动'));
+          const prompt = `请按 ${skill} skill 复盘 ${srcLabel} 活动 ${a.id || ''}（${a.date || ''} ${a.name || a.type || ''}）并同步到 Google Drive`;
+          let copied = false;
+          try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              await navigator.clipboard.writeText(prompt);
+              copied = true;
+            }
+          } catch (e) {}
+          google.script.run
+            .withSuccessHandler(res => {
+              if (a.id) st.agyQueueActivities[String(a.id)] = 'pending';
+              if (expectedSid) st.agyQueueActivities[expectedSid] = 'pending';
+              saveCache({ loaded_at: new Date().toISOString(), has_gemini_key: st.hasGeminiKey, wellness_context: st.wellness, raw_logs: st.rawLogs, agy_queue_activities: st.agyQueueActivities, reports: st.reports });
+              renderActivities();
+              showToast(`已加入 AGY 本地队列（当前 ${res.queue_count} 条）${copied ? '，并已复制复盘指令到剪贴板' : ''}`, 4500);
+            })
+            .withFailureHandler(err => {
+              showToast(`入队失败：${err.message || err}`, 5000);
+              btn.disabled = false;
+            })
+            .enqueueAgyReview('', expectedSid, {
+              kind: 'activity',
+              activity_id: String(a.id || ''),
+              source: String(a.source || ''),
+              sport: sport,
+              date: String(a.date || ''),
+              name: String(a.name || ''),
+            });
+        }
+      };
+    });
+  }
+
   function getFiltered() {
-    let list = st.sportFilter === 'all' ? st.reports : st.reports.filter(r => getSport(r) === st.sportFilter);
+    let list = st.sportFilter === 'all' ? st.reports.slice() : st.reports.filter(r => getSport(r) === st.sportFilter);
     if (st.unreviewedOnly) {
       list = list.filter(r => {
         const res = resolveCoach(r);
@@ -827,17 +1390,20 @@
       });
     }
     const q = String(st.searchQuery || '').trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(r => {
-      const res = resolveCoach(r);
-      const ed = res.editions || {};
-      const hay = [
-        r.session_id, r.date, r.activity_name, r.sport, r.sport_label,
-        ed.standard && ed.standard.headline, ed.standard && ed.standard.executive_summary,
-        ed.strict && ed.strict.headline, ed.strict && ed.strict.executive_summary,
-      ].filter(Boolean).join(' ').toLowerCase();
-      return hay.includes(q);
-    });
+    if (q) {
+      list = list.filter(r => {
+        const res = resolveCoach(r);
+        const ed = res.editions || {};
+        const hay = [
+          r.session_id, r.date, r.activity_name, r.sport, r.sport_label,
+          ed.standard && ed.standard.headline, ed.standard && ed.standard.executive_summary,
+          ed.strict && ed.strict.headline, ed.strict && ed.strict.executive_summary,
+        ].filter(Boolean).join(' ').toLowerCase();
+        return hay.includes(q);
+      });
+    }
+    list.sort((a, b) => (getReportSortMs(b) - getReportSortMs(a)) || String(b.session_id || '').localeCompare(String(a.session_id || '')));
+    return list;
   }
 
   function buildGasReportMarkdown(r) {
@@ -894,6 +1460,11 @@
     $('cntOverall').textContent = cnt.overall;
     document.querySelectorAll('.sport-chip').forEach(b => b.classList.toggle('active', b.dataset.sport === st.sportFilter));
 
+    if (st.view === 'strokes' && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
+      ev.preventDefault();
+      jumpStrokeByIdx(ev.key === 'ArrowLeft' ? -1 : 1);
+      return;
+    }
     const list = getFiltered();
     const smTitle = SPORT_META[st.sportFilter];
     $('sidebarTitle').textContent = smTitle ? `${smTitle.icon} ${smTitle.name}记录库` : '全项训练记录库';
@@ -914,25 +1485,18 @@
             ? `${(s.activity_subtype || '其他').split(' ')[0]} · ${s.duration_str || '—'}${s.distance_km ? ' · ' + s.distance_km + 'km' : ''}${s.avg_hr ? ' · HR ' + s.avg_hr : ''}`
             : `${s.distance_km ? s.distance_km + 'km' : (s.distance_m || 0) + 'm'} · ${s.duration_str || '—'} · ${s.avg_pace_str || (s.avg_watts ? s.avg_watts + 'W' : '')}`;
       const edTag = res.hasStd && res.hasStrict ? '双版' : (res.hasStrict ? '严肃版' : (res.hasStd ? '常规版' : '量化'));
-      const hm = extractReportHm(r);
-      const dateLbl = r.date ? `${fmtShortDate(r.date)}${hm ? ' ' + hm : ''}` : r.session_id;
-      return `<div class="sess-item ${r.session_id === st.selectedId ? 'active' : ''}" data-id="${esc(r.session_id)}">
+      const isSumOnly = Boolean(r.sport_metrics && r.sport_metrics.data_granularity === 'activity_summary_only');
+      const sumPill = isSumOnly ? ' <span class="pill warn" style="padding:0 4px; font-size:9.5px;" title="仅基于活动汇总指标生成（不含逐秒流/分段）">摘要</span>' : '';
+      const dtInfo = resolveReportDisplayTime(r);
+      return `<div class="sess-item ${r.session_id === st.selectedId ? 'active' : ''}" data-id="${esc(r.session_id)}" data-sport="${sp}"${sp === 'rowing' ? ' title="双击查看逐桨明细"' : ''}>
         <div class="sess-top">
-          <span title="${esc((r.date || '') + ' ' + (r.time_range || ''))}">${sm.icon} ${esc(dateLbl)} <span class="pill" style="padding:0 5px; font-size:10px;">${edTag}</span></span>
+          <span title="${esc(dtInfo.tooltip)}">${sm.icon} ${esc(dtInfo.label)} <span class="pill" style="padding:0 5px; font-size:10px;">${edTag}</span>${sumPill}</span>
           <span style="color:${getScoreColor(sc)}">${sc} 分</span>
         </div>
         <div class="sess-meta">${esc(meta)}</div>
         ${res.ai.headline ? `<div class="sess-head">${esc(res.ai.headline)}</div>` : ''}
       </div>`;
     }).join('');
-
-    $('sessionList').querySelectorAll('.sess-item').forEach(node => {
-      node.onclick = () => {
-        st.selectedId = node.dataset.id;
-        st.view = 'session';
-        renderAll();
-      };
-    });
   }
 
   function buildKpis(r, sp) {
@@ -983,13 +1547,14 @@
       ['统计周期', `${s.window_days || 14} 天`, `${s.total_sessions || 0} 场 · ${s.total_hours || 0} h`, 'var(--text)'],
       ['CTL / ATL / TSB', `${fmtVal(m.ctl)} / ${fmtVal(m.atl)}`, `TSB ${fmtVal(m.tsb)}`, 'var(--accent)'],
       ['静息 RHR / HRV', `${fmtVal(m.avg_rhr)} bpm`, `HRV ${fmtVal(m.avg_hrv)} ms`, 'var(--emerald)'],
-      ['睡眠 / 电量 BB', `${fmtVal(m.avg_sleep_h, ' h')}`, `BB ${fmtVal(m.avg_body_battery_high)} · 步数 ${fmtVal(m.avg_steps)}`, 'var(--amber)'],
+      ['睡眠 / 电量 BB', `${fmtVal(m.avg_sleep_h, ' h')}`, `BB ${fmtVal(m.avg_body_battery_high)} · 步数 ${fmtVal(m.avg_steps)}${m.total_nap_h > 0 ? ` · 小睡 ${m.nap_days}天/${m.total_nap_h}h` : ''}`, 'var(--amber)'],
     ];
   }
 
   function renderSplits(r, sp) {
     const splits = r.splits || [];
     $('splitsCount').textContent = `共 ${splits.length} 项`;
+    if ($('overallPromptControls')) $('overallPromptControls').classList.toggle('hidden', sp !== 'overall');
     if (sp === 'rowing') {
       $('splitsTitle').textContent = '500m 分段节奏与力曲线质量';
       $('splitsHead').innerHTML = '<tr><th>分段</th><th>桨数</th><th>均功</th><th>配速</th><th>心率</th><th>W/bpm</th><th>峰值位</th><th>凹陷率</th></tr>';
@@ -999,6 +1564,7 @@
         <td>${x.avg_peak_pos_pct}%</td><td>${x.dip_rate_pct}%</td></tr>`).join('');
     } else if (sp === 'overall') {
       $('splitsTitle').textContent = '周期跨项目训练结构';
+      renderOverallCard();
       $('splitsHead').innerHTML = '<tr><th>项目</th><th>场次</th><th>时长</th><th>占比</th><th>距离</th><th>负荷</th></tr>';
       $('splitsBody').innerHTML = splits.map(x => `<tr>
         <td><b>${esc(x.label || x.sport)}</b></td><td>${x.sessions}</td><td>${x.duration_h}h</td>
@@ -1121,6 +1687,11 @@
   }
 
   function renderSession() {
+    if (st.view === 'strokes' && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
+      ev.preventDefault();
+      jumpStrokeByIdx(ev.key === 'ArrowLeft' ? -1 : 1);
+      return;
+    }
     const list = getFiltered();
     const r = list.find(x => x.session_id === st.selectedId) || list[0];
     if (!r) {
@@ -1139,8 +1710,16 @@
 
     $('repHeaderTitle').textContent = `${sm.icon} ${r.activity_name || r.session_id}`;
     $('sportBadge').textContent = `${sm.icon} ${sm.name}`;
-    $('engineBadge').textContent = ai.engine || '量化基线';
-    $('dateBadge').textContent = `${r.date || ''} ${r.time_range || ''}`.trim();
+    const isSumOnly = Boolean(r.sport_metrics && r.sport_metrics.data_granularity === 'activity_summary_only');
+    $('engineBadge').textContent = (ai.engine || '量化基线') + (isSumOnly ? ' · 摘要版' : '');
+    if (sp === 'overall') {
+      $('dateBadge').textContent = `${r.date || ''} ${r.time_range || ''}`.trim();
+      $('dateBadge').title = $('dateBadge').textContent;
+    } else {
+      const dtInfo = resolveReportDisplayTime(r);
+      $('dateBadge').textContent = `${dtInfo.ymd || r.date || ''}${dtInfo.hm ? ' ' + dtInfo.hm : ''}`.trim();
+      $('dateBadge').title = dtInfo.tooltip || '';
+    }
 
     $('btnEdStd').className = (res.key === 'standard' ? 'active-tab' : '');
     $('btnEdStd').disabled = !res.hasStd && res.hasStrict;
@@ -1280,15 +1859,787 @@
     plotScores(r => { const res = resolveCoach(r); return res.ed.strict && res.ed.strict.scores && res.ed.strict.scores.overall; }, '#fb7185');
   }
 
+  function renderOverallCard() {
+    const sel = $('selOverallDays');
+    const pill = $('overallStatusPill');
+    if (!sel || !pill) return;
+    const days = parseInt(sel.value, 10) || 14;
+    const todayYmd = fmtLocalYmd(new Date());
+    const expectedSid = todayYmd.replace(/-/g, '') + '_ALL_' + days + 'D';
+    const matched = st.reports.find(r => r && String(r.session_id || '') === expectedSid);
+    const hasAi = Boolean(matched && (
+      (matched.ai_coach_editions && (matched.ai_coach_editions.standard || matched.ai_coach_editions.strict)) ||
+      (matched.ai_coach && typeof matched.ai_coach === 'object' && Object.keys(matched.ai_coach).length)
+    ));
+    if (matched && hasAi) {
+      pill.textContent = '今日已复盘';
+      pill.className = 'pill ok';
+    } else if (matched) {
+      pill.textContent = '今日仅量化';
+      pill.className = 'pill warn';
+    } else if (st.agyQueueActivities[expectedSid] === 'pending') {
+      pill.textContent = '已入 AGY 队列';
+      pill.className = 'pill info';
+    } else {
+      pill.textContent = '待复盘';
+      pill.className = 'pill';
+    }
+  }
+
+  function getCurrentReport() {
+    const list = getFiltered();
+    return list.find(x => x.session_id === st.selectedId) || list[0] || null;
+  }
+
+  function getStrokeSeries(r) {
+    return (r && getSport(r) === 'rowing' && Array.isArray(r.stroke_series)) ? r.stroke_series : [];
+  }
+
+  function getFeaturedRoleMap(r) {
+    const map = {};
+    const fc = (r && Array.isArray(r.featured_curves)) ? r.featured_curves : [];
+    fc.forEach(c => {
+      if (c && c.id != null) map[String(c.id)] = c;
+    });
+    return map;
+  }
+
+  function getFilteredStrokes(r) {
+    const all = getStrokeSeries(r);
+    const fmap = getFeaturedRoleMap(r);
+    const f = st.strokeFilter || 'all';
+    if (f === 'dip') return all.filter(s => Number(s.dip || 0) >= 1);
+    if (f === 'deep') return all.filter(s => Number(s.dip || 0) >= 3);
+    if (f === 'gap') return all.filter(s => Number(s.gap || 0) > 0 || Number(s.interp || 0) > 0);
+    if (f === 'featured') return all.filter(s => Boolean(fmap[String(s.id)]));
+    return all;
+  }
+
+  function getCurveForStroke(r, sidStr) {
+    if (!r || sidStr == null) return { pts: [], source: 'none' };
+    const cached = st.rawCurvesCache[r.session_id];
+    if (cached && cached.ok && cached.curves && cached.curves[sidStr]) {
+      const entry = cached.curves[sidStr];
+      if (Array.isArray(entry.raw) && entry.raw.length >= 2) {
+        return { pts: entry.raw, source: 'raw', gap: entry.gap || 0, interp: entry.interp || 0 };
+      }
+      if (Array.isArray(entry.pm5) && entry.pm5.length >= 2) {
+        return { pts: entry.pm5.map(v => v / 2.24809), source: 'pm5', gap: entry.gap || 0, interp: entry.interp || 0 };
+      }
+    }
+    const fmap = getFeaturedRoleMap(r);
+    const fc = fmap[sidStr];
+    if (fc) {
+      if (Array.isArray(fc.raw_pts) && fc.raw_pts.length >= 2) return { pts: fc.raw_pts, source: 'featured', gap: fc.gap || 0, interp: fc.interp || 0 };
+      if (Array.isArray(fc.pm5_pts) && fc.pm5_pts.length >= 2) return { pts: fc.pm5_pts.map(v => v / 2.24809), source: 'featured', gap: fc.gap || 0, interp: fc.interp || 0 };
+    }
+    return { pts: [], source: 'none' };
+  }
+
+  function fetchRawStrokesIfNeeded(r, attempt = 0) {
+    if (!r || getSport(r) !== 'rowing') return;
+    const sid = r.session_id;
+    if (attempt === 0 && (st.rawCurvesCache[sid] || st.rawCurvesLoading[sid])) return;
+    if (typeof google === 'undefined' || !google.script || !google.script.run) return;
+    st.rawCurvesLoading[sid] = true;
+    const statusEl = $('strokesCurveStatus');
+    if (statusEl) {
+      statusEl.textContent = attempt > 0 ? '⏳ 网络波动重试中...' : '⏳ 正在加载原始力曲线...';
+      statusEl.className = 'pill info';
+    }
+    const rawFn = (r.source_files && r.source_files.json) || '';
+    google.script.run
+      .withSuccessHandler(res => {
+        delete st.rawCurvesLoading[sid];
+        st.rawCurvesCache[sid] = res || { ok: false, error: '返回为空' };
+        if (res && !res.ok && res.error) recordError('拉取原始曲线', res.error);
+        if (st.view === 'strokes' && st.selectedId === sid) renderStrokesView();
+      })
+      .withFailureHandler(err => {
+        const msg = (err && err.message) ? err.message : String(err);
+        if (attempt === 0 && /network|timeout|connection|failed to fetch|offline/i.test(msg)) {
+          setTimeout(() => {
+            if (st.rawCurvesLoading[sid]) fetchRawStrokesIfNeeded(r, 1);
+          }, 1200);
+          return;
+        }
+        delete st.rawCurvesLoading[sid];
+        st.rawCurvesCache[sid] = { ok: false, error: msg };
+        recordError('getRawRowingStrokes', err);
+        if (st.view === 'strokes' && st.selectedId === sid) renderStrokesView();
+      })
+      .getRawRowingStrokes(rawFn, sid);
+  }
+
+  const IDEAL_PRESETS = {
+    haystack: { key: 'haystack', name: '经典圆拱单峰', alpha: 0.88, beta: 1.32, startFrac: 0.10, endFrac: 0.14 },
+    front: { key: 'front', name: '前驱饱满型', alpha: 0.62, beta: 1.18, startFrac: 0.10, endFrac: 0.14 },
+    steady: { key: 'steady', name: '有氧稳态型', alpha: 1.18, beta: 1.40, startFrac: 0.10, endFrac: 0.14 },
+  };
+
+  function evalIdealUnit(t, preset) {
+    const p = preset || IDEAL_PRESETS.haystack;
+    const tc = Math.max(0, Math.min(1, t));
+    const tStar = p.alpha / (p.alpha + p.beta);
+    const gMax = Math.pow(tStar, p.alpha) * Math.pow(1 - tStar, p.beta);
+    const g = (tc <= 0 || tc >= 1) ? 0 : (Math.pow(tc, p.alpha) * Math.pow(1 - tc, p.beta)) / gMax;
+    const edge = p.startFrac * (1 - tc) * (1 - tc) + p.endFrac * tc * tc;
+    return g * (1 - edge) + edge;
+  }
+
+  function smoothBinomial(arr, passes = 6) {
+    let cur = arr.slice();
+    const n = cur.length;
+    if (n < 3) return cur;
+    for (let p = 0; p < passes; p++) {
+      const nxt = cur.slice();
+      for (let i = 1; i < n - 1; i++) nxt[i] = (cur[i - 1] + 2 * cur[i] + cur[i + 1]) / 4;
+      cur = nxt;
+    }
+    return cur;
+  }
+
+  function computeIdealBenchmark(xVals, baseY, presetKey = 'haystack', scaleMode = 'peak') {
+    if (!baseY || baseY.length < 2) return null;
+    const p = IDEAL_PRESETS[presetKey] || IDEAL_PRESETS.haystack;
+    const n = baseY.length;
+    const hasX = xVals && xVals.length === n;
+    const xMin = hasX ? Math.min(...xVals) : 0;
+    const xMax = hasX ? Math.max(...xVals) : (n - 1);
+    const xSpan = Math.max(1e-6, xMax - xMin);
+
+    const rawUnit = new Array(n);
+    let uMax = 0;
+    for (let i = 0; i < n; i++) {
+      const t = hasX ? (xVals[i] - xMin) / xSpan : (i / (n - 1));
+      const v = evalIdealUnit(t, p);
+      rawUnit[i] = v;
+      if (v > uMax) uMax = v;
+    }
+    const unit = rawUnit.map(v => v / Math.max(1e-6, uMax));
+    const uMean = unit.reduce((a, b) => a + b, 0) / n;
+
+    let basePeak = 0, basePeakIdx = 0, baseSum = 0;
+    for (let i = 0; i < n; i++) {
+      if (baseY[i] > basePeak) { basePeak = baseY[i]; basePeakIdx = i; }
+      baseSum += baseY[i];
+    }
+    const baseMean = baseSum / n;
+    const scale = scaleMode === 'avg' ? (baseMean / Math.max(1e-6, uMean)) : basePeak;
+    const ys = unit.map(v => v * scale);
+
+    let idealPeak = 0, idealPeakIdx = 0;
+    for (let i = 0; i < n; i++) {
+      if (ys[i] > idealPeak) { idealPeak = ys[i]; idealPeakIdx = i; }
+    }
+    const denom = Math.max(basePeak, idealPeak, 1);
+    let sqSum = 0, catchSum = 0, catchCnt = 0, midSum = 0, midCnt = 0, finSum = 0, finCnt = 0;
+    for (let i = 0; i < n; i++) {
+      const t = hasX ? (xVals[i] - xMin) / xSpan : (i / (n - 1));
+      const diffPct = ((baseY[i] - ys[i]) / denom) * 100;
+      sqSum += diffPct * diffPct;
+      if (t < 0.25) { catchSum += diffPct; catchCnt++; }
+      else if (t <= 0.70) { midSum += diffPct; midCnt++; }
+      else { finSum += diffPct; finCnt++; }
+    }
+    const nRmsePct = Math.sqrt(sqSum / n);
+    const fitPct = Math.max(0, Math.min(100, Math.round(100 - nRmsePct * 2.2)));
+    const actualPeakPosPct = hasX ? ((xVals[basePeakIdx] - xMin) / xSpan) * 100 : (basePeakIdx / (n - 1)) * 100;
+    const idealPeakPosPct = hasX ? ((xVals[idealPeakIdx] - xMin) / xSpan) * 100 : (idealPeakIdx / (n - 1)) * 100;
+
+    return {
+      preset: p, scaleMode, ys, idealPeak, idealPeakIdx, idealPeakPosPct, actualPeakPosPct,
+      peakShiftPct: actualPeakPosPct - idealPeakPosPct,
+      nRmsePct, fitPct,
+      catchDeltaPct: catchCnt ? catchSum / catchCnt : 0,
+      midDeltaPct: midCnt ? midSum / midCnt : 0,
+      finishDeltaPct: finCnt ? finSum / finCnt : 0,
+    };
+  }
+
+  let strokeHoverIdx = null;
+  let lastStrokeDrawCtx = null;
+
+  function detectStrokeExtrema(ys) {
+    const n = ys.length;
+    if (n < 7) return { globalPeakIdx: 0, peakVal: Math.max(...ys, 0), peaks: [], valleys: [], anomRuns: [], catch50Idx: -1 };
+    let globalPeakIdx = 0, peakVal = -Infinity;
+    for (let i = 0; i < n; i++) if (ys[i] > peakVal) { peakVal = ys[i]; globalPeakIdx = i; }
+    let catch50Idx = -1;
+    for (let i = 0; i <= globalPeakIdx; i++) {
+      if (ys[i] >= peakVal * 0.5) { catch50Idx = i; break; }
+    }
+    const lo = Math.max(1, Math.floor(n * 0.12));
+    const hi = Math.min(n - 2, Math.ceil(n * 0.88));
+    const minProm = Math.max(peakVal * 0.01, 0.8);
+
+    const rawExt = [];
+    let i = lo;
+    while (i <= hi) {
+      let j = i;
+      while (j < hi && Math.abs(ys[j + 1] - ys[i]) < 1e-6) j++;
+      const midIdx = Math.floor((i + j) / 2);
+      if (ys[i] > ys[i - 1] && ys[i] > ys[j + 1] && ys[i] >= peakVal * 0.25) {
+        rawExt.push({ type: 'peak', idx: midIdx, val: ys[midIdx] });
+      } else if (ys[i] < ys[i - 1] && ys[i] < ys[j + 1] && ys[i] >= peakVal * 0.2) {
+        rawExt.push({ type: 'valley', idx: midIdx, val: ys[midIdx] });
+      }
+      i = j + 1;
+    }
+
+    const peaks = [], valleys = [];
+    for (const e of rawExt) {
+      if (e.type === 'valley') {
+        let lPeak = e.val, rPeak = e.val;
+        for (let p = e.idx - 1; p >= lo - 1; p--) {
+          if (ys[p] > lPeak) lPeak = ys[p];
+          if (p < e.idx - 1 && ys[p] < ys[p + 1] && lPeak > e.val + minProm) break;
+        }
+        for (let p = e.idx + 1; p <= hi + 1; p++) {
+          if (ys[p] > rPeak) rPeak = ys[p];
+          if (p > e.idx + 1 && ys[p] < ys[p - 1] && rPeak > e.val + minProm) break;
+        }
+        const depth = Math.min(lPeak, rPeak) - e.val;
+        if (depth >= minProm) valleys.push({ idx: e.idx, val: e.val, depth, depthPct: peakVal > 0 ? (depth / peakVal) * 100 : 0 });
+      } else {
+        const isGlobal = Math.abs(e.idx - globalPeakIdx) <= 2 || e.val >= peakVal * 0.998;
+        let lMin = e.val, rMin = e.val;
+        for (let p = e.idx - 1; p >= lo - 1; p--) { if (ys[p] < lMin) lMin = ys[p]; if (p < e.idx - 1 && ys[p] > ys[p + 1]) break; }
+        for (let p = e.idx + 1; p <= hi + 1; p++) { if (ys[p] < rMin) rMin = ys[p]; if (p > e.idx + 1 && ys[p] > ys[p - 1]) break; }
+        if (isGlobal || (e.val - Math.max(lMin, rMin)) >= minProm) peaks.push({ idx: e.idx, val: e.val, isGlobal });
+      }
+    }
+    if (!peaks.some(p => p.isGlobal)) peaks.push({ idx: globalPeakIdx, val: peakVal, isGlobal: true });
+    peaks.sort((a, b) => a.idx - b.idx);
+
+    const eps = Math.max(peakVal * 0.002, 0.25);
+    const anomRuns = [];
+    let runStart = -1;
+    for (let k = lo; k < hi; k++) {
+      const dv = ys[k + 1] - ys[k];
+      const isAnom = (k < globalPeakIdx && dv < -eps) || (k >= globalPeakIdx && dv > eps);
+      if (isAnom) { if (runStart < 0) runStart = k; }
+      else if (runStart >= 0) {
+        if (Math.abs(ys[k] - ys[runStart]) >= minProm * 0.7 || (k - runStart) >= 2) anomRuns.push({ start: runStart, end: k });
+        runStart = -1;
+      }
+    }
+    if (runStart >= 0 && (hi - runStart) >= 2) anomRuns.push({ start: runStart, end: hi });
+
+    return { globalPeakIdx, peakVal, peaks, valleys, anomRuns, catch50Idx };
+  }
+
+  function applyStrokeCanvasAspect() {
+    const aspect = ($('selStrokeAspect') && $('selStrokeAspect').value) || 'full';
+    const stage = $('strokeCanvasStage');
+    const wrap = $('strokeCanvasWrap');
+    if (!stage || !wrap) return;
+    wrap.classList.remove('aspect-ergdata', 'aspect-tall');
+    if (aspect === 'ergdata') { wrap.classList.add('aspect-ergdata'); stage.classList.add('framed'); }
+    else if (aspect === 'tall') { wrap.classList.add('aspect-tall'); stage.classList.add('framed'); }
+    else stage.classList.remove('framed');
+  }
+
+  function drawStrokeDetailCurve(r, strokeRow) {
+    applyStrokeCanvasAspect();
+    const canvas = $('strokeDetailCanvas');
+    if (!canvas) return;
+    const { ctx, w, h } = prepCanvas(canvas);
+    lastStrokeDrawCtx = null;
+    if (!r || !strokeRow) {
+      ctx.fillStyle = '#64748b'; ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('请先选择一场含逐桨数据的划船报告', w / 2, h / 2);
+      return;
+    }
+    const info = getCurveForStroke(r, String(strokeRow.id));
+    const pts = info.pts;
+    if (!pts || pts.length < 2) {
+      ctx.fillStyle = '#94a3b8'; ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
+      const loading = Boolean(st.rawCurvesLoading[r.session_id]);
+      ctx.fillText(loading ? '正在从 Google Drive 拉取完整逐桨力曲线...' : '本桨暂未加载完整力曲线（可查看精选桨或确认 Drive 原始 JSON 存在）', w / 2, h / 2);
+      return;
+    }
+
+    const n = pts.length;
+    const yZoom = ($('selStrokeYZoom') && $('selStrokeYZoom').value) || 'full';
+    const idealPreset = ($('selStrokeIdealPreset') && $('selStrokeIdealPreset').value) || 'haystack';
+    const idealScale = ($('selStrokeIdealScale') && $('selStrokeIdealScale').value) || 'peak';
+    const showMarkers = !$('chkStrokeMarkers') || $('chkStrokeMarkers').checked;
+    const showIdeal = !$('chkStrokeIdeal') || $('chkStrokeIdeal').checked;
+    const showSmooth = Boolean($('chkStrokeSmooth') && $('chkStrokeSmooth').checked);
+    const showDiffBand = !$('chkStrokeDiffBand') || $('chkStrokeDiffBand').checked;
+    const showDots = $('chkStrokeDots') && $('chkStrokeDots').checked;
+
+    const basePeak = Math.max(1, ...pts);
+    const idealInfo = computeIdealBenchmark(null, pts, idealPreset, idealScale);
+    const idealPts = idealInfo ? idealInfo.ys : pts.slice();
+    const smoothPts = smoothBinomial(pts, 6);
+    const maxAll = Math.max(basePeak, showIdeal ? Math.max(...idealPts) : 0, showSmooth ? Math.max(...smoothPts) : 0);
+
+    let yMin = 0, yMax = maxAll * 1.15;
+    if (yZoom === 'top50') { yMin = basePeak * 0.50; yMax = maxAll * 1.08; }
+    else if (yZoom === 'top70') { yMin = basePeak * 0.70; yMax = maxAll * 1.06; }
+    else if (yZoom === 'autoMid') {
+      const mLo = Math.floor(n * 0.2), mHi = Math.max(mLo + 1, Math.ceil(n * 0.8));
+      let midMin = Infinity;
+      for (let i = mLo; i <= Math.min(mHi, n - 1); i++) if (pts[i] < midMin) midMin = pts[i];
+      if (!Number.isFinite(midMin)) midMin = 0;
+      const span = Math.max(basePeak - midMin, basePeak * 0.12);
+      yMin = Math.max(0, midMin - span * 0.18);
+      yMax = maxAll + span * 0.22;
+    }
+    if (yMax - yMin < 1) yMax = yMin + 1;
+
+    const pad = { l: 48, r: 20, t: 22, b: 30 };
+    const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+    const sx = i => pad.l + (i / (n - 1)) * pw;
+    const sy = v => pad.t + ph - ((v - yMin) / (yMax - yMin)) * ph;
+
+    // Grid & Y-axis ticks
+    ctx.strokeStyle = '#1b2638'; ctx.lineWidth = 1; ctx.fillStyle = '#64748b'; ctx.font = '10px ui-monospace, monospace';
+    for (let g = 0; g <= 5; g++) {
+      const y = pad.t + (ph * g) / 5;
+      ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+      const val = yMin + (yMax - yMin) * (1 - g / 5);
+      ctx.textAlign = 'right'; ctx.fillText(Math.round(val), pad.l - 6, y + 3);
+    }
+    // X-axis ticks (index + %)
+    const xSteps = pw >= 560 ? 10 : 5;
+    for (let g = 0; g <= xSteps; g++) {
+      const frac = g / xSteps;
+      const x = pad.l + pw * frac;
+      ctx.strokeStyle = (xSteps === 10 && g % 2 === 1) ? '#141c29' : '#1b2638';
+      ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, pad.t + ph); ctx.stroke();
+      ctx.fillStyle = '#64748b';
+      ctx.textAlign = g === 0 ? 'left' : (g === xSteps ? 'right' : 'center');
+      const idxLbl = Math.round(frac * (n - 1));
+      ctx.fillText(`${idxLbl} (${Math.round(frac * 100)}%)`, x, h - 9);
+    }
+
+    // Mid-drive 20%-80% highlight band
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.035)';
+    ctx.fillRect(pad.l + pw * 0.2, pad.t, pw * 0.6, ph);
+
+    const ext = showMarkers ? detectStrokeExtrema(pts) : null;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(pad.l, pad.t, pw, ph);
+    ctx.clip();
+
+    // Anomaly run background shading
+    if (ext && ext.anomRuns.length) {
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.12)';
+      for (const run of ext.anomRuns) {
+        ctx.fillRect(sx(run.start), pad.t, Math.max(4, sx(run.end) - sx(run.start)), ph);
+      }
+    }
+
+    // Red/blue deviation band relative to smoothed curve
+    if (showDiffBand && smoothPts.length === n) {
+      const fillQuad = (ax, ay0, ay1, bx, by0, by1, isPos) => {
+        ctx.fillStyle = isPos ? 'rgba(255, 92, 114, 0.22)' : 'rgba(56, 189, 248, 0.28)';
+        ctx.beginPath();
+        ctx.moveTo(ax, ay0); ctx.lineTo(bx, ay0 === ay1 ? ay1 : by0);
+        if (ay0 === ay1) ctx.lineTo(bx, by1);
+        else { ctx.lineTo(bx, by1); ctx.lineTo(ax, ay1); }
+        ctx.closePath(); ctx.fill();
+      };
+      for (let i = 0; i < n - 1; i++) {
+        const x0 = sx(i), x1 = sx(i + 1);
+        const b0 = sy(pts[i]), b1 = sy(pts[i + 1]);
+        const s0 = sy(smoothPts[i]), s1 = sy(smoothPts[i + 1]);
+        const d0 = pts[i] - smoothPts[i], d1 = pts[i + 1] - smoothPts[i + 1];
+        if ((d0 >= 0 && d1 >= 0) || (d0 <= 0 && d1 <= 0)) {
+          ctx.fillStyle = (d0 + d1) >= 0 ? 'rgba(255, 92, 114, 0.22)' : 'rgba(56, 189, 248, 0.28)';
+          ctx.beginPath(); ctx.moveTo(x0, b0); ctx.lineTo(x1, b1); ctx.lineTo(x1, s1); ctx.lineTo(x0, s0); ctx.closePath(); ctx.fill();
+        } else {
+          const t = d0 / (d0 - d1);
+          const xc = x0 + (x1 - x0) * t, yc = b0 + (b1 - b0) * t;
+          ctx.fillStyle = d0 >= 0 ? 'rgba(255, 92, 114, 0.22)' : 'rgba(56, 189, 248, 0.28)';
+          ctx.beginPath(); ctx.moveTo(x0, b0); ctx.lineTo(xc, yc); ctx.lineTo(x0, s0); ctx.closePath(); ctx.fill();
+          ctx.fillStyle = d1 >= 0 ? 'rgba(255, 92, 114, 0.22)' : 'rgba(56, 189, 248, 0.28)';
+          ctx.beginPath(); ctx.moveTo(xc, yc); ctx.lineTo(x1, b1); ctx.lineTo(x1, s1); ctx.closePath(); ctx.fill();
+        }
+      }
+    }
+
+    // Ideal smooth arch with ±5% tolerance corridor
+    if (showIdeal && idealInfo) {
+      const bandHalf = idealInfo.idealPeak * 0.05;
+      ctx.save();
+      ctx.fillStyle = 'rgba(251, 146, 60, 0.11)';
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const px = sx(i), py = sy(idealPts[i] + bandHalf);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      for (let i = n - 1; i >= 0; i--) ctx.lineTo(sx(i), sy(Math.max(0, idealPts[i] - bandHalf)));
+      ctx.closePath(); ctx.fill();
+
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.35)';
+      ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+      const idPk = idealInfo.idealPeakIdx;
+      ctx.beginPath(); ctx.moveTo(sx(idPk), sy(idealPts[idPk])); ctx.lineTo(sx(idPk), pad.t + ph); ctx.stroke();
+
+      ctx.strokeStyle = '#fb923c'; ctx.lineWidth = 2.0; ctx.setLineDash([7, 4, 2, 4]);
+      ctx.beginPath();
+      idealPts.forEach((v, i) => { if (i === 0) ctx.moveTo(sx(i), sy(v)); else ctx.lineTo(sx(i), sy(v)); });
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#090e16'; ctx.strokeStyle = '#fb923c'; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.arc(sx(idPk), sy(idealPts[idPk]), 3.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+
+    if (showSmooth) {
+      ctx.save();
+      ctx.strokeStyle = '#34d399'; ctx.lineWidth = 1.8; ctx.setLineDash([6, 3]);
+      ctx.beginPath();
+      smoothPts.forEach((v, i) => { if (i === 0) ctx.moveTo(sx(i), sy(v)); else ctx.lineTo(sx(i), sy(v)); });
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Highlight anomaly segments over curve
+    if (ext && ext.anomRuns.length) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.9)';
+      ctx.lineWidth = 5.0; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      for (const run of ext.anomRuns) {
+        ctx.beginPath();
+        for (let k = run.start; k <= run.end; k++) {
+          if (k === run.start) ctx.moveTo(sx(k), sy(pts[k])); else ctx.lineTo(sx(k), sy(pts[k]));
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Actual stroke curve
+    const dip = Number(strokeRow.dip || 0);
+    const col = dip >= 3 ? '#fb7185' : (dip >= 1 ? '#fbbf24' : '#34d399');
+    ctx.strokeStyle = col; ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    pts.forEach((v, i) => { if (i === 0) ctx.moveTo(sx(i), sy(v)); else ctx.lineTo(sx(i), sy(v)); });
+    ctx.stroke();
+
+    if (showDots) {
+      ctx.fillStyle = col;
+      for (let i = 0; i < n; i++) {
+        ctx.beginPath(); ctx.arc(sx(i), sy(pts[i]), 2.6, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    // Key-point marker pills
+    if (ext) {
+      const drawPill = (x, y, text, fg, bg, border) => {
+        ctx.save();
+        ctx.font = 'bold 10px ui-monospace, monospace';
+        const bw = ctx.measureText(text).width + 9, bh = 15;
+        const bx = Math.max(pad.l + 3, Math.min(w - pad.r - bw - 3, x - bw / 2));
+        const by = Math.max(pad.t + 16, Math.min(pad.t + ph - bh - 3, y - bh / 2));
+        ctx.fillStyle = bg; ctx.strokeStyle = border; ctx.lineWidth = 1;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(bx, by, bw, bh, 4); else ctx.rect(bx, by, bw, bh);
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(text, bx + bw / 2, by + bh / 2 + 0.5);
+        ctx.restore();
+      };
+
+      // C50 catch marker
+      if (ext.catch50Idx >= 0) {
+        const cx = sx(ext.catch50Idx), cy = sy(pts[ext.catch50Idx]);
+        const cPct = Math.round((ext.catch50Idx / (n - 1)) * 100);
+        if (cy >= pad.t - 6 && cy <= pad.t + ph + 6) {
+          ctx.fillStyle = '#38bdf8';
+          ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.fill();
+          drawPill(cx + 22, cy - 12, `C50 ${cPct}%`, '#bae6fd', 'rgba(15,23,42,0.9)', 'rgba(56,189,248,0.75)');
+        }
+      }
+
+      // Peak markers
+      let lastPx = -999;
+      for (const pk of ext.peaks) {
+        const px = sx(pk.idx), py = sy(pk.val);
+        if (py < pad.t - 8 || py > pad.t + ph + 8) continue;
+        const pPct = Math.round((pk.idx / (n - 1)) * 100);
+        ctx.fillStyle = pk.isGlobal ? '#fbbf24' : '#fde047';
+        ctx.beginPath(); ctx.moveTo(px, py - 10); ctx.lineTo(px - 4.5, py - 3); ctx.lineTo(px + 4.5, py - 3); ctx.closePath(); ctx.fill();
+        const oy = (px - lastPx < 78) ? -34 : -19;
+        drawPill(px, py + oy, `▲${Math.round(pk.val)} @${pPct}%`, '#fef08a', 'rgba(15,23,42,0.9)', 'rgba(251,191,36,0.75)');
+        lastPx = px;
+      }
+
+      // Valley / dip markers
+      let lastVx = -999;
+      for (const vl of ext.valleys) {
+        const vx = sx(vl.idx), vy = sy(vl.val);
+        if (vy < pad.t - 8 || vy > pad.t + ph + 8) continue;
+        const vPct = Math.round((vl.idx / (n - 1)) * 100);
+        ctx.fillStyle = '#fb7185';
+        ctx.beginPath(); ctx.moveTo(vx, vy + 10); ctx.lineTo(vx - 4.5, vy + 3); ctx.lineTo(vx + 4.5, vy + 3); ctx.closePath(); ctx.fill();
+        const oy = (vx - lastVx < 78) ? 34 : 20;
+        drawPill(vx, vy + oy, `▼-${vl.depthPct.toFixed(1)}% @${vPct}%`, '#fecdd3', 'rgba(15,23,42,0.9)', 'rgba(251,113,133,0.75)');
+        lastVx = vx;
+      }
+    }
+
+    // Hover crosshair & readout
+    if (strokeHoverIdx !== null && strokeHoverIdx >= 0 && strokeHoverIdx < n) {
+      const hx = sx(strokeHoverIdx), hy = sy(pts[strokeHoverIdx]);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.45)';
+      ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.moveTo(hx, pad.t); ctx.lineTo(hx, pad.t + ph); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#f8fafc'; ctx.strokeStyle = col; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(hx, hy, 4.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+      const hPct = ((strokeHoverIdx / (n - 1)) * 100).toFixed(1);
+      const idVal = idealPts[strokeHoverIdx];
+      const diffPct = idVal > 1 ? (((pts[strokeHoverIdx] - idVal) / basePeak) * 100).toFixed(1) : '0.0';
+      const tip = `#${strokeHoverIdx} · ${hPct}% · ${Math.round(pts[strokeHoverIdx])}` + (showIdeal ? ` · 理想 ${Math.round(idVal)} (${Number(diffPct) >= 0 ? '+' : ''}${diffPct}%)` : '');
+      ctx.font = 'bold 10.5px ui-monospace, monospace';
+      const tw = ctx.measureText(tip).width + 12;
+      const tx = Math.max(pad.l + 4, Math.min(w - pad.r - tw - 4, hx + 10));
+      const ty = pad.t + 6;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.94)'; ctx.strokeStyle = 'rgba(56, 189, 248, 0.6)'; ctx.lineWidth = 1;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(tx, ty, tw, 19, 4); else ctx.rect(tx, ty, tw, 19);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#e0f2fe'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText(tip, tx + 6, ty + 10);
+      ctx.restore();
+    }
+
+    ctx.restore();
+
+    // Header legend line
+    let pIdx = 0;
+    for (let i = 1; i < n; i++) if (pts[i] > pts[pIdx]) pIdx = i;
+    ctx.textAlign = 'left'; ctx.fillStyle = '#cbd5e1'; ctx.font = '10.5px ui-monospace, monospace';
+    const srcLbl = info.source === 'raw' ? '原始曲线' : (info.source === 'pm5' ? 'PM5还原' : '精选曲线');
+    ctx.fillText(`#${strokeRow.id} (${srcLbl} ${n}点) · 峰值 ${Math.round(pts[pIdx])} @${((pIdx / (n - 1)) * 100).toFixed(1)}% · ${yZoom === 'full' ? '0基线' : yZoom}`, pad.l + 4, 13);
+
+    lastStrokeDrawCtx = { r, strokeRow, pad, pw, n };
+    return idealInfo;
+  }
+
+  function renderStrokeFilterSummary(all, filtered) {
+    const el = $('strokeFilterSummary');
+    if (!el) return;
+    const total = all.length;
+    const n = filtered.length;
+    if (!n) {
+      el.innerHTML = `<span class="muted">当前分类暂无匹配桨次（总 ${total} 桨）</span>`;
+      return;
+    }
+    const meanOf = (arr, fn) => {
+      const vs = arr.map(fn).filter(v => Number.isFinite(v));
+      return vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : null;
+    };
+    const activeW = filtered.map(s => Number(s.w)).filter(v => Number.isFinite(v) && v > 0);
+    const avgW = activeW.length ? activeW.reduce((a, b) => a + b, 0) / activeW.length : null;
+    const minW = activeW.length ? Math.min(...activeW) : null;
+    const maxW = activeW.length ? Math.max(...activeW) : null;
+    const avgPace = meanOf(filtered, s => Number(s.pace) > 0 ? Number(s.pace) : NaN);
+    const avgSpm = meanOf(filtered, s => Number(s.spm) > 0 ? Number(s.spm) : NaN);
+    const hrs = filtered.map(s => Number(s.hr)).filter(v => Number.isFinite(v) && v > 0);
+    const avgHr = hrs.length ? hrs.reduce((a, b) => a + b, 0) / hrs.length : null;
+    const maxHr = hrs.length ? Math.max(...hrs) : null;
+    const avgPeak = meanOf(filtered, s => Number(s.peak) > 0 ? Number(s.peak) : NaN);
+    const avgPeakPos = meanOf(filtered, s => Number(s.peakPos) > 0 ? Number(s.peakPos) : NaN);
+    const avgRatio = meanOf(filtered, s => Number(s.ratio) > 0 ? Number(s.ratio) : NaN);
+    const dips = filtered.map(s => Number(s.dip || 0));
+    const avgDip = dips.reduce((a, b) => a + b, 0) / n;
+    const maxDip = Math.max(...dips);
+    const avgRms = meanOf(filtered, s => Number.isFinite(Number(s.rms)) ? Number(s.rms) : NaN);
+    const cleanCnt = dips.filter(d => d < 1).length;
+    const smoothPct = (cleanCnt / n) * 100;
+    const sharePct = total > 0 ? (n / total) * 100 : 0;
+
+    const chips = [
+      ['分类桨数', `${n} / ${total} 桨 (${sharePct.toFixed(1)}%)`, '#e2e8f0'],
+      ['功率均值', avgW != null ? `${Math.round(avgW)} W (${Math.round(minW)}–${Math.round(maxW)})` : '—', '#34d399'],
+      ['配速均值', avgPace != null ? fmtPace(avgPace) : '—', '#38bdf8'],
+      ['桨频均值', avgSpm != null ? `${avgSpm.toFixed(1)} spm` : '—', '#e2e8f0'],
+      ['心率均值', avgHr != null ? `${Math.round(avgHr)} bpm (峰 ${maxHr})` : '—', '#fb7185'],
+      ['峰力 / 峰位', avgPeak != null ? `${Math.round(avgPeak)}${avgPeakPos != null ? ' @' + avgPeakPos.toFixed(1) + '%' : ''}${avgRatio != null ? ' · 比' + avgRatio.toFixed(2) : ''}` : '—', '#fbbf24'],
+      ['凹陷均值 / 最大', `${avgDip.toFixed(2)}% / ${maxDip.toFixed(2)}%`, maxDip >= 3 ? '#fb7185' : (maxDip >= 1 ? '#fbbf24' : '#34d399')],
+      ['中段 RMS 均值', avgRms != null ? `${avgRms.toFixed(2)}%` : '—', '#a78bfa'],
+      ['光滑单峰率', `${smoothPct.toFixed(1)}% (${cleanCnt}/${n})`, smoothPct >= 85 ? '#34d399' : (smoothPct >= 70 ? '#fbbf24' : '#fb7185')],
+    ];
+    el.innerHTML = chips.map(([k, v, c]) =>
+      `<span class="rd-chip"><span class="muted">${k}</span> <b style="color:${c}">${esc(v)}</b></span>`
+    ).join('');
+  }
+
+  function renderStrokesView() {
+    const r = getCurrentReport();
+    const statusEl = $('strokesCurveStatus');
+    const tbody = $('strokesTableBody');
+    const metaEl = $('strokeDetailMeta');
+    if (!r || getSport(r) !== 'rowing') {
+      $('strokesHeaderTitle').textContent = '🚣 逐桨明细';
+      if (statusEl) { statusEl.textContent = '仅划船报告支持逐桨'; statusEl.className = 'pill warn'; }
+      if (metaEl) metaEl.innerHTML = '';
+      if (tbody) tbody.innerHTML = '<tr><td colspan="12" class="muted" style="text-align:center; padding:18px;">请在左侧选择一条划船记录（双击可直接进入）。</td></tr>';
+      drawStrokeDetailCurve(null, null);
+      return;
+    }
+
+    fetchRawStrokesIfNeeded(r);
+    const all = getStrokeSeries(r);
+    const filtered = getFilteredStrokes(r);
+    const fmap = getFeaturedRoleMap(r);
+    const cached = st.rawCurvesCache[r.session_id];
+    const dtInfo = resolveReportDisplayTime(r);
+    $('strokesHeaderTitle').textContent = `🚣 ${r.session_id} 逐桨明细（${dtInfo.ymd || r.date || ''}${dtInfo.hm ? ' ' + dtInfo.hm : ''} · 共 ${all.length} 桨）`;
+
+    if (statusEl) {
+      if (st.rawCurvesLoading[r.session_id]) {
+        statusEl.textContent = '⏳ 正在加载原始力曲线...';
+        statusEl.className = 'pill info';
+      } else if (cached && cached.ok) {
+        statusEl.textContent = `✅ 完整曲线 ${cached.count} 桨`;
+        statusEl.className = 'pill ok';
+      } else {
+        const fcCount = Object.keys(fmap).length;
+        statusEl.textContent = fcCount > 0 ? `精选曲线 ${fcCount} 桨` : '仅指标表（无曲线）';
+        statusEl.className = cached && !cached.ok ? 'pill warn' : 'pill';
+        if (cached && cached.error) statusEl.title = cached.error;
+      }
+    }
+
+    const filterCounts = {
+      all: all.length,
+      dip: all.filter(s => Number(s.dip || 0) >= 1).length,
+      deep: all.filter(s => Number(s.dip || 0) >= 3).length,
+      gap: all.filter(s => Number(s.gap || 0) > 0 || Number(s.interp || 0) > 0).length,
+      featured: all.filter(s => Boolean(fmap[String(s.id)])).length,
+    };
+    const filterNames = { all: '全部', dip: '凹陷 ≥1%', deep: '中/深凹 ≥3%', gap: '插值桨', featured: '精选桨' };
+    document.querySelectorAll('.stroke-filter-btn').forEach(b => {
+      const k = b.dataset.sfilter;
+      b.classList.toggle('active', k === (st.strokeFilter || 'all'));
+      if (filterNames[k] != null) b.textContent = `${filterNames[k]} (${filterCounts[k] || 0})`;
+    });
+    renderStrokeFilterSummary(all, filtered);
+
+    if (!filtered.length) {
+      if (metaEl) metaEl.innerHTML = '';
+      tbody.innerHTML = '<tr><td colspan="12" class="muted" style="text-align:center; padding:18px;">当前筛选条件下无匹配桨次。</td></tr>';
+      drawStrokeDetailCurve(r, null);
+      return;
+    }
+
+    let cur = filtered.find(s => String(s.id) === String(st.selectedStrokeId));
+    if (!cur) {
+      cur = filtered[0];
+      st.selectedStrokeId = cur.id;
+    }
+
+    const idealInfo = drawStrokeDetailCurve(r, cur);
+
+    if (metaEl) {
+      const dip = Number(cur.dip || 0);
+      const dipCol = dip >= 3 ? '#fb7185' : (dip >= 1 ? '#fbbf24' : '#34d399');
+      const chips = [
+        ['桨号', `#${cur.id}`, '#e2e8f0'],
+        ['距离', `${cur.m ?? 0} m`, '#e2e8f0'],
+        ['功率', `${cur.w ?? 0} W`, '#34d399'],
+        ['配速', fmtPace(cur.pace), '#38bdf8'],
+        ['桨频', `${cur.spm ?? 0} spm`, '#e2e8f0'],
+        ['心率', cur.hr ? `${cur.hr} bpm` : '—', '#fb7185'],
+        ['峰力', `${Math.round(cur.peak || 0)}`, '#fbbf24'],
+        ['峰均比', cur.ratio != null ? String(cur.ratio) : '—', '#e2e8f0'],
+        ['峰位', cur.peakPos != null ? `${cur.peakPos}%` : '—', '#38bdf8'],
+        ['凹陷', `${dip.toFixed(2)}%`, dipCol],
+        ['RMS', cur.rms != null ? `${cur.rms}%` : '—', '#a78bfa'],
+      ];
+      if (idealInfo) {
+        const shiftSign = idealInfo.peakShiftPct >= 0 ? '+' : '';
+        chips.push(
+          ['理想贴合', `${idealInfo.fitPct}% (nRMSE ${idealInfo.nRmsePct.toFixed(1)}%)`, idealInfo.fitPct >= 85 ? '#34d399' : '#fb923c'],
+          ['峰位差', `${shiftSign}${idealInfo.peakShiftPct.toFixed(1)}%`, Math.abs(idealInfo.peakShiftPct) <= 6 ? '#34d399' : '#fbbf24'],
+          ['三段差', `抓${idealInfo.catchDeltaPct >= 0 ? '+' : ''}${idealInfo.catchDeltaPct.toFixed(1)} / 中${idealInfo.midDeltaPct >= 0 ? '+' : ''}${idealInfo.midDeltaPct.toFixed(1)} / 收${idealInfo.finishDeltaPct >= 0 ? '+' : ''}${idealInfo.finishDeltaPct.toFixed(1)}%`, '#cbd5e1']
+        );
+      }
+      metaEl.innerHTML = chips.map(([k, v, c]) =>
+        `<span class="rd-chip"><span class="muted">${k}</span> <b style="color:${c}">${esc(v)}</b></span>`
+      ).join('');
+    }
+
+    tbody.innerHTML = filtered.map(s => {
+      const isActive = String(s.id) === String(cur.id);
+      const dip = Number(s.dip || 0);
+      const dipStyle = dip >= 3 ? 'color:#fb7185;font-weight:700;' : (dip >= 1 ? 'color:#fbbf24;' : 'color:#34d399;');
+      const tags = [];
+      const fc = fmap[String(s.id)];
+      if (fc && fc.role === 'exemplar') tags.push('<span class="pill ok" style="padding:0 5px;font-size:10px;">标杆</span>');
+      else if (fc && fc.role === 'issue') tags.push('<span class="pill err" style="padding:0 5px;font-size:10px;">问题</span>');
+      if (Number(s.gap || 0) > 0 || Number(s.interp || 0) > 0) {
+        tags.push(`<span class="pill warn" style="padding:0 5px;font-size:10px;">插值${s.interp || s.gap}</span>`);
+      }
+      return `<tr class="stroke-row${isActive ? ' active' : ''}" data-stroke-id="${esc(s.id)}">
+        <td>#${esc(s.id)}</td>
+        <td>${esc(s.m ?? 0)}</td>
+        <td>${esc(s.w ?? 0)}</td>
+        <td>${esc(fmtPace(s.pace))}</td>
+        <td>${esc(s.spm ?? 0)}</td>
+        <td>${s.hr ? esc(s.hr) : '—'}</td>
+        <td>${s.peak != null ? Math.round(s.peak) : '—'}</td>
+        <td>${s.ratio != null ? esc(s.ratio) : '—'}</td>
+        <td>${s.peakPos != null ? esc(s.peakPos) : '—'}</td>
+        <td style="${dipStyle}">${dip.toFixed(2)}</td>
+        <td>${s.rms != null ? esc(s.rms) : '—'}</td>
+        <td>${tags.join(' ') || '—'}</td>
+      </tr>`;
+    }).join('');
+
+    tbody.querySelectorAll('.stroke-row').forEach(tr => {
+      tr.onclick = () => {
+        st.selectedStrokeId = tr.dataset.strokeId;
+        renderStrokesView();
+      };
+    });
+  }
+
+  function exportStrokesCsv() {
+    const r = getCurrentReport();
+    const rows = getStrokeSeries(r);
+    if (!rows.length) return showToast('当前场次无逐桨数据可导出');
+    const hdr = ['stroke_id', 'meters', 'watts', 'pace_sec', 'pace_str', 'spm', 'hr', 'peak', 'ratio', 'peak_pos_pct', 'dip_pct', 'mid_rms_pct', 'gap', 'interp'];
+    const lines = [hdr.join(',')].concat(rows.map(s => [
+      s.id ?? '', s.m ?? '', s.w ?? '', s.pace ?? '', fmtPace(s.pace), s.spm ?? '', s.hr ?? '',
+      s.peak ?? '', s.ratio ?? '', s.peakPos ?? '', s.dip ?? '', s.rms ?? '', s.gap ?? 0, s.interp ?? 0,
+    ].join(',')));
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `pf550_strokes_${r.session_id}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    showToast(`已导出 ${rows.length} 桨 CSV`);
+  }
+
   function renderAll() {
     $('btnViewSession').classList.toggle('active-tab', st.view === 'session');
+    if ($('btnViewStrokes')) $('btnViewStrokes').classList.toggle('active-tab', st.view === 'strokes');
     $('btnViewTrends').classList.toggle('active-tab', st.view === 'trends');
     $('sessionPanel').classList.toggle('hidden', st.view !== 'session');
+    if ($('strokesPanel')) $('strokesPanel').classList.toggle('hidden', st.view !== 'strokes');
     $('trendsPanel').classList.toggle('hidden', st.view !== 'trends');
     renderReadiness();
+    renderOverallCard();
     renderRawLogs();
+    renderActivities();
     renderSidebar();
     if (st.view === 'session') renderSession();
+    else if (st.view === 'strokes') renderStrokesView();
     else renderTrends();
   }
 
@@ -1302,6 +2653,7 @@
       if (!data || !Array.isArray(data.reports) || !data.reports.length) return false;
       st.reports = data.reports;
       st.rawLogs = data.raw_logs || [];
+      st.agyQueueActivities = data.agy_queue_activities || {};
       st.wellness = data.wellness_context || null;
       st.hasGeminiKey = !!data.has_gemini_key;
       renderAll();
@@ -1320,6 +2672,7 @@
         has_gemini_key: data.has_gemini_key,
         wellness_context: data.wellness_context,
         raw_logs: data.raw_logs,
+        agy_queue_activities: data.agy_queue_activities || st.agyQueueActivities || {},
         reports: data.reports,
       }));
     } catch {
@@ -1335,6 +2688,7 @@
           has_gemini_key: data.has_gemini_key,
           wellness_context: data.wellness_context,
           raw_logs: data.raw_logs,
+          agy_queue_activities: data.agy_queue_activities || st.agyQueueActivities || {},
           reports: slim,
         }));
       } catch {}
@@ -1357,31 +2711,196 @@
       .withSuccessHandler(data => {
         st.reports = data.reports || [];
         st.rawLogs = data.raw_logs || [];
+        st.agyQueueActivities = data.agy_queue_activities || {};
         st.wellness = data.wellness_context || null;
         st.hasGeminiKey = !!data.has_gemini_key;
         saveCache(data);
         const msTxt = data.load_ms ? ` · ${(data.load_ms / 1000).toFixed(1)}s` : '';
-        $('syncTimeBadge').textContent = `已同步 ${String(data.loaded_at || '').slice(11, 16)}${msTxt}`;
+        const loadedDt = parseIsoWithTz(data.loaded_at);
+        const loadedHm = loadedDt ? fmtLocalHm(loadedDt) : String(data.loaded_at || '').slice(11, 16);
+        $('syncTimeBadge').textContent = `已同步 ${loadedHm}${msTxt}`;
         $('syncTimeBadge').className = 'pill ok';
         renderAll();
       })
       .withFailureHandler(err => {
         $('syncTimeBadge').textContent = hadCache ? '离线缓存（同步失败）' : '加载失败';
         $('syncTimeBadge').className = 'pill ' + (hadCache ? 'warn' : 'err');
+        recordError('getCoachBootstrap', err);
         if (!hadCache) {
           $('emptyState').innerHTML = `<div class="loading-box" style="color:#fda4af;">加载 Drive 报告失败：${esc(err && err.message ? err.message : err)}</div>`;
-        } else {
-          showToast(`后台同步失败：${err && err.message ? err.message : err}`, 3500);
         }
       })
       .getCoachBootstrap();
   }
 
   // --- Wire UI ---
+  const syncViewPanels = () => {
+    $('btnViewSession').classList.toggle('active-tab', st.view === 'session');
+    if ($('btnViewStrokes')) $('btnViewStrokes').classList.toggle('active-tab', st.view === 'strokes');
+    $('btnViewTrends').classList.toggle('active-tab', st.view === 'trends');
+    $('sessionPanel').classList.toggle('hidden', st.view !== 'session');
+    if ($('strokesPanel')) $('strokesPanel').classList.toggle('hidden', st.view !== 'strokes');
+    $('trendsPanel').classList.toggle('hidden', st.view !== 'trends');
+  };
+  const sessionListEl = $('sessionList');
+  if (sessionListEl) {
+    sessionListEl.addEventListener('click', ev => {
+      const node = ev.target && ev.target.closest ? ev.target.closest('.sess-item') : null;
+      if (!node || !sessionListEl.contains(node)) return;
+      st.selectedId = node.dataset.id;
+      st.view = 'session';
+      sessionListEl.querySelectorAll('.sess-item').forEach(n => n.classList.toggle('active', n === node));
+      syncViewPanels();
+      renderSession();
+    });
+    sessionListEl.addEventListener('dblclick', ev => {
+      const node = ev.target && ev.target.closest ? ev.target.closest('.sess-item') : null;
+      if (!node || !sessionListEl.contains(node) || node.dataset.sport !== 'rowing') return;
+      ev.preventDefault();
+      st.selectedId = node.dataset.id;
+      st.selectedStrokeId = null;
+      strokeHoverIdx = null;
+      st.view = 'strokes';
+      sessionListEl.querySelectorAll('.sess-item').forEach(n => n.classList.toggle('active', n === node));
+      syncViewPanels();
+      renderStrokesView();
+      const pnl = $('strokesPanel');
+      if (pnl && pnl.scrollIntoView) pnl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
+  ['selStrokeAspect', 'selStrokeYZoom', 'selStrokeIdealPreset', 'selStrokeIdealScale', 'chkStrokeMarkers', 'chkStrokeIdeal', 'chkStrokeSmooth', 'chkStrokeDiffBand', 'chkStrokeDots'].forEach(id => {
+    const el = $(id);
+    if (el) el.onchange = () => { if (st.view === 'strokes') renderStrokesView(); };
+  });
+  if ($('btnStrokeExportPng')) {
+    $('btnStrokeExportPng').onclick = () => {
+      const c = $('strokeDetailCanvas');
+      const r = getCurrentReport();
+      if (!c || !r || !lastStrokeDrawCtx) return showToast('当前没有可导出的力曲线', 3000, true);
+      const fname = `pf550_stroke_${r.session_id}_${lastStrokeDrawCtx.strokeRow.id}.png`;
+      if (c.toBlob) {
+        c.toBlob(blob => {
+          if (!blob) return;
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = fname;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+          showToast(`已导出 ${fname}`);
+        }, 'image/png');
+      } else {
+        const a = document.createElement('a');
+        a.href = c.toDataURL('image/png');
+        a.download = fname;
+        a.click();
+        showToast(`已导出 ${fname}`);
+      }
+    };
+  }
+  const renderErrorLogModal = () => {
+    const list = $('errorLogList');
+    if (!list) return;
+    if (!st.errorLogs.length) {
+      list.innerHTML = '<div class="muted" style="padding:12px; text-align:center;">暂无错误日志</div>';
+      return;
+    }
+    list.innerHTML = st.errorLogs.map(it =>
+      `<div class="err-item"><div style="color:#fda4af; font-weight:700;">[${esc(it.time)}] ${esc(it.context)}</div><div style="margin-top:2px;">${esc(it.message)}</div></div>`
+    ).join('');
+  };
+  if ($('btnErrorLog')) $('btnErrorLog').onclick = () => { renderErrorLogModal(); $('errorLogModal').classList.add('open'); };
+  if ($('btnCloseErrorLog')) $('btnCloseErrorLog').onclick = () => $('errorLogModal').classList.remove('open');
+  if ($('btnClearErrorLog')) $('btnClearErrorLog').onclick = () => { st.errorLogs = []; updateErrorBadge(); renderErrorLogModal(); };
+  if ($('btnCopyErrorLog')) $('btnCopyErrorLog').onclick = () => {
+    const txt = st.errorLogs.map(it => `[${it.time}] [${it.context}] ${it.message}`).join('\n');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(() => showToast('已复制错误日志'));
+    } else {
+      window.prompt('复制错误日志：', txt);
+    }
+  };
+  const sCanvas = $('strokeDetailCanvas');
+  if (sCanvas) {
+    sCanvas.addEventListener('mousemove', ev => {
+      if (!lastStrokeDrawCtx) return;
+      const rect = sCanvas.getBoundingClientRect();
+      const x = ev.clientX - rect.left;
+      const frac = Math.max(0, Math.min(1, (x - lastStrokeDrawCtx.pad.l) / Math.max(1, lastStrokeDrawCtx.pw)));
+      const idx = Math.round(frac * (lastStrokeDrawCtx.n - 1));
+      if (idx !== strokeHoverIdx) {
+        strokeHoverIdx = idx;
+        drawStrokeDetailCurve(lastStrokeDrawCtx.r, lastStrokeDrawCtx.strokeRow);
+      }
+    });
+    sCanvas.addEventListener('mouseleave', () => {
+      if (strokeHoverIdx !== null && lastStrokeDrawCtx) {
+        strokeHoverIdx = null;
+        drawStrokeDetailCurve(lastStrokeDrawCtx.r, lastStrokeDrawCtx.strokeRow);
+      }
+    });
+  }
   document.querySelectorAll('.sport-chip').forEach(btn => {
     btn.onclick = () => { st.sportFilter = btn.dataset.sport; renderAll(); };
   });
   $('btnViewSession').onclick = () => { st.view = 'session'; renderAll(); };
+  if ($('btnViewStrokes')) $('btnViewStrokes').onclick = () => { st.view = 'strokes'; renderAll(); };
+  if ($('btnOpenStrokesView')) $('btnOpenStrokesView').onclick = () => { st.selectedStrokeId = null; st.view = 'strokes'; renderAll(); const p = $('strokesPanel'); if (p && p.scrollIntoView) p.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  if ($('btnStrokesBack')) $('btnStrokesBack').onclick = () => { st.view = 'session'; renderAll(); };
+  if ($('btnStrokesCsv')) $('btnStrokesCsv').onclick = exportStrokesCsv;
+  document.querySelectorAll('.stroke-filter-btn').forEach(btn => {
+    btn.onclick = () => {
+      st.strokeFilter = btn.dataset.sfilter || 'all';
+      st.selectedStrokeId = null;
+      renderStrokesView();
+    };
+  });
+  const jumpStrokeByIdx = delta => {
+    const r = getCurrentReport();
+    const list = getFilteredStrokes(r);
+    if (!list.length) return;
+    const idx = list.findIndex(s => String(s.id) === String(st.selectedStrokeId));
+    const next = idx < 0 ? 0 : Math.max(0, Math.min(list.length - 1, idx + delta));
+    st.selectedStrokeId = list[next].id;
+    renderStrokesView();
+    const act = $('strokesTableBody') && $('strokesTableBody').querySelector('.stroke-row.active');
+    if (act && act.scrollIntoView) act.scrollIntoView({ block: 'nearest' });
+  };
+  if ($('btnStrokePrev')) $('btnStrokePrev').onclick = () => jumpStrokeByIdx(-1);
+  if ($('btnStrokeNext')) $('btnStrokeNext').onclick = () => jumpStrokeByIdx(1);
+  if ($('btnStrokePeak')) $('btnStrokePeak').onclick = () => {
+    const r = getCurrentReport();
+    const list = getFilteredStrokes(r);
+    if (!list.length) return;
+    let best = list[0];
+    list.forEach(s => { if (Number(s.peak || 0) > Number(best.peak || 0)) best = s; });
+    st.selectedStrokeId = best.id;
+    renderStrokesView();
+    const act = $('strokesTableBody') && $('strokesTableBody').querySelector('.stroke-row.active');
+    if (act && act.scrollIntoView) act.scrollIntoView({ block: 'nearest' });
+  };
+  if ($('btnStrokeDip')) $('btnStrokeDip').onclick = () => {
+    const r = getCurrentReport();
+    const list = getFilteredStrokes(r);
+    if (!list.length) return;
+    let worst = list[0];
+    list.forEach(s => { if (Number(s.dip || 0) > Number(worst.dip || 0)) worst = s; });
+    st.selectedStrokeId = worst.id;
+    renderStrokesView();
+    const act = $('strokesTableBody') && $('strokesTableBody').querySelector('.stroke-row.active');
+    if (act && act.scrollIntoView) act.scrollIntoView({ block: 'nearest' });
+  };
+  if ($('btnStrokeIdeal')) $('btnStrokeIdeal').onclick = () => {
+    const r = getCurrentReport();
+    const fmap = getFeaturedRoleMap(r);
+    const list = getStrokeSeries(r);
+    const ex = list.find(s => fmap[String(s.id)] && fmap[String(s.id)].role === 'exemplar') || list[0];
+    if (!ex) return;
+    st.strokeFilter = 'all';
+    st.selectedStrokeId = ex.id;
+    renderStrokesView();
+    const act = $('strokesTableBody') && $('strokesTableBody').querySelector('.stroke-row.active');
+    if (act && act.scrollIntoView) act.scrollIntoView({ block: 'nearest' });
+  };
   $('btnViewTrends').onclick = () => { st.view = 'trends'; renderAll(); };
   $('btnReload').onclick = () => loadBootstrap(true);
 
@@ -1419,6 +2938,76 @@
     };
   }
 
+  if ($('chkActIncludeRowing')) {
+    $('chkActIncludeRowing').onchange = ev => {
+      st.actIncludeRowing = Boolean(ev.target.checked);
+      renderActivities();
+    };
+  }
+
+  if ($('chkActPendingOnly')) {
+    $('chkActPendingOnly').onchange = ev => {
+      st.actPendingOnly = Boolean(ev.target.checked);
+      renderActivities();
+    };
+  }
+
+  if ($('selOverallDays')) {
+    $('selOverallDays').onchange = () => renderOverallCard();
+  }
+
+  if ($('btnOverallAgy')) {
+    $('btnOverallAgy').onclick = async () => {
+      const btn = $('btnOverallAgy');
+      const days = parseInt(($('selOverallDays') && $('selOverallDays').value) || '14', 10) || 14;
+      const todayYmd = fmtLocalYmd(new Date());
+      const expectedSid = todayYmd.replace(/-/g, '') + '_ALL_' + days + 'D';
+      const prompt = `请按 endurance-overall-coach skill 做一次近 ${days} 天整体耐力与恢复综合复盘（${todayYmd}）并同步到 Google Drive`;
+      btn.disabled = true;
+      let copied = false;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(prompt);
+          copied = true;
+        }
+      } catch (e) {}
+      google.script.run
+        .withSuccessHandler(res => {
+          st.agyQueueActivities[expectedSid] = 'pending';
+          saveCache({ loaded_at: new Date().toISOString(), has_gemini_key: st.hasGeminiKey, wellness_context: st.wellness, raw_logs: st.rawLogs, agy_queue_activities: st.agyQueueActivities, reports: st.reports });
+          renderOverallCard();
+          btn.disabled = false;
+          showToast(`已加入 AGY 本地队列（当前 ${res.queue_count} 条）${copied ? '，并已复制综合复盘指令到剪贴板' : ''}`, 4500);
+        })
+        .withFailureHandler(err => {
+          showToast(`入队失败：${err.message || err}`, 5000);
+          btn.disabled = false;
+        })
+        .enqueueAgyReview('', expectedSid, {
+          kind: 'overall',
+          sport: 'overall',
+          days: days,
+          date: todayYmd,
+          name: '近 ' + days + ' 天综合复盘',
+        });
+    };
+  }
+
+  if ($('btnOverallCopyCmd')) {
+    $('btnOverallCopyCmd').onclick = async () => {
+      const days = parseInt(($('selOverallDays') && $('selOverallDays').value) || '14', 10) || 14;
+      const cmd = `.\\tools\\dev.ps1 sport-overall -Days ${days} -Copy\n# 贴进 Gemini Skill 后复制返回 JSON，再运行：\n.\\tools\\dev.ps1 ai-merge -Sport overall`;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(cmd);
+          showToast(`已复制近 ${days} 天综合复盘本地命令`, 3500);
+          return;
+        }
+      } catch (e) {}
+      showToast('剪贴板不可用，请手动运行：.\\tools\\dev.ps1 sport-overall -Days ' + days + ' -Copy', 5000);
+    };
+  }
+
   function buildGasTrendsCsv(list) {
     const csvCell = v => {
       const s = String(v ?? '');
@@ -1427,7 +3016,7 @@
     const rows = [
       ['session_id', 'date', 'sport', 'activity_name', 'distance_m', 'duration_str', 'avg_watts', 'avg_pace', 'avg_hr', 'watts_per_hr', 'score_standard', 'score_strict', 'headline'].join(','),
     ];
-    const ordered = list.slice().sort((a, b) => String(a.date || a.session_id || '').localeCompare(String(b.date || b.session_id || '')));
+    const ordered = list.slice().sort((a, b) => (getReportSortMs(a) - getReportSortMs(b)) || String(a.session_id || '').localeCompare(String(b.session_id || '')));
     ordered.forEach(r => {
       const s = r.summary || {};
       const res = resolveCoach(r);
@@ -1448,7 +3037,12 @@
 
   if ($('btnGasExportTrendsCsv')) {
     $('btnGasExportTrendsCsv').onclick = () => {
-      const list = getFiltered();
+      if (st.view === 'strokes' && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
+      ev.preventDefault();
+      jumpStrokeByIdx(ev.key === 'ArrowLeft' ? -1 : 1);
+      return;
+    }
+    const list = getFiltered();
       if (!list.length) return showToast('当前筛选条件下没有可导出的记录');
       const d = new Date();
       const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
@@ -1486,12 +3080,14 @@
     google.script.run
       .withSuccessHandler(res => {
         st.wellness = res.wellness_context || st.wellness;
+        saveCache({ loaded_at: new Date().toISOString(), has_gemini_key: st.hasGeminiKey, wellness_context: st.wellness, raw_logs: st.rawLogs, agy_queue_activities: st.agyQueueActivities, reports: st.reports });
         renderReadiness();
+        renderActivities();
         showToast('Intervals + Garmin 体能数据已刷新');
         btn.disabled = false; btn.textContent = '🔄 刷新体能';
       })
       .withFailureHandler(err => {
-        showToast(`刷新失败：${err.message || err}`, 4000);
+        recordError('syncWellnessNow', err);
         btn.disabled = false; btn.textContent = '🔄 刷新体能';
       })
       .syncWellnessNow();
@@ -1509,7 +3105,7 @@
         showToast(`已写入 Drive: ${res.folder}/${res.filename}`);
         loadBootstrap();
       })
-      .withFailureHandler(err => showToast(`上传失败：${err.message || err}`, 4000))
+      .withFailureHandler(err => recordError('uploadRowingLog', err))
       .uploadRowingLog(f.name, text);
   };
 
@@ -1529,7 +3125,7 @@
         btn.disabled = false; btn.textContent = '⚡ 云端 Gemini 补充点评';
       })
       .withFailureHandler(err => {
-        showToast(`Gemini 失败：${err.message || err}`, 6000);
+        recordError('runCloudGeminiReview', err);
         btn.disabled = false; btn.textContent = '⚡ 云端 Gemini 补充点评';
       })
       .runCloudGeminiReview(st.selectedId, 'both');
@@ -1551,6 +3147,11 @@
       st.edition = 'strict';
       try { localStorage.setItem('pf550_gas_edition', 'strict'); } catch {}
       renderSession();
+      return;
+    }
+    if (st.view === 'strokes' && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
+      ev.preventDefault();
+      jumpStrokeByIdx(ev.key === 'ArrowLeft' ? -1 : 1);
       return;
     }
     const list = getFiltered();

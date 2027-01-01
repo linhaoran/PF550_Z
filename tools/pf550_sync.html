@@ -1020,11 +1020,30 @@
     return `${dateObj.getFullYear()}${p(dateObj.getMonth() + 1)}${p(dateObj.getDate())}_${p(dateObj.getHours())}${p(dateObj.getMinutes())}${p(dateObj.getSeconds())}`;
   }
 
+  function normalizeBoardEpoch(ts, tzQhr, refSec = Math.floor(Date.now() / 1000)) {
+    if (!ts || ts < EPOCH_MIN) return { ts: 0, corrected: false };
+    const offSec = (tzQhr != null && tzQhr !== -128 && tzQhr !== -127)
+      ? (tzQhr * 900)
+      : (-new Date().getTimezoneOffset() * 60);
+    if (offSec > 0 && ts > refSec + 300 && (ts - offSec) <= refSec + 300 && (ts - offSec) >= EPOCH_MIN) {
+      return { ts: ts - offSec, corrected: true };
+    }
+    return { ts, corrected: false };
+  }
+
   function formatEpochShort(ts) {
     if (!ts || ts < EPOCH_MIN) return '';
     const d = new Date(ts * 1000);
     const p = n => String(n).padStart(2, '0');
     return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  function formatEpochRange(ts, durS) {
+    const startStr = formatEpochShort(ts);
+    if (!startStr || !durS || durS <= 0) return startStr;
+    const endD = new Date((ts + Number(durS)) * 1000);
+    const p = n => String(n).padStart(2, '0');
+    return `${startStr}–${p(endD.getHours())}:${p(endD.getMinutes())}`;
   }
 
   function epochToIsoWithTz(ts, tzQhr) {
@@ -1444,7 +1463,8 @@
       else if (rec && rec.downloadedAt) { stBadge = '<span class="pill ok">已下载</span>'; isNew = hasDriveCfg(); }
       else if (rec && rec.pulledAt) { stBadge = '<span class="pill warn">已拉待存</span>'; }
 
-      const timeStr = formatEpochShort(s.ts);
+      const normTs = normalizeBoardEpoch(s.ts, s.tz).ts;
+      const timeStr = formatEpochShort(normTs);
       const timeBootCell = timeStr ? `<b>${timeStr}</b> <span class="muted">B${s.boot}</span>` : `B${s.boot}`;
       const fStr = faultNamesShort(s.fmask || 0);
       const pgFaultCell = fStr !== 'OK'
@@ -1897,12 +1917,16 @@
     setPullProgress(true, `Session #${sid} 拉取完成 (CRC32 OK)`, 100, `${totalRecs} 条 · ${dt}s`);
     setTimeout(() => { if (state.activePullSid === sid) { setPullProgress(false); state.activePullSid = null; } }, 1200);
 
-    const startedIso = epochToIsoWithTz(hdr.start_time, hdr.tz_qhr);
-    const isUnchecked = (hdr.start_time >= EPOCH_MIN && hdr.tz_qhr === -127);
-    const clockStatus = isUnchecked ? 'unchecked' : (hdr.start_time >= EPOCH_MIN ? 'trusted' : 'unsynced');
-    const fileStamp = (hdr.start_time >= EPOCH_MIN)
-      ? (tsStamp(new Date(hdr.start_time * 1000)) + (isUnchecked ? '_unchecked' : ''))
+    const norm = normalizeBoardEpoch(hdr.start_time, hdr.tz_qhr);
+    const startedIso = epochToIsoWithTz(norm.ts, hdr.tz_qhr);
+    const isUnchecked = (norm.ts >= EPOCH_MIN && hdr.tz_qhr === -127);
+    const clockStatus = isUnchecked ? 'unchecked' : (norm.ts >= EPOCH_MIN ? 'trusted' : 'unsynced');
+    const fileStamp = (norm.ts >= EPOCH_MIN)
+      ? (tsStamp(new Date(norm.ts * 1000)) + (isUnchecked ? '_unchecked' : ''))
       : 'notime';
+    if (norm.corrected) {
+      logBle(`[TIME] 检测到旧版 +UTC 偏移，已自动纠偏为 ${formatEpochShort(norm.ts)}`);
+    }
     const sKey = sessionKey(state.hwId, { boot: hdr.boot_seq, id: sid, m: hdr.meters, strokes: totalRecs });
 
     if (isCoach !== 1) {
@@ -1972,7 +1996,7 @@
         session_id: hdr.session_id, boot_seq: hdr.boot_seq, version: hdr.version, end_reason: hdr.end_reason,
         hw_id: state.hwId || undefined,
         started_at: startedIso || undefined,
-        start_epoch_s: hdr.start_time >= EPOCH_MIN ? hdr.start_time : 0,
+        start_epoch_s: norm.ts >= EPOCH_MIN ? norm.ts : 0,
         clock_status: clockStatus,
         tz_qhr: hdr.tz_qhr,
         meters: hdr.meters, duration_s: hdr.duration_s, strokes_total: hdr.strokes_total,
@@ -1999,7 +2023,7 @@
     renderSessionTable();
     updatePendingUploadBadge();
 
-    const startBadge = formatEpochShort(hdr.start_time);
+    const startBadge = formatEpochRange(norm.ts, hdr.duration_s);
     $('pulledTitle').textContent = `✅ Session #${sid}（${startBadge ? startBadge + ' · ' : ''}B${hdr.boot_seq} · ${hdr.meters}m · ${totalRecs} 桨 · ${dt}s）`;
     const faults = decodeFaultMask(hdr.fault_mask);
     $('pulledHealthBadge').textContent = faults.length === 0 ? 'CRC32 OK · 固件优' : `CRC32 OK · ${faults.length} 项告警`;

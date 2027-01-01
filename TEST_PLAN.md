@@ -2,7 +2,7 @@
 
 > **适用固件**：`build/zephyr/zephyr.uf2`（V3.4.2+，单固件同时支持真机透传与串口 `pf sim` 桌面模拟，含 `DEBUG` / `COACH v2` 双日志 Profile）  
 > **硬件平台**：`nice!nano v2`（nRF52840 / Adafruit Bootloader 0.11.0 + S340 6.1.1 / 启动基址 `0x00031000`）  
-> **核心功能**：物理表头接入（小米 15 同款 `30ms / lat=5 / 2M PHY / +8dBm / MTU=200 / DLE=204B`）→ 三路独立 BLE（船道 `PF-R550-0200012` / ErgData `PM5 430550012 Row` / MyWhoosh `PF550-FTMS-Row`）+ ANT+ FE-C (`55000`) + 四路同步启停（FTMS 方案 B 从属）+ 15 分钟真断链休眠（`WAIT_OFF`）+ PWM 柔光 11 态蓝灯 + USB Shell (`pf550>`)。
+> **核心功能**：物理表头接入（`21.25ms` 素数间隔 / `lat=0` / `to=4000ms` / `2M PHY` / `+8dBm` / `MTU=200` / `DLE=204B`）→ 三路独立 BLE（船道 `PF-R550-0200012` / ErgData `PM5 430550012 Row` / MyWhoosh `PF550-FTMS-Row`）+ ANT+ FE-C (`55000`，完全独立不发 `FINISHED`) + 三路同步启停（FTMS 方案 B 从属）+ 15 分钟真断链休眠（`WAIT_OFF`）+ PWM 柔光 11 态蓝灯 + USB Shell (`pf550>`)。
 
 ---
 
@@ -13,7 +13,7 @@
    .\tools\dev.ps1 verify
    .\tools\dev.ps1 test-unit
    ```
-   - **通过标准**：`verify` 返回 `[OK]`，`test-unit` 32/32 全绿。
+   - **通过标准**：`verify` 返回 `[OK]`，`test-unit` **60/60** 全绿。
 
 2. **一键刷机并自动接管串口日志**：
    ```powershell
@@ -92,7 +92,7 @@
      ```text
      pf sim stop
      ```
-   - **通过标准**：串口打印 `GLOBAL 4-WAY SYNC STOP (origin=SHELL)`，PM5 推完训汇总回 Ready（主循环无卡顿）、FTMS 推 `2ADA=02 01` + Idle、ANT+ 进入 `FINISHED` 3 秒。
+   - **通过标准**：串口打印 `GLOBAL 4-WAY SYNC STOP (origin=SHELL)`，PM5 推完训汇总回 Ready（主循环无卡顿）、FTMS 推 `2ADA=02 01` + Idle、**ANT+ 保持独立不发 `FINISHED`**。
 
 5. **关闭模拟，准备上真机**：
    ```text
@@ -141,9 +141,9 @@
 
 | 用例编号 | 触发动作 | 预期表头行为 | 预期船道行为 | 预期 ErgData 行为 | 预期 MyWhoosh (FTMS) 行为 | 预期佳明 ANT+ 行为 |
 | --- | --- | --- | --- | --- | --- | --- |
-| **SYNC-1** | **物理表头**按停止/清零 | 停止训练 | 收到 `FEC2 25 0B 02` 同步结束 | 自动弹出完训汇总并回 Ready | 收到 `2ADA=Stopped` 回 Idle | 进入 `FINISHED` 3s 后回 `READY` |
-| **SYNC-2** | **船道 App** 点结束 | 收到 `FEC1 25 0B 02` 同步停机 | 本地结束 | 同步完训汇总回 Ready | 同步 Stopped 回 Idle | 同步 `FINISHED` 3s 后回 `READY` |
-| **SYNC-3** | **ErgData** 点结束训练 | 收到 `FEC1 25 0B 02` 同步停机 | 收到 `FEC2 25 0B 02` 同步结束 | 保存本次训练回 Ready | 同步 Stopped 回 Idle | 同步 `FINISHED` 3s 后回 `READY` |
+| **SYNC-1** | **物理表头**按停止/清零 | 停止训练 | 收到 `FEC2 25 0B 02` 同步结束 | 自动弹出完训汇总并回 Ready | 收到 `2ADA=Stopped` 回 Idle | **独立保持 `IN_USE`（不发 `FINISHED`）** |
+| **SYNC-2** | **船道 App** 点结束 | 收到 `FEC1 25 0B 02` 同步停机 | 本地结束 | 同步完训汇总回 Ready | 同步 Stopped 回 Idle | **独立保持 `IN_USE`（不发 `FINISHED`）** |
+| **SYNC-3** | **ErgData** 点结束训练 | 收到 `FEC1 25 0B 02` 同步停机 | 收到 `FEC2 25 0B 02` 同步结束 | 保存本次训练回 Ready | 同步 Stopped 回 Idle | **独立保持 `IN_USE`（不发 `FINISHED`）** |
 | **SYNC-4** | **ErgData** 刚连上 < 3 秒（未划行） | **不受影响** | **不受影响** | 保持 Ready | **不受影响** | **不受影响** |
 | **SYNC-5** | **MyWhoosh** 点暂停 / 重置 / 结束（方案 B） | **不受影响，照常划行** | **不受影响，照常计米** | **不受影响，照常计米** | 仅 MyWhoosh 本地停止/暂停 | **不受影响，照常广播** |
 | **SYNC-6** | 停机 4 秒后**直接重新拉桨** | 开始新训练 | 新训练计米 | 自动唤醒进入新训练 | 自动推 `2ADA=Started` 计米 | 自动切回 `IN_USE` 计米 |
@@ -161,7 +161,7 @@
      - `Rower PHY updated: tx=2 rx=2 (1=1M 2=2M)`
      - `Rower DLE updated: tx=204B/... rx=204B/...`
      - `Rower active MTU=200`
-     - `Rower conn params: int=30.00ms lat=5 to=5000ms`
+     - `Rower conn params: int=21.25ms lat=0 to=4000ms` *(V3.2 素数间隔抗 MPSL 谐波锁相；取代 V3.0 旧值 `30.00ms/lat=5`)*
 2. **15 分钟真断链休眠 + `WAIT_OFF` 防通宵亮屏验收**：
    - 表头连上后在串口输入 `pf timeout 15`（临时缩短至 15 秒便于测试）；
    - 静止不拉桨满 15 秒后，观察：
@@ -205,9 +205,10 @@
 ### 4.4 Google Drive 私人在线教练面板验收
 1. 确认 GAS 后端与前端已通过 `.\tools\dev.ps1 gas -GasAction deploy -GasTarget coach`（或粘贴 `Code.gs` + `CoachUI.html`）更新部署；
 2. **通过标准**：
-   - 顶部「全项训练记录库」显示短日期 + `HH:mm`（如 `今天 11:45`、`昨天 05:38`、`12-26 07:53`）；
-   - 「Drive 待分析原始日志」基于 `raw_logs_meta.json` 增量缓存单行显示 `短日期 时:分 · 🚣 距离 · 时长 · 功率(配速) · 心率`（悬停展示完整文件名、桨数、RPE、备注及 `⚠时间未核验` 提示）；
-   - 通过 3 级键（`session_id` → 硬件主键 `Bxxx_Sxxx` → 源文件名/距离+桨数指纹）与上方训练记录库实时对齐状态，点击已匹配行可直达对应复盘报告；
-   - **`⚡ 云端`** 按钮一键完成云端定量提取 + 单次双版本 Gemini 点评（默认 `gemini-flash-latest`，503/429 快速降级 `gemini-flash-lite-latest`，Toast 展示模型名与精确耗时 `elapsed_ms`）；
-   - **`🤖 AGY`** 按钮将任务写入 Drive `agy_queue.json`（`status: "pending"`）并复制复盘指令到剪贴板，本地 AGY 消费后标记 `"done"`。
+   - 顶部「全项训练记录库」及详情页日期胶囊统一**按浏览器本地时区**显示 `今天/昨天/前天/MM-DD HH:mm`（划船报告不再把相对时长区间 `00:00:00 – ...` 误显示为 `00:00`）；
+   - 「Drive 待分析原始日志」基于 `raw_logs_meta.json` 增量缓存（`v: 3`，含 `+8h` 未来时钟防护与 `exportedAt` 兜底）单行显示 `短日期 时:分 · 🚣 距离 · 时长 · 功率(配速) · 心率`（悬停展示完整文件名、训练/上传时间、桨数、RPE、备注及 `⚠时间未核验` 提示）；
+   - 「🏃 活动记录 (F255 / Intervals)」复用 `wellness_context.json -> recent_activities`（默认剔除划船，可勾选「含划船」/「仅未复盘」），展示最近 10 条活动，悬停展示运动时长、运动距离、平均功率、心率（均/最高）、负荷与热量；
+   - 通过 3 级键（`session_id` → 硬件主键 `Bxxx_Sxxx` → 源文件名/距离+桨数指纹）或活动 `activity_id` 与上方训练记录库实时对齐状态，状态与按钮全部图标化（`🟡`/`⏳`/`✅`/`📊`；`⚡`/`🤖`），点击已匹配行可直达对应复盘报告；
+   - **`⚡`** 按钮一键完成云端定量提取（活动生成带 `摘要` 徽章的汇总级报告）+ 单次双版本 Gemini 点评（默认 `gemini-flash-latest`，503/429 快速降级 `gemini-flash-lite-latest`，Toast 展示模型名与精确耗时 `elapsed_ms`）；
+   - **`🤖`** 按钮将任务写入 Drive `agy_queue.json`（`status: "pending"`，活动含 `kind: "activity"`）并复制对应项目复盘指令到剪贴板，本地 `agy_queue.py` 消费/对账后标记 `"done"`。
 

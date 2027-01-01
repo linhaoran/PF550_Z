@@ -78,8 +78,100 @@
     return SPORT_META[sp] ? sp : 'rowing';
   }
 
+  function parseIsoWithTz(s) {
+    const str = String(s || '').trim();
+    if (!str || !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(str)) return null;
+    const d = new Date(str);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  function fmtLocalYmd(d) {
+    if (!(d instanceof Date) || Number.isNaN(d.getTime())) return '';
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function fmtLocalHm(d) {
+    if (!(d instanceof Date) || Number.isNaN(d.getTime())) return '';
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  function resolveStudioReportTime(r) {
+    if (!r) return { ymd: '', hm: '', tooltip: '' };
+    if (getSport(r) === 'overall') {
+      return { ymd: String(r.date || '').slice(0, 10), hm: '', tooltip: `${r.date || ''} ${r.time_range || ''}`.trim() };
+    }
+    const startDt = parseIsoWithTz(r.started_at);
+    if (startDt) {
+      const ymd = fmtLocalYmd(startDt);
+      const hm = fmtLocalHm(startDt);
+      return { ymd, hm, tooltip: `${ymd} ${hm}${r.time_range ? ' · ' + r.time_range : ''}`.trim() };
+    }
+    let ymd = String(r.date || '').slice(0, 10);
+    let hm = '';
+    const tr = String(r.time_range || '').trim();
+    if (tr && !/[–~]/.test(tr) && !/\d{2}:\d{2}(?::\d{2})?\s*-\s*\d{2}:\d{2}/.test(tr)) {
+      const mWall = tr.match(/^(\d{2}:\d{2})(?::\d{2})?(?:\s|\(|$)/);
+      if (mWall) hm = mWall[1];
+    }
+    if (!hm) {
+      const srcJson = (r.source_files && r.source_files.json) || '';
+      const mFn = String(srcJson).match(/_(\d{8})_(\d{2})(\d{2})\d{2}\.json/i);
+      if (mFn) hm = `${mFn[2]}:${mFn[3]}`;
+    }
+    if (!hm) {
+      const expDt = parseIsoWithTz(r.exported_at);
+      if (expDt) {
+        hm = fmtLocalHm(expDt);
+        if (!ymd) ymd = fmtLocalYmd(expDt);
+      } else {
+        const mExp = String(r.exported_at || '').match(/T(\d{2}):(\d{2})/);
+        if (mExp) hm = `${mExp[1]}:${mExp[2]}`;
+      }
+    }
+    return { ymd, hm, tooltip: `${ymd || r.date || ''} ${hm || ''}${r.time_range ? ' · ' + r.time_range : ''}`.trim() };
+  }
+
+  function parseLocalYmdHmMs(ymd, hm) {
+    const mDate = String(ymd || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!mDate) return 0;
+    const mHm = String(hm || '').trim().match(/^(\d{2}):(\d{2})(?::(\d{2}))?/);
+    const d = new Date(
+      Number(mDate[1]),
+      Number(mDate[2]) - 1,
+      Number(mDate[3]),
+      mHm ? Number(mHm[1]) : 0,
+      mHm ? Number(mHm[2]) : 0,
+      mHm && mHm[3] ? Number(mHm[3]) : 0
+    );
+    return Number.isNaN(d.getTime()) ? 0 : d.getTime();
+  }
+
+  function getReportSortMs(r) {
+    if (!r) return 0;
+    const ymd = String(r.date || '').slice(0, 10);
+    if (getSport(r) === 'overall') {
+      const tEnd = parseLocalYmdHmMs(ymd, '23:59:59');
+      if (tEnd) return tEnd;
+      const expDt = parseIsoWithTz(r.exported_at);
+      return expDt ? expDt.getTime() : 0;
+    }
+    const startDt = parseIsoWithTz(r.started_at);
+    if (startDt) return startDt.getTime();
+    const tr = String(r.time_range || '').trim();
+    if (ymd && tr && !/[–~]/.test(tr) && !/\d{2}:\d{2}(?::\d{2})?\s*-\s*\d{2}:\d{2}/.test(tr)) {
+      const mWall = tr.match(/^(\d{2}:\d{2}(?::\d{2})?)(?:\s|\(|$)/);
+      if (mWall) {
+        const tWall = parseLocalYmdHmMs(ymd, mWall[1]);
+        if (tWall) return tWall;
+      }
+    }
+    const expDt = parseIsoWithTz(r.exported_at);
+    if (expDt) return expDt.getTime();
+    return parseLocalYmdHmMs(ymd, '00:00');
+  }
+
   function getFilteredReports() {
-    let list = coach.sportFilter === 'all' ? S.reports : S.reports.filter(r => getSport(r) === coach.sportFilter);
+    let list = coach.sportFilter === 'all' ? S.reports.slice() : S.reports.filter(r => getSport(r) === coach.sportFilter);
     if (coach.unreviewedOnly) {
       list = list.filter(r => {
         const res = resolveActiveCoach(r);
@@ -87,22 +179,25 @@
       });
     }
     const q = String(coach.searchQuery || '').trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(r => {
-      const ed = getReportEditions(r);
-      const hay = [
-        r.session_id,
-        r.date,
-        r.activity_name,
-        r.sport,
-        r.sport_label,
-        ed.standard && ed.standard.headline,
-        ed.standard && ed.standard.executive_summary,
-        ed.strict && ed.strict.headline,
-        ed.strict && ed.strict.executive_summary,
-      ].filter(Boolean).join(' ').toLowerCase();
-      return hay.includes(q);
-    });
+    if (q) {
+      list = list.filter(r => {
+        const ed = getReportEditions(r);
+        const hay = [
+          r.session_id,
+          r.date,
+          r.activity_name,
+          r.sport,
+          r.sport_label,
+          ed.standard && ed.standard.headline,
+          ed.standard && ed.standard.executive_summary,
+          ed.strict && ed.strict.headline,
+          ed.strict && ed.strict.executive_summary,
+        ].filter(Boolean).join(' ').toLowerCase();
+        return hay.includes(q);
+      });
+    }
+    list.sort((a, b) => (getReportSortMs(b) - getReportSortMs(a)) || String(b.session_id || '').localeCompare(String(a.session_id || '')));
+    return list;
   }
 
   function buildReportMarkdown(r) {
@@ -346,10 +441,12 @@
         ? (fw.gap_strokes > 0 ? `<span class="pill ok" style="padding:0 5px;font-size:10px;">插值${fw.gap_strokes}桨</span>` : `<span class="pill ok" style="padding:0 5px;font-size:10px;">0丢片</span>`)
         : (r.data_source ? `<span class="pill" style="padding:0 5px;font-size:10px;">${r.data_source}</span>` : '');
 
+      const dtInfo = resolveStudioReportTime(r);
+      const dateLbl = dtInfo.ymd ? `${dtInfo.ymd}${dtInfo.hm ? ' ' + dtInfo.hm : ''}` : (r.session_id || '');
       return `
-        <div class="sess-item ${active}" data-sid="${r.session_id}">
+        <div class="sess-item ${active}" data-sid="${r.session_id}" data-sport="${sp}"${sp === 'rowing' ? ' title="双击跳转到力曲线实验室查看逐桨数据"' : ''}>
           <div class="sess-top">
-            <span class="sess-date"><span class="sport-tag ${sm.tag}" style="margin-right:4px;">${sm.icon} ${sm.name}</span>${r.date || r.session_id}</span>
+            <span class="sess-date" title="${String(dtInfo.tooltip || '').replace(/"/g, '&quot;')}"><span class="sport-tag ${sm.tag}" style="margin-right:4px;">${sm.icon} ${sm.name}</span>${dateLbl}</span>
             <span class="sess-score" style="color:${getScoreColor(sc)}">${sc} 分</span>
           </div>
           <div class="sess-meta">${sidebarMetaHtml(r)}</div>
@@ -358,15 +455,37 @@
         </div>`;
     }).join('');
 
-    el.querySelectorAll('.sess-item').forEach(node => {
-      node.onclick = () => {
+    if (!el._delegatedClicks) {
+      el._delegatedClicks = true;
+      el.addEventListener('click', ev => {
+        const node = ev.target && ev.target.closest ? ev.target.closest('.sess-item') : null;
+        if (!node || !el.contains(node)) return;
         S.selectedReportId = node.dataset.sid;
         coach.view = 'session';
         $('btnViewSession').classList.add('active-tab');
         $('btnViewTrends').classList.remove('active-tab');
-        renderCoach();
-      };
-    });
+        el.querySelectorAll('.sess-item').forEach(n => n.classList.toggle('active', n === node));
+        $('trendsView').classList.add('hidden');
+        $('sessionView').classList.remove('hidden');
+        renderSession();
+      });
+      el.addEventListener('dblclick', ev => {
+        const node = ev.target && ev.target.closest ? ev.target.closest('.sess-item') : null;
+        if (!node || !el.contains(node) || node.dataset.sport !== 'rowing') return;
+        ev.preventDefault();
+        const sid = node.dataset.sid;
+        S.selectedReportId = sid;
+        el.querySelectorAll('.sess-item').forEach(n => n.classList.toggle('active', n === node));
+        const fullDs = S.datasets.find(d => d.reportId === sid && !d.id.startsWith('rep_'));
+        const featDs = S.datasets.find(d => d.id === `rep_${sid}`);
+        const ds = fullDs || featDs;
+        if (!ds) {
+          return S.showToast('未找到该场次对应的实验室曲线集，请先在「设备与日志采集」或「力曲线实验室」导入原始 JSON');
+        }
+        S.switchTab('lab', { datasetId: ds.id });
+        S.showToast(`已跳转到力曲线实验室查看 ${sid} 逐桨数据`);
+      });
+    }
   }
 
   function buildSportKpis(r, sp) {
@@ -441,7 +560,7 @@
       ['状态指数 TSB', fmtVal(m.tsb), (m.tsb ?? 0) < -15 ? '高疲劳警戒区' : ((m.tsb ?? 0) > 5 ? '体能充沛/恢复态' : '良性有氧构建区'), (m.tsb ?? 0) < -15 ? 'var(--coral)' : 'var(--amber)'],
       ['平均静息心率 RHR', fmtVal(m.avg_rhr, ' bpm'), `对比90天基线 ${m.rhr_vs_90d !== null && m.rhr_vs_90d !== undefined ? (m.rhr_vs_90d >= 0 ? '+' : '') + m.rhr_vs_90d : '—'}`, 'var(--coral)'],
       ['平均夜间 HRV', fmtVal(m.avg_hrv, ' ms'), `对比90天基线 ${m.hrv_vs_90d !== null && m.hrv_vs_90d !== undefined ? (m.hrv_vs_90d >= 0 ? '+' : '') + m.hrv_vs_90d : '—'}`, 'var(--emerald)'],
-      ['平均睡眠 / 深睡+REM', fmtVal(m.avg_sleep_h, ' h'), `深睡 ${fmtVal(m.avg_deep_h, 'h')} • REM ${fmtVal(m.avg_rem_h, 'h')}`, 'var(--violet)'],
+      ['平均睡眠 / 深睡+REM', fmtVal(m.avg_sleep_h, ' h'), `深睡 ${fmtVal(m.avg_deep_h, 'h')} • REM ${fmtVal(m.avg_rem_h, 'h')}${m.total_nap_h > 0 ? ` · 小睡 ${m.nap_days}天/${m.total_nap_h}h` : ''}`, 'var(--violet)'],
       ['Body Battery / 日均步数', fmtVal(m.avg_body_battery_high, ' 分'), `NEAT 日均 ${fmtVal(m.avg_steps, ' 步')}`, 'var(--amber)'],
     ];
   }
@@ -683,7 +802,8 @@
     $('heroEngine').className = 'pill ' + (resolved.key === 'strict' && resolved.hasStrict ? 'err' : 'info');
 
     if (sp === 'rowing') {
-      $('heroMeta').textContent = `${r.date} ${r.time_range || ''}  •  ${s.distance_m}m / ${s.stroke_count} 桨`;
+      const dtInfo = resolveStudioReportTime(r);
+      $('heroMeta').textContent = `${dtInfo.ymd || r.date}${dtInfo.hm ? ' ' + dtInfo.hm : ''}  •  ${s.distance_m}m / ${s.stroke_count} 桨`;
       if (fw.available) {
         $('heroFwPill').textContent = fw.disconnects === 0 && fw.drop_rx === 0
           ? `硬件健康: 优 (0断连, 丢片${fw.gap_strokes}桨/插值${fw.interp_points}点)`
@@ -701,7 +821,8 @@
       const distLbl = sp === 'swimming'
         ? `${s.distance_m || 0}m`
         : (sp === 'other' && !(s.distance_m > 100) ? (s.activity_subtype || '其他运动') : `${s.distance_km ?? ((s.distance_m || 0) / 1000).toFixed(2)}km`);
-      $('heroMeta').textContent = `${r.date} ${r.time_range || ''}  •  ${distLbl} / ${s.duration_str || '—'}`;
+      const dtInfo = resolveStudioReportTime(r);
+      $('heroMeta').textContent = `${dtInfo.ymd || r.date}${dtInfo.hm ? ' ' + dtInfo.hm : ''}  •  ${distLbl} / ${s.duration_str || '—'}`;
       $('heroFwPill').textContent = `数据源: ${r.data_source || 'API'}`;
       $('heroFwPill').className = 'pill ok';
     }
@@ -1181,9 +1302,10 @@
         const scLabel = (resolved.hasStd && resolved.hasStrict)
           ? `${resolved.editions.standard?.scores?.overall ?? '—'} / <span style="color:var(--coral)">${resolved.editions.strict?.scores?.overall ?? '—'}</span>`
           : `${sc}`;
+        const dtInfo = resolveStudioReportTime(r);
         return `
           <tr>
-            <td><b>${r.date}</b> <span class="muted">${(r.time_range || '').split('–')[0]}</span></td>
+            <td><b>${dtInfo.ymd || r.date}</b> <span class="muted">${dtInfo.hm}</span></td>
             <td>${s.distance_m}m</td><td>${s.duration_str}</td><td>${s.avg_pace_str}</td>
             <td style="color:var(--accent);font-weight:700;">${s.avg_watts}W</td>
             <td>${s.avg_spm}</td><td style="color:var(--coral);">${s.avg_hr || '—'}</td>
@@ -1530,7 +1652,7 @@ ${singleSchema.replace(`Gemini (${model})`, edMode === 'strict' ? `Gemini (${mod
     const rows = [
       ['session_id', 'date', 'sport', 'activity_name', 'distance_m', 'duration_str', 'avg_watts', 'avg_pace', 'avg_hr', 'watts_per_hr', 'score_standard', 'score_strict', 'headline'].join(','),
     ];
-    const ordered = list.slice().sort((a, b) => String(a.date || a.session_id || '').localeCompare(String(b.date || b.session_id || '')));
+    const ordered = list.slice().sort((a, b) => (getReportSortMs(a) - getReportSortMs(b)) || String(a.session_id || '').localeCompare(String(b.session_id || '')));
     for (const r of ordered) {
       const s = r.summary || {};
       const ed = getReportEditions(r);

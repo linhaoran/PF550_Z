@@ -171,6 +171,7 @@ function fetchIntervals_(cfg, oldest, newest) {
           source: 'intervals.icu',
           date: day,
           start_local: String(a.start_date_local || ''),
+          start_utc: String(a.start_date || ''),
           type: String(a.type || 'Unknown'),
           name: String(a.name || ''),
           moving_min: round_(mSec / 60, 1),
@@ -300,10 +301,12 @@ function fetchGarminPersonal_(cfg, days, oldest, newest, tz) {
         const deepS = num_(dto.deepSleepSeconds);
         const lightS = num_(dto.lightSleepSeconds);
         const remS = num_(dto.remSleepSeconds);
+        const napS = num_(dto.napTimeSeconds) !== null ? num_(dto.napTimeSeconds) : (sl ? num_(sl.napTimeSeconds) : null);
         if (totS && totS > 0) daily[dStr].sleep_h = round_(totS / 3600, 2);
         if (deepS !== null) daily[dStr].sleep_deep_h = round_(deepS / 3600, 2);
         if (lightS !== null) daily[dStr].sleep_light_h = round_(lightS / 3600, 2);
         if (remS !== null) daily[dStr].sleep_rem_h = round_(remS / 3600, 2);
+        if (napS !== null && napS > 0) daily[dStr].nap_h = round_(napS / 3600, 2);
         if (dto.sleepScores && dto.sleepScores.overall && num_(dto.sleepScores.overall.value) !== null) {
           daily[dStr].sleep_score = num_(dto.sleepScores.overall.value);
         }
@@ -325,6 +328,7 @@ function fetchGarminPersonal_(cfg, days, oldest, newest, tz) {
           source: 'garmin_personal_api',
           date: day,
           start_local: String(a.startTimeLocal || ''),
+          start_utc: a.startTimeGMT ? String(a.startTimeGMT).replace(' ', 'T').replace(/Z?$/, 'Z') : '',
           type: String(tkey),
           name: String(a.activityName || ''),
           moving_min: round_((num_(a.movingDuration) || num_(a.duration) || 0) / 60, 1),
@@ -350,7 +354,7 @@ function fetchGarminPersonal_(cfg, days, oldest, newest, tz) {
 // ============================================================================
 const GARMIN_RICH_KEYS = {
   body_battery_high: 1, body_battery_low: 1, body_battery_charged: 1, body_battery_drained: 1,
-  body_battery_latest: 1, sleep_deep_h: 1, sleep_light_h: 1, sleep_rem_h: 1, stress_avg: 1,
+  body_battery_latest: 1, sleep_deep_h: 1, sleep_light_h: 1, sleep_rem_h: 1, nap_h: 1, stress_avg: 1,
   hrv_weekly_avg: 1, hrv_status: 1, hrv_balanced_range: 1, training_readiness: 1,
   training_readiness_level: 1, active_kcal: 1, total_kcal: 1, intensity_min: 1,
 };
@@ -369,6 +373,43 @@ function mergeDailyRow_(baseRow, incoming, preferGarminRich) {
   return row;
 }
 
+function parseActUtcMs_(a) {
+  if (!a || typeof a !== 'object') return NaN;
+  const u = String(a.start_utc || '').trim();
+  if (u && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(u)) {
+    const ms = Date.parse(u);
+    if (isFinite(ms)) return ms;
+  }
+  return NaN;
+}
+
+function parseActLocalMs_(a) {
+  if (!a || typeof a !== 'object') return NaN;
+  const loc = String(a.start_local || '').trim().replace(' ', 'T');
+  const m = loc.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  if (m) {
+    return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
+  }
+  return NaN;
+}
+
+function isDuplicateActivity_(a, b) {
+  if (!a || !b) return false;
+  if (String(a.date || '') !== String(b.date || '')) return false;
+  if (classifyActivitySport_(a.type) !== classifyActivitySport_(b.type)) return false;
+  const uA = parseActUtcMs_(a);
+  const uB = parseActUtcMs_(b);
+  if (isFinite(uA) && isFinite(uB)) {
+    return Math.abs(uA - uB) <= 5 * 60 * 1000;
+  }
+  const lA = parseActLocalMs_(a);
+  const lB = parseActLocalMs_(b);
+  if (isFinite(lA) && isFinite(lB)) {
+    return Math.abs(lA - lB) <= 5 * 60 * 1000;
+  }
+  return Math.abs(Number(a.moving_min || 0) - Number(b.moving_min || 0)) <= 2;
+}
+
 function mergeAndSummarize_(days, oldest, newest, tz, ivMeta, ivDaily, ivActs, gmMeta, gmDaily, gmActs) {
   const dateSet = {};
   Object.keys(ivDaily).forEach(function (d) { dateSet[d] = 1; });
@@ -383,14 +424,12 @@ function mergeAndSummarize_(days, oldest, newest, tz, ivMeta, ivDaily, ivActs, g
   });
 
   const mergedActs = ivActs.slice();
-  const seen = {};
-  ivActs.forEach(function (a) { seen[a.date + '|' + Math.round(a.moving_min || 0)] = 1; });
   gmActs.forEach(function (ga) {
-    const sig = ga.date + '|' + Math.round(ga.moving_min || 0);
-    if (!seen[sig]) {
-      mergedActs.push(ga);
-      seen[sig] = 1;
+    let dup = false;
+    for (let i = 0; i < mergedActs.length; i++) {
+      if (isDuplicateActivity_(mergedActs[i], ga)) { dup = true; break; }
     }
+    if (!dup) mergedActs.push(ga);
   });
   mergedActs.sort(function (a, b) {
     return String(b.start_local || b.date || '').localeCompare(String(a.start_local || a.date || ''));
@@ -424,6 +463,11 @@ function mergeAndSummarize_(days, oldest, newest, tz, ivMeta, ivDaily, ivActs, g
   const hrvDeltaPct = (latestHrv !== null && baseHrv) ? round_(((latestHrv - baseHrv) / baseHrv) * 100, 1) : null;
 
   const latestSleepH = latestWith('sleep_h');
+  const latestNapH = mergedDaily.length ? (num_(mergedDaily[mergedDaily.length - 1].nap_h) || null) : null;
+  const latestSleepTotalH = latestSleepH !== null ? round_(latestSleepH + (latestNapH || 0), 2) : null;
+  const nap7Vals = last7.map(function (r) { return num_(r.nap_h); }).filter(function (v) { return v !== null && v > 0; });
+  const nap7Days = nap7Vals.length;
+  const nap7TotalH = round_(nap7Vals.reduce(function (acc, v) { return acc + v; }, 0), 2);
   const avgSleep7 = avg_(last7.map(function (r) { return r.sleep_h; }));
   const avgSteps7 = avg_(last7.map(function (r) { return r.steps; }));
   const ctl = latestWith('ctl'), atl = latestWith('atl'), tsb = latestWith('tsb');
@@ -433,13 +477,23 @@ function mergeAndSummarize_(days, oldest, newest, tz, ivMeta, ivDaily, ivActs, g
   if (tsb !== null && tsb <= -15) alerts.push('短期疲劳偏高 (Form/TSB=' + tsb + ' <= -15)');
   if (rhrDelta !== null && rhrDelta >= 5) alerts.push('静息心率高于 14 天基线 +' + rhrDelta + ' bpm');
   if (hrvDeltaPct !== null && hrvDeltaPct <= -15) alerts.push('夜间 HRV 较基线下滑 ' + hrvDeltaPct + '%');
-  if (latestSleepH !== null && latestSleepH < 6.5) alerts.push('最近一晚睡眠不足 6.5h (' + latestSleepH + 'h)');
+  if (latestSleepH !== null && latestSleepH < 6.5) {
+    if (latestNapH !== null && latestNapH > 0) {
+      if (latestSleepH + latestNapH < 7.0) {
+        alerts.push('最近一晚睡眠不足 6.5h (' + latestSleepH + 'h，白天小睡 +' + latestNapH + 'h 合计 ' + round_(latestSleepH + latestNapH, 2) + 'h)');
+      } else {
+        alerts.push('最近一晚主睡眠不足 6.5h (' + latestSleepH + 'h，白天已小睡补觉 +' + latestNapH + 'h)');
+      }
+    } else {
+      alerts.push('最近一晚睡眠不足 6.5h (' + latestSleepH + 'h)');
+    }
+  }
   if (bbHigh !== null && bbHigh < 60) alerts.push('Body Battery 最高充电仅 ' + bbHigh + ' (<60)');
   if (avgSteps7 !== null && avgSteps7 < 6000) alerts.push('近 7 天日均步数仅 ' + Math.round(avgSteps7) + ' 步（减脂期 NEAT 偏低）');
 
   return {
     schema_version: '1.0',
-    synced_at: Utilities.formatDate(new Date(), tz, "yyyy-MM-dd'T'HH:mm:ss"),
+    synced_at: new Date().toISOString(),
     synced_by: 'google_apps_script',
     range: { oldest: oldest, newest: newest, days: days },
     sources: { intervals: ivMeta, garmin: gmMeta },
@@ -459,6 +513,10 @@ function mergeAndSummarize_(days, oldest, newest, tz, ivMeta, ivDaily, ivActs, g
       hrv_delta_pct: hrvDeltaPct,
       latest_hrv_status: latestWith('hrv_status'),
       latest_sleep_h: latestSleepH,
+      latest_nap_h: latestNapH,
+      latest_sleep_total_h: latestSleepTotalH,
+      nap_7d_days: nap7Days,
+      nap_7d_total_h: nap7TotalH,
       avg_sleep_7d_h: avgSleep7,
       latest_sleep_score: latestWith('sleep_score'),
       latest_deep_h: latestWith('sleep_deep_h'),
@@ -615,7 +673,7 @@ function buildBaseline_(dailyList, activities, sources, now, tz) {
 
   return {
     schema_version: '1.0',
-    generated_at: Utilities.formatDate(now, tz, "yyyy-MM-dd'T'HH:mm:ss"),
+    generated_at: now.toISOString(),
     span: {
       first_date: dailyList.length ? dailyList[0].date : fmtDate_(now, tz),
       last_date: dailyList.length ? dailyList[dailyList.length - 1].date : fmtDate_(now, tz),
@@ -756,6 +814,69 @@ function readJsonFileIfPresent_(folder, fileName) {
 }
 
 /**
+ * Compute epoch ms for sorting a coach report strictly by real workout start time.
+ */
+function reportSortEpochMs_(r, tz) {
+  if (!r || typeof r !== 'object') return 0;
+  const tzOffset = Utilities.formatDate(new Date(), tz || DEFAULT_TZ, 'XXX') || '+08:00';
+  const sa = String(r.started_at || '').trim();
+  if (sa && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(sa)) {
+    const t = Date.parse(sa);
+    if (!isNaN(t)) return t;
+  }
+  const ymd = String(r.date || '').trim().slice(0, 10);
+  const sid = String(r.session_id || '');
+  const isOverall = String(r.sport || '').toLowerCase() === 'overall' || /_ALL_/i.test(sid);
+  if (isOverall && /^\d{4}-\d{2}-\d{2}$/.test(ymd)) {
+    const tEnd = Date.parse(ymd + 'T23:59:59' + tzOffset);
+    if (!isNaN(tEnd)) return tEnd;
+    const tExp = Date.parse(String(r.exported_at || ''));
+    if (!isNaN(tExp)) return tExp;
+  }
+  const tr = String(r.time_range || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(ymd) && tr && !/[–~]/.test(tr) && !/\d{2}:\d{2}(?::\d{2})?\s*-\s*\d{2}:\d{2}/.test(tr)) {
+    const mWall = tr.match(/^(\d{2}:\d{2})(?::(\d{2}))?(?:\s|\(|$)/);
+    if (mWall) {
+      const tWall = Date.parse(ymd + 'T' + mWall[1] + ':' + (mWall[2] || '00') + tzOffset);
+      if (!isNaN(tWall)) return tWall;
+    }
+  }
+  const tExp = Date.parse(String(r.exported_at || ''));
+  if (!isNaN(tExp)) return tExp;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(ymd)) {
+    const tDate = Date.parse(ymd + 'T00:00:00Z');
+    if (!isNaN(tDate)) return tDate;
+  }
+  return 0;
+}
+
+/**
+ * Compute epoch ms for sorting a raw Drive log strictly by real workout start time.
+ */
+function rawLogSortEpochMs_(item, tz) {
+  if (!item || typeof item !== 'object') return 0;
+  const tzOffset = Utilities.formatDate(new Date(), tz || DEFAULT_TZ, 'XXX') || '+08:00';
+  const iso = String(item.started_at_iso || '').trim();
+  if (iso) {
+    const t = Date.parse(iso);
+    if (!isNaN(t)) return t;
+  }
+  const sa = String(item.started_at || '').trim();
+  const mSa = sa.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2}))?/);
+  if (mSa) {
+    const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(sa);
+    const t = Date.parse(hasTz ? sa : (mSa[1] + 'T' + mSa[2] + ':' + (mSa[3] || '00') + tzOffset));
+    if (!isNaN(t)) return t;
+  }
+  const upd = String(item.updated_at_iso || '').trim();
+  if (upd) {
+    const t = Date.parse(upd);
+    if (!isNaN(t)) return t;
+  }
+  return 0;
+}
+
+/**
  * Frontend RPC: load all private coach reports + wellness readiness + recent raw logs from Google Drive.
  * Fast path: reads compact `reports_bundle.json` in 1 Drive RPC and only fetches individual `report_*.json`
  * files that are newer than or missing from the bundle.
@@ -833,12 +954,14 @@ function getCoachBootstrap() {
   }
 
   reports.sort(function (a, b) {
-    return String(b.session_id || b.date || '').localeCompare(String(a.session_id || a.date || ''));
+    const diff = reportSortEpochMs_(b, tz) - reportSortEpochMs_(a, tz);
+    return diff || String(b.session_id || b.date || '').localeCompare(String(a.session_id || a.date || ''));
   });
   const totalReportsCount = reports.length;
   const trimmedReports = reports.slice(0, maxBootstrapReports);
 
   const rawLogs = [];
+  const agyQueueActivities = {};
   if (rootFolder) {
     const metaFileObj = readJsonFileIfPresent_(rootFolder, 'raw_logs_meta.json');
     const metaCache = (metaFileObj && metaFileObj.items && typeof metaFileObj.items === 'object') ? metaFileObj.items : {};
@@ -852,7 +975,11 @@ function getCoachBootstrap() {
         if (!qi || typeof qi !== 'object') return;
         const qs = String(qi.status || '');
         if (qi.filename) queueByFile[String(qi.filename)] = qs;
-        if (qi.session_id) queueBySid[String(qi.session_id)] = qs;
+        if (qi.session_id) {
+          queueBySid[String(qi.session_id)] = qs;
+          if (qi.kind === 'activity' || qi.kind === 'overall') agyQueueActivities[String(qi.session_id)] = qs;
+        }
+        if (qi.activity_id) agyQueueActivities[String(qi.activity_id)] = qs;
       });
     }
 
@@ -869,6 +996,7 @@ function getCoachBootstrap() {
         size_kb: Math.round(f.getSize() / 1024),
         mtime: f.getLastUpdated().getTime(),
         updated_at: Utilities.formatDate(f.getLastUpdated(), tz, 'yyyy-MM-dd HH:mm'),
+        updated_at_iso: f.getLastUpdated().toISOString(),
       });
     }
     rawCandidates.sort(function (a, b) {
@@ -885,16 +1013,16 @@ function getCoachBootstrap() {
       }
     });
 
-    rawCandidates.slice(0, 20).forEach(function (rc) {
+    rawCandidates.slice(0, 40).forEach(function (rc) {
       const cached = metaCache[rc.id];
       let meta = null;
-      if (cached && cached.mtime === rc.mtime && cached.summary) {
+      if (cached && cached.v === 4 && cached.mtime === rc.mtime && cached.summary) {
         meta = cached.summary;
       } else {
         try {
           const rawObj = JSON.parse(rc.file.getBlob().getDataAsString('UTF-8'));
           meta = summarizeRawLogObj_(rawObj, rc.name, rc.updated_at, tz);
-          metaCache[rc.id] = { mtime: rc.mtime, name: rc.name, summary: meta };
+          metaCache[rc.id] = { v: 4, mtime: rc.mtime, name: rc.name, summary: meta };
           metaDirty = true;
         } catch (e) {
           meta = summarizeRawLogObj_(null, rc.name, rc.updated_at, tz);
@@ -923,9 +1051,11 @@ function getCoachBootstrap() {
         name: rc.name,
         size_kb: rc.size_kb,
         updated_at: rc.updated_at,
+        updated_at_iso: rc.updated_at_iso,
         session_id: sid,
         matched_session_id: matchedSid,
         started_at: meta.started_at || rc.updated_at,
+        started_at_iso: meta.started_at_iso || '',
         started_date: meta.started_date || rc.updated_at.slice(0, 10),
         started_hm: meta.started_hm || rc.updated_at.slice(11, 16),
         clock_status: meta.clock_status || (/_unchecked\.json$/i.test(rc.name) ? 'unchecked' : (/_notime\.json$/i.test(rc.name) ? 'unsynced' : 'trusted')),
@@ -945,10 +1075,17 @@ function getCoachBootstrap() {
       });
     });
 
+    rawLogs.sort(function (a, b) {
+      const diff = rawLogSortEpochMs_(b, tz) - rawLogSortEpochMs_(a, tz);
+      if (diff) return diff;
+      const uDiff = (Date.parse(b.updated_at_iso || '') || 0) - (Date.parse(a.updated_at_iso || '') || 0);
+      return uDiff || String(b.name || '').localeCompare(String(a.name || ''));
+    });
+
     if (metaDirty) {
       try {
         upsertJsonFile_(rootFolder, 'raw_logs_meta.json', {
-          updated_at: Utilities.formatDate(new Date(), tz, "yyyy-MM-dd'T'HH:mm:ss"),
+          updated_at: new Date().toISOString(),
           items: metaCache,
         });
       } catch (e) {}
@@ -959,7 +1096,7 @@ function getCoachBootstrap() {
     ok: true,
     load_mode: loadMode,
     load_ms: Date.now() - t0,
-    loaded_at: Utilities.formatDate(new Date(), tz, "yyyy-MM-dd'T'HH:mm:ss"),
+    loaded_at: new Date().toISOString(),
     folders: dirs,
     has_gemini_key: Boolean((props.getProperty('GEMINI_API_KEY') || '').trim()),
     gemini_model: (props.getProperty('GEMINI_MODEL') || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL,
@@ -967,6 +1104,7 @@ function getCoachBootstrap() {
     reports_total: totalReportsCount,
     reports: trimmedReports,
     raw_logs: rawLogs.slice(0, 15),
+    agy_queue_activities: agyQueueActivities,
   };
 }
 
@@ -1013,6 +1151,75 @@ function uploadRowingLog(filename, contentText) {
     folder.createFile(safeName, body, MimeType.PLAIN_TEXT);
   }
   return { ok: true, folder: targetPath, filename: safeName, bytes: body.length, is_report: isReport };
+}
+
+/**
+ * Frontend RPC: fetch per-stroke raw/pm5 force curves from the archived raw JSON
+ * in Google Drive so the Private Coach UI can inspect every stroke interactively.
+ */
+function getRawRowingStrokes(rawFilename, sessionId) {
+  const dirs = getCoachFolders_();
+  const rootFolder = findFolderCached_(dirs.rootPath);
+  if (!rootFolder) {
+    return { ok: false, error: '未在 Drive 中找到划船机根目录：' + dirs.rootPath };
+  }
+
+  let file = null;
+  const safeName = String(rawFilename || '').trim();
+  if (safeName && safeName.indexOf('..') < 0 && /^pf550_[a-zA-Z0-9._-]+\.json$/i.test(safeName)) {
+    const it = rootFolder.getFilesByName(safeName);
+    if (it.hasNext()) file = it.next();
+  }
+
+  if (!file && sessionId) {
+    const bk = extractBoardKey_(String(sessionId));
+    if (bk) {
+      const targetUpper = bk.toUpperCase();
+      const itAll = rootFolder.getFiles();
+      while (itAll.hasNext()) {
+        const f = itAll.next();
+        const nm = f.getName();
+        if (!/^pf550_(ble|curves|board)_.*\.json$/i.test(nm)) continue;
+        if (nm.toUpperCase().indexOf(targetUpper) >= 0) {
+          file = f;
+          break;
+        }
+      }
+    }
+  }
+
+  if (!file) {
+    return { ok: false, error: '未在 Drive 中找到对应原始曲线文件' };
+  }
+
+  let obj = null;
+  try {
+    obj = JSON.parse(file.getBlob().getDataAsString('UTF-8'));
+  } catch (e) {
+    return { ok: false, error: '原始曲线 JSON 解析失败：' + (e.message || e) };
+  }
+
+  const strokes = Array.isArray(obj) ? obj : (obj && Array.isArray(obj.strokes) ? obj.strokes : []);
+  const curves = {};
+  for (let i = 0; i < strokes.length; i++) {
+    const s = strokes[i];
+    if (!s || typeof s !== 'object') continue;
+    const id = String(s.id != null ? s.id : (i + 1));
+    const raw = Array.isArray(s.rawPts) ? s.rawPts.map(function (v) { return Math.round(Number(v) || 0); }) : [];
+    const pm5 = (raw.length >= 2) ? [] : (Array.isArray(s.pm5Pts) ? s.pm5Pts.map(function (v) { return Math.round(Number(v) || 0); }) : []);
+    curves[id] = {
+      raw: raw,
+      pm5: pm5,
+      gap: Number(s.pm5Gap || 0),
+      interp: Number(s.pm5Interp || 0),
+    };
+  }
+  return {
+    ok: true,
+    filename: file.getName(),
+    count: strokes.length,
+    curves: curves,
+  };
 }
 
 function compactObj_(obj, keys) {
@@ -1171,6 +1378,9 @@ function auditOverallDaily_(timeSeries) {
   let lowestHrvDay = null;
   let lowestHrvVal = null;
   let shortSleepDays = 0;
+  let shortTotalSleepDays = 0;
+  let napDays = 0;
+  let totalNapH = 0;
   let minSleepDay = null;
   let minSleepVal = null;
 
@@ -1202,9 +1412,16 @@ function auditOverallDaily_(timeSeries) {
       }
     }
 
+    const napVal = num_(r.nap_h);
+    if (napVal !== null && napVal > 0) {
+      napDays++;
+      totalNapH += napVal;
+    }
+
     const sleepVal = num_(r.sleep_h);
     if (sleepVal !== null && sleepVal > 0) {
       if (sleepVal < 7.0) shortSleepDays++;
+      if ((sleepVal + (napVal || 0)) < 7.0) shortTotalSleepDays++;
       if (minSleepVal === null || sleepVal < minSleepVal) {
         minSleepVal = sleepVal;
         minSleepDay = { date: dateStr, sleep_h: round_(sleepVal, 2) };
@@ -1218,6 +1435,11 @@ function auditOverallDaily_(timeSeries) {
   if (peakLoadDay !== null) audit.peak_load_day = peakLoadDay;
   if (lowestHrvDay !== null) audit.lowest_hrv_day = lowestHrvDay;
   audit.short_sleep_days = shortSleepDays;
+  if (napDays > 0) {
+    audit.nap_days = napDays;
+    audit.total_nap_h = round_(totalNapH, 2);
+    audit.short_total_sleep_days = shortTotalSleepDays;
+  }
   if (minSleepDay !== null) audit.min_sleep_day = minSleepDay;
   return audit;
 }
@@ -1237,7 +1459,7 @@ function buildCloudAiBrief_(rep, wellnessCtx, wellnessBase, indexObj) {
   if (Array.isArray(rep.splits) && rep.splits.length) brief.splits = rep.splits.slice(0, 24);
 
   if (sport === 'overall' && Array.isArray(rep.time_series) && rep.time_series.length) {
-    const dtKeys = ['date', 'ctl', 'atl', 'tsb', 'hrv', 'rhr', 'sleep_h', 'bb_hi', 'load', 'sports'];
+    const dtKeys = ['date', 'ctl', 'atl', 'tsb', 'hrv', 'rhr', 'sleep_h', 'nap_h', 'bb_hi', 'load', 'sports'];
     brief.daily_trend = rep.time_series.slice(-31).filter(function (row) {
       return row && typeof row === 'object';
     }).map(function (row) {
@@ -1521,9 +1743,42 @@ function summarizeRawLogObj_(rawObj, fileName, fallbackUpdatedAt, tz) {
   const bs = (rawObj && rawObj.board_session && typeof rawObj.board_session === 'object') ? rawObj.board_session : {};
   const strokes = (rawObj && Array.isArray(rawObj.strokes)) ? rawObj.strokes : [];
 
-  const startEpoch = Number(bs.start_epoch_s || bs.started_at || 0);
+  let expMs = NaN;
+  const expStr = (rawObj && rawObj.exportedAt) ? String(rawObj.exportedAt).trim() : '';
+  if (expStr && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(expStr)) {
+    const parsedExp = Date.parse(expStr);
+    if (isFinite(parsedExp)) expMs = parsedExp;
+  }
+
+  let startedAtIso = '';
+  let startEpoch = Number(bs.start_epoch_s || bs.started_at || 0);
   if (isFinite(startEpoch) && startEpoch >= 1700000000) {
+    const refMs = isFinite(expMs) ? expMs : Date.now();
+    if (startEpoch * 1000 > refMs + 5 * 60 * 1000) {
+      const tzQhr = Number(bs.tz_qhr);
+      const offSec = (isFinite(tzQhr) && tzQhr !== -128 && tzQhr !== -127) ? (tzQhr * 900) : (8 * 3600);
+      if (offSec > 0 && (startEpoch - offSec) * 1000 <= refMs + 5 * 60 * 1000 && (startEpoch - offSec) >= 1700000000) {
+        startEpoch = startEpoch - offSec;
+      } else {
+        const diffMs = startEpoch * 1000 - refMs;
+        if (Math.abs(diffMs - 8 * 3600000) < 3 * 3600000) {
+          startEpoch = startEpoch - 8 * 3600;
+        } else {
+          startEpoch = Math.round(refMs / 1000);
+        }
+      }
+    }
     const dtObj = new Date(startEpoch * 1000);
+    startedAtIso = dtObj.toISOString();
+    startedDate = Utilities.formatDate(dtObj, tz || DEFAULT_TZ, 'yyyy-MM-dd');
+    startedHm = Utilities.formatDate(dtObj, tz || DEFAULT_TZ, 'HH:mm');
+    startedAt = startedDate + ' ' + startedHm;
+    datePart = Utilities.formatDate(dtObj, tz || DEFAULT_TZ, 'yyyyMMdd');
+  } else if (typeof bs.started_at === 'string' && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(bs.started_at.trim())) {
+    startedAtIso = bs.started_at.trim();
+  } else if (isFinite(expMs)) {
+    const dtObj = new Date(expMs);
+    startedAtIso = dtObj.toISOString();
     startedDate = Utilities.formatDate(dtObj, tz || DEFAULT_TZ, 'yyyy-MM-dd');
     startedHm = Utilities.formatDate(dtObj, tz || DEFAULT_TZ, 'HH:mm');
     startedAt = startedDate + ' ' + startedHm;
@@ -1577,6 +1832,7 @@ function summarizeRawLogObj_(rawObj, fileName, fallbackUpdatedAt, tz) {
     session_id: sessionId,
     clock_status: clockStatus,
     started_at: startedAt,
+    started_at_iso: startedAtIso,
     started_date: startedDate,
     started_hm: startedHm,
     distance_m: Math.round(distM),
@@ -1745,8 +2001,9 @@ function extractRowingReportInGas_(rawObj, fileName, fallbackUpdatedAt, tz) {
     sport_label: '划船 Rowing',
     session_id: sum.session_id,
     date: sum.started_date,
+    started_at: sum.started_at_iso || undefined,
     time_range: sum.started_hm ? (sum.started_hm + ' (+ ' + sum.duration_str + ')') : '',
-    exported_at: Utilities.formatDate(new Date(), tz || DEFAULT_TZ, "yyyy-MM-dd'T'HH:mm:ss"),
+    exported_at: new Date().toISOString(),
     source_files: { json: fileName, log: 'Cloud GAS Extract' },
     summary: {
       distance_m: sum.distance_m,
@@ -1834,41 +2091,213 @@ function analyzeRawLogInCloud(fileName) {
   return gemRes;
 }
 
+function classifyActivitySport_(type) {
+  const t = String(type || '').toLowerCase();
+  if (/cycl|bik|ride|virtualride/.test(t)) return 'cycling';
+  if (/run|trail|treadmill/.test(t)) return 'running';
+  if (/swim/.test(t)) return 'swimming';
+  if (/row/.test(t)) return 'rowing';
+  return 'other';
+}
+
+function makeActivitySessionId_(sport, dateStr, actId) {
+  const codeMap = { cycling: 'CYC', running: 'RUN', swimming: 'SWM', rowing: 'ROW', other: 'OTH' };
+  const code = codeMap[sport] || 'OTH';
+  const dCompact = String(dateStr || '').replace(/[^0-9]/g, '').slice(0, 8) || Utilities.formatDate(new Date(), DEFAULT_TZ, 'yyyyMMdd');
+  const cleanId = String(actId || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 14) || Utilities.formatDate(new Date(), DEFAULT_TZ, 'HHmmss');
+  return dCompact + '_' + code + '_' + cleanId;
+}
+
 /**
- * Frontend RPC: enqueue a raw log into Drive `agy_queue.json` for local AGY consumption.
+ * Frontend RPC: 1-tap cloud review for a Garmin F255 / Intervals.icu activity
+ * -> build report_*.json in Drive coach_reports/ + run Gemini dual-edition review.
  */
-function enqueueAgyReview(fileName, sessionId) {
+function analyzeActivityInCloud(act) {
+  if (!act || typeof act !== 'object') throw new Error('缺少活动记录数据');
+  const dirs = getCoachFolders_();
+  const reportsFolder = ensureFolderPath_(dirs.reportsPath);
+  const sport = classifyActivitySport_(act.type);
+  const sportLabels = {
+    cycling: '骑行 Cycling',
+    running: '跑步 Running',
+    swimming: '游泳 Swimming',
+    rowing: '划船 Rowing',
+    other: '其他 Other',
+  };
+  const actId = String(act.id || '').trim();
+  const dateStr = String(act.date || String(act.start_local || '').slice(0, 10)).slice(0, 10);
+  if (!dateStr) throw new Error('活动缺少日期字段');
+  const sessionId = makeActivitySessionId_(sport, dateStr, actId);
+  const startUtc = String(act.start_utc || '').trim();
+  const startedAt = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(startUtc) ? startUtc : '';
+  const timeRange = String(act.start_local || '').slice(11, 16) || '';
+  const distM = Math.round(num_(act.distance_m) || 0);
+  const distKm = round_(distM / 1000, 2);
+  const movingMin = num_(act.moving_min) || 0;
+  const durS = round_(movingMin * 60, 1);
+  const durStr = fmtDur_(durS);
+  const avgHr = num_(act.avg_hr);
+  const maxHr = num_(act.max_hr);
+  const avgW = num_(act.avg_watts);
+  const load = num_(act.load);
+  const calories = num_(act.calories);
+  const decPct = num_(act.decoupling_pct);
+  const actName = String(act.name || '').trim() || (sportLabels[sport].split(' ')[0] + ' ' + (distKm > 0 ? distKm + 'km' : durStr));
+  const avgSpeedKmh = (distM > 0 && durS > 0) ? round_((distM / 1000) / (durS / 3600), 1) : null;
+  const paceKmS = (distM > 0 && durS > 0) ? (durS / (distM / 1000)) : 0;
+  const pace100mS = (distM > 0 && durS > 0) ? (durS / (distM / 100)) : 0;
+  const ef = (avgW && avgHr && avgHr > 60) ? round_(avgW / avgHr, 2) : null;
+
+  let scoresBaseline = { overall: 78 };
+  if (sport === 'cycling') scoresBaseline = { overall: 78, power_discipline: 78, aerobic_efficiency: ef ? Math.min(95, Math.round(55 + ef * 25)) : 75, cadence_control: 78, pacing: 78 };
+  else if (sport === 'running') scoresBaseline = { overall: 78, pacing: 78, aerobic_efficiency: 78, cadence_form: 78, zone_discipline: 78 };
+  else if (sport === 'swimming') scoresBaseline = { overall: 78, efficiency: 78, pacing: 78, stroke_stability: 78, density: 78 };
+  else if (sport === 'rowing') scoresBaseline = { overall: 78, catch: 78, smoothness: 78, pacing: 78, efficiency: 78 };
+  else scoresBaseline = { overall: 78, zone_control: 78, duration_volume: Math.min(95, Math.round(60 + movingMin * 0.6)), hr_stability: 78, recovery_fit: 80 };
+
+  const rep = {
+    schema_version: '2.0',
+    sport: sport,
+    sport_label: sportLabels[sport] || sportLabels.other,
+    session_id: sessionId,
+    date: dateStr,
+    started_at: startedAt,
+    time_range: timeRange,
+    activity_name: actName,
+    data_source: String(act.source || 'wellness_activity'),
+    exported_at: new Date().toISOString(),
+    summary: {
+      activity_id: actId,
+      activity_subtype: sport === 'other' ? String(act.type || 'Other') : undefined,
+      distance_m: distM,
+      distance_km: distKm,
+      duration_sec: durS,
+      duration_str: durStr,
+      calories: calories !== null ? Math.round(calories) : null,
+      avg_watts: avgW,
+      avg_speed_kmh: avgSpeedKmh,
+      avg_pace_str: sport === 'swimming' ? fmtPace_(pace100mS) : (sport === 'running' ? fmtPace_(paceKmS) : (sport === 'rowing' && distM > 0 && durS > 0 ? fmtPace_(durS / (distM / 500)) : '—')),
+      avg_hr: avgHr,
+      max_hr: maxHr,
+      training_load: load !== null ? round_(load, 1) : null,
+    },
+    sport_metrics: {
+      ef: ef,
+      decoupling_pct: decPct,
+      intensity_pct: num_(act.intensity_pct),
+      tss: load !== null ? round_(load, 1) : null,
+      hr_zone_secs: Array.isArray(act.hr_zone_secs) ? act.hr_zone_secs : null,
+      data_granularity: 'activity_summary_only',
+    },
+    splits: [],
+    time_series: [],
+    scores_baseline: scoresBaseline,
+    ai_coach: null,
+    ai_coach_editions: {},
+  };
+
+  const repFileName = 'report_' + sessionId + '.json';
+  const exIt = reportsFolder.getFilesByName(repFileName);
+  if (exIt.hasNext()) {
+    try {
+      const existing = JSON.parse(exIt.next().getBlob().getDataAsString('UTF-8'));
+      if (existing && existing.ai_coach && !rep.ai_coach) rep.ai_coach = existing.ai_coach;
+      if (existing && existing.ai_coach_editions && typeof existing.ai_coach_editions === 'object') {
+        rep.ai_coach_editions = existing.ai_coach_editions;
+      }
+    } catch (e) {}
+  }
+  upsertJsonFile_(reportsFolder, repFileName, rep);
+
+  const gemRes = runCloudGeminiReview(rep.session_id, 'both');
+  gemRes.session_id = rep.session_id;
+  return gemRes;
+}
+
+/**
+ * Frontend RPC: enqueue a raw log or external activity into Drive `agy_queue.json` for local AGY consumption.
+ */
+function enqueueAgyReview(fileName, sessionId, extraMeta) {
   const dirs = getCoachFolders_();
   const rootFolder = ensureFolderPath_(dirs.rootPath);
-  const tz = Session.getScriptTimeZone() || DEFAULT_TZ;
+  const meta = (extraMeta && typeof extraMeta === 'object') ? extraMeta : null;
+  const isActivity = Boolean(meta && meta.kind === 'activity');
+  const isOverall = Boolean(meta && meta.kind === 'overall');
   const fname = String(fileName || '').trim();
-  if (!fname) throw new Error('缺少文件名');
+  const actId = isActivity ? String(meta.activity_id || '').trim() : '';
+  if (!isActivity && !isOverall && !fname) throw new Error('缺少文件名');
+  if (isActivity && !actId && !sessionId) throw new Error('缺少活动 ID');
+  if (isOverall && !sessionId) throw new Error('缺少综合复盘 session_id');
 
   const existing = readJsonFileIfPresent_(rootFolder, 'agy_queue.json') || { items: [] };
   const items = Array.isArray(existing.items) ? existing.items : [];
-  const nowStr = Utilities.formatDate(new Date(), tz, "yyyy-MM-dd'T'HH:mm:ss");
+  const nowStr = new Date().toISOString();
   let found = false;
   for (let i = 0; i < items.length; i++) {
-    if (items[i] && String(items[i].filename) === fname) {
-      items[i].status = 'pending';
-      items[i].queued_at = nowStr;
-      if (sessionId) items[i].session_id = String(sessionId);
+    const qi = items[i];
+    if (!qi) continue;
+    const match = isOverall
+      ? (qi.kind === 'overall' && String(qi.session_id || '') === String(sessionId || ''))
+      : isActivity
+        ? (qi.kind === 'activity' && String(qi.activity_id || '') === actId && actId)
+        : (String(qi.filename || '') === fname);
+    if (match) {
+      qi.status = 'pending';
+      qi.queued_at = nowStr;
+      if (sessionId) qi.session_id = String(sessionId);
+      if (isOverall) {
+        qi.days = Number(meta.days || qi.days || 14) || 14;
+        qi.date = String(meta.date || qi.date || '');
+        qi.name = String(meta.name || qi.name || '');
+      } else if (isActivity) {
+        qi.source = String(meta.source || qi.source || '');
+        qi.sport = String(meta.sport || qi.sport || '');
+        qi.date = String(meta.date || qi.date || '');
+        qi.name = String(meta.name || qi.name || '');
+      }
       found = true;
       break;
     }
   }
   if (!found) {
-    items.unshift({
-      filename: fname,
-      session_id: String(sessionId || ''),
-      queued_at: nowStr,
-      status: 'pending',
-    });
+    if (isOverall) {
+      items.unshift({
+        kind: 'overall',
+        filename: '',
+        session_id: String(sessionId || ''),
+        sport: 'overall',
+        days: Number(meta.days || 14) || 14,
+        date: String(meta.date || ''),
+        name: String(meta.name || ''),
+        queued_at: nowStr,
+        status: 'pending',
+      });
+    } else if (isActivity) {
+      items.unshift({
+        kind: 'activity',
+        activity_id: actId,
+        filename: '',
+        session_id: String(sessionId || ''),
+        source: String(meta.source || ''),
+        sport: String(meta.sport || ''),
+        date: String(meta.date || ''),
+        name: String(meta.name || ''),
+        queued_at: nowStr,
+        status: 'pending',
+      });
+    } else {
+      items.unshift({
+        filename: fname,
+        session_id: String(sessionId || ''),
+        queued_at: nowStr,
+        status: 'pending',
+      });
+    }
   }
   const out = { updated_at: nowStr, items: items.slice(0, 50) };
   upsertJsonFile_(rootFolder, 'agy_queue.json', out);
   const pendingCnt = out.items.filter(function (x) { return x && x.status === 'pending'; }).length;
-  return { ok: true, filename: fname, session_id: String(sessionId || ''), queue_count: pendingCnt };
+  return { ok: true, filename: fname, activity_id: actId, session_id: String(sessionId || ''), queue_count: pendingCnt };
 }
 
 /**
@@ -1930,13 +2359,21 @@ function runCloudGeminiReview(sessionId, editionMode) {
   const scoreTplStdStr = JSON.stringify(scoreTplStd);
   const scoreTplStrictStr = JSON.stringify(scoreTplStrict);
 
+  const isSummaryOnly = Boolean(rep.sport_metrics && rep.sport_metrics.data_granularity === 'activity_summary_only');
+  const evidenceRule4 = isSummaryOnly
+    ? '4. 【摘要级活动限制】当前报告仅含活动汇总指标（data_granularity=activity_summary_only），无分段 splits 与逐秒流数据：strengths / focus_areas / next_session_drills 每条 40~90 字，必须严格基于现有汇总指标（时长/距离/均功或速度/心率/负荷/热量）、recent_same_sport 历史横向对比及 wellness 基线分析，严禁臆测或编造不存在的分段、踏频、GCT、VI 或 SWOLF 数值。\n'
+    : '4. strengths / focus_areas / next_session_drills：每条 40~90 字，禁止空泛套话，必须引用 splits 具体分段与 strict_audit 精确证据（如划船引用具体桨号 #id、凹陷%、active_watts_cv_pct、peak_pos_p10_p50_p90、停桨或连坑区间；骑行引用 VI/Pw:Hr/空踩%；跑步引用 Pa:Hr/掉速%/步频/GCT；游泳引用 SWOLF/划次/游休密度）。\n';
+  const evidenceRule5 = isSummaryOnly
+    ? '5. pacing_analysis 与 biomechanics_analysis 各 60~110 字：坦诚说明缺乏逐秒/分段明细，围绕平均强度、负荷密度、与历史同项目对比及当前恢复状态给出客观判断，不得捏造分段演变。\n'
+    : '5. pacing_analysis 与 biomechanics_analysis 各 80~140 字，给出分段演变、效率洼地、发力曲线/姿势分布与恢复状态的因果诊断。\n';
+
   const depthRules =
     '【深度与证据硬性要求】\n' +
     '1. 100% 严格基于下方 pf550_ai_brief_v1 精简 JSON 分析，严禁编造或臆测不存在的数字。\n' +
     '2. scores 必须完整输出全部 5 个维度键名（' + scoreKeys.join(' / ') + '），且 strict 评分必须显著严于 standard、不得打客套高分。\n' +
     '3. executive_summary：120~200 字，串联核心实测指标、recent_same_sport 历史横向对比，以及 wellness（HRV/RHR 相对 baseline.d30&d90、睡眠时长/质量、Body Battery、近 7 天跨项训练负荷）。\n' +
-    '4. strengths / focus_areas / next_session_drills：每条 40~90 字，禁止空泛套话，必须引用 splits 具体分段与 strict_audit 精确证据（如划船引用具体桨号 #id、凹陷%、active_watts_cv_pct、peak_pos_p10_p50_p90、停桨或连坑区间；骑行引用 VI/Pw:Hr/空踩%；跑步引用 Pa:Hr/掉速%/步频/GCT；游泳引用 SWOLF/划次/游休密度）。\n' +
-    '5. pacing_analysis 与 biomechanics_analysis 各 80~140 字，给出分段演变、效率洼地、发力曲线/姿势分布与恢复状态的因果诊断。\n' +
+    evidenceRule4 +
+    evidenceRule5 +
     '6. strict.next_session_drills 必须包含具体可执行的「Zone 1-2 主动恢复/减脂替代方案」（明确时长/心率区间/踏频或方式）以及明确的「纯休息触发红线」（如 HRV/RHR 较基线变化或睡眠门槛）。\n' +
     '7. 划船机必填 firmware_assessment（40~80 字，引用帧数、丢包、断连及插值桨数/点数）；非划船机可省略或简述设备完整度。\n';
 
@@ -1963,7 +2400,7 @@ function runCloudGeminiReview(sessionId, editionMode) {
 
   const res = callGeminiWithRetry_(apiKey, candidateModels, prompt);
   const parsed = res.parsed || JSON.parse(stripJsonFence_(res.text));
-  const stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || DEFAULT_TZ, "yyyy-MM-dd'T'HH:mm:ss");
+  const stamp = new Date().toISOString();
 
   if (isBoth && (parsed.standard || parsed.strict)) {
     if (parsed.standard && typeof parsed.standard === 'object') {

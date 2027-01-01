@@ -88,7 +88,7 @@ def _merge_daily_row(base: Dict[str, Any], incoming: Dict[str, Any], prefer_garm
     row = dict(base)
     garmin_rich = {
         "body_battery_high", "body_battery_low", "body_battery_charged", "body_battery_drained",
-        "body_battery_latest", "sleep_deep_h", "sleep_light_h", "sleep_rem_h", "stress_avg",
+        "body_battery_latest", "sleep_deep_h", "sleep_light_h", "sleep_rem_h", "nap_h", "stress_avg",
         "hrv_weekly_avg", "hrv_status", "hrv_balanced_range", "training_readiness",
         "training_readiness_level", "active_kcal", "total_kcal", "intensity_min",
     }
@@ -623,7 +623,7 @@ def build_baseline_summary(
 
     return {
         "schema_version": "1.0",
-        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "span": {
             "first_date": first_d,
             "last_date": last_d,
@@ -755,7 +755,7 @@ def main() -> int:
         hist_path.write_text(
             json.dumps({
                 "schema_version": "1.0",
-                "updated_at": datetime.now().isoformat(timespec="seconds"),
+                "updated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
                 "sources": sources_meta,
                 "daily_wellness": daily_sorted,
                 "activities": acts_sorted,

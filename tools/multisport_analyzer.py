@@ -454,7 +454,7 @@ def _fit_ts_iso(fit_sec: Optional[int]) -> str:
         return ""
     try:
         dt = _FIT_EPOCH + timedelta(seconds=int(fit_sec))
-        return dt.astimezone().strftime("%Y-%m-%dT%H:%M:%S")
+        return dt.astimezone().isoformat(timespec="seconds")
     except Exception:
         return ""
 
@@ -879,6 +879,7 @@ def fetch_intervals_activity_bundle(secrets: Dict[str, Any], activity_id: str) -
         "name": str(detail.get("name") or ""),
         "date": date_str,
         "start_local": start_local,
+        "start_date": str(detail.get("start_date") or ""),
         "duration_sec": moving_s,
         "elapsed_sec": elapsed_s,
         "distance_m": dist_m,
@@ -945,6 +946,12 @@ def fetch_garmin_activity_bundle(secrets: Dict[str, Any], activity_id: str) -> D
     sport = classify_sport(tkey)
 
     start_local = str(sd.get("startTimeLocal") or detail.get("startTimeLocal") or "")
+    start_gmt_raw = str(sd.get("startTimeGMT") or detail.get("startTimeGMT") or "").strip()
+    start_date_gmt = ""
+    if start_gmt_raw:
+        m_gmt = re.match(r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})", start_gmt_raw)
+        if m_gmt:
+            start_date_gmt = f"{m_gmt.group(1)}T{m_gmt.group(2)}Z"
     date_str = start_local[:10] if len(start_local) >= 10 else date.today().isoformat()
     moving_s = _num(sd.get("movingDuration")) or _num(sd.get("duration")) or 0.0
     elapsed_s = _num(sd.get("elapsedDuration")) or _num(sd.get("duration")) or moving_s
@@ -1008,6 +1015,7 @@ def fetch_garmin_activity_bundle(secrets: Dict[str, Any], activity_id: str) -> D
         "name": str(detail.get("activityName") or ""),
         "date": date_str,
         "start_local": start_local,
+        "start_date": start_date_gmt,
         "duration_sec": moving_s,
         "elapsed_sec": elapsed_s,
         "distance_m": dist_m,
@@ -1079,6 +1087,22 @@ def enrich_intervals_with_garmin(
 # ============================================================================
 # Deterministic Sport-Specific Extractors
 # ============================================================================
+def _tz_aware_iso(val: Optional[str]) -> str:
+    s = str(val or "").strip()
+    if not s:
+        return ""
+    if re.search(r"(?:Z|[+-]\d{2}:?\d{2})$", s, re.IGNORECASE):
+        return s
+    m = re.match(r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)", s)
+    if m:
+        try:
+            dt = datetime.fromisoformat(f"{m.group(1)}T{m.group(2)}")
+            return dt.astimezone().isoformat(timespec="seconds")
+        except ValueError:
+            pass
+    return ""
+
+
 def _make_session_id(sport: str, date_str: str, act_id: str) -> str:
     d_compact = re.sub(r"[^0-9]", "", date_str)[:8] or datetime.now().strftime("%Y%m%d")
     tag = SPORT_PREFIX.get(sport, "SPT")
@@ -1292,10 +1316,11 @@ def extract_cycling_report(bundle: Dict[str, Any]) -> Dict[str, Any]:
         "sport_label": SPORT_LABELS["cycling"],
         "session_id": session_id,
         "date": bundle["date"],
+        "started_at": _tz_aware_iso(bundle.get("start_date") or bundle.get("start_local")),
         "time_range": (bundle.get("start_local") or "")[11:16] or "",
         "activity_name": bundle.get("name") or f"骑行 {round(dist_m / 1000.0, 1)}km",
         "data_source": bundle.get("source") or "api",
-        "exported_at": datetime.now().isoformat(timespec="seconds"),
+        "exported_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "summary": {
             "distance_m": int(round(dist_m)),
             "distance_km": round(dist_m / 1000.0, 2),
@@ -1498,10 +1523,11 @@ def extract_running_report(bundle: Dict[str, Any]) -> Dict[str, Any]:
         "sport_label": SPORT_LABELS["running"],
         "session_id": session_id,
         "date": bundle["date"],
+        "started_at": _tz_aware_iso(bundle.get("start_date") or bundle.get("start_local")),
         "time_range": (bundle.get("start_local") or "")[11:16] or "",
         "activity_name": bundle.get("name") or f"跑步 {round(dist_m / 1000.0, 2)}km",
         "data_source": bundle.get("source") or "api",
-        "exported_at": datetime.now().isoformat(timespec="seconds"),
+        "exported_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "summary": {
             "distance_m": int(round(dist_m)),
             "distance_km": round(dist_m / 1000.0, 2),
@@ -1720,10 +1746,11 @@ def extract_swimming_report(bundle: Dict[str, Any]) -> Dict[str, Any]:
         "sport_label": SPORT_LABELS["swimming"],
         "session_id": session_id,
         "date": bundle["date"],
+        "started_at": _tz_aware_iso(bundle.get("start_date") or bundle.get("start_local")),
         "time_range": (bundle.get("start_local") or "")[11:16] or "",
         "activity_name": bundle.get("name") or f"游泳 {int(round(dist_m))}m",
         "data_source": bundle.get("source") or "api",
-        "exported_at": datetime.now().isoformat(timespec="seconds"),
+        "exported_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "summary": {
             "distance_m": int(round(dist_m)),
             "duration_sec": round(moving_s, 1),
@@ -1911,6 +1938,14 @@ def extract_overall_report(
     rhrs = [_num(r.get("rhr")) for r in win_daily if _num(r.get("rhr")) is not None]
     hrvs = [_num(r.get("hrv")) for r in win_daily if _num(r.get("hrv")) is not None]
     sleeps = [_num(r.get("sleep_h")) for r in win_daily if _num(r.get("sleep_h")) is not None]
+    naps = [_num(r.get("nap_h")) for r in win_daily if (_num(r.get("nap_h")) or 0) > 0]
+    nap_days = len(naps)
+    total_nap_h = round(sum(naps), 2)
+    total_sleeps = [
+        _num(r.get("sleep_h")) + (_num(r.get("nap_h")) or 0.0)
+        for r in win_daily
+        if _num(r.get("sleep_h")) is not None
+    ]
     deeps = [_num(r.get("sleep_deep_h")) for r in win_daily if _num(r.get("sleep_deep_h")) is not None]
     rems = [_num(r.get("sleep_rem_h")) for r in win_daily if _num(r.get("sleep_rem_h")) is not None]
     bbs = [_num(r.get("body_battery_high")) for r in win_daily if _num(r.get("body_battery_high")) is not None]
@@ -1923,6 +1958,7 @@ def extract_overall_report(
     avg_rhr = round(_avg(rhrs), 1) if rhrs else None
     avg_hrv = round(_avg(hrvs), 1) if hrvs else None
     avg_sleep_h = round(_avg(sleeps), 2) if sleeps else None
+    avg_sleep_total_h = round(_avg(total_sleeps), 2) if total_sleeps else None
     avg_deep_h = round(_avg(deeps), 2) if deeps else None
     avg_rem_h = round(_avg(rems), 2) if rems else None
     avg_bb_hi = round(_avg(bbs), 1) if bbs else None
@@ -1963,6 +1999,7 @@ def extract_overall_report(
             "hrv": _num(r.get("hrv")),
             "rhr": _num(r.get("rhr")),
             "sleep_h": _num(r.get("sleep_h")),
+            "nap_h": _num(r.get("nap_h")),
             "bb_hi": _num(r.get("body_battery_high")),
             "load": load_by_day.get(d, 0.0),
             "sports": sports_by_day.get(d, []),
@@ -1978,8 +2015,9 @@ def extract_overall_report(
         elif latest_tsb > 15:
             sc_load = 76
     sc_rec = 84
-    if avg_sleep_h is not None:
-        sc_rec = int(round(_clamp(90 - max(0.0, 7.2 - avg_sleep_h) * 10.0, 50, 95)))
+    eff_sleep_h = avg_sleep_total_h if avg_sleep_total_h is not None else avg_sleep_h
+    if eff_sleep_h is not None:
+        sc_rec = int(round(_clamp(90 - max(0.0, 7.2 - eff_sleep_h) * 10.0, 50, 95)))
     if hrv_delta is not None and hrv_delta < -5:
         sc_rec = int(round(_clamp(sc_rec - abs(hrv_delta) * 0.8, 45, 95)))
     sc_pol = 82
@@ -2001,7 +2039,7 @@ def extract_overall_report(
         "time_range": f"{start_s[5:]} ~ {end_s[5:]} ({days}天)",
         "activity_name": f"{days}天多项目全景耐力与恢复复盘",
         "data_source": "wellness_synthesis",
-        "exported_at": datetime.now().isoformat(timespec="seconds"),
+        "exported_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "summary": {
             "window_days": days,
             "date_range": f"{start_s} ~ {end_s}",
@@ -2029,6 +2067,9 @@ def extract_overall_report(
             "avg_hrv": avg_hrv,
             "hrv_vs_90d": hrv_delta,
             "avg_sleep_h": avg_sleep_h,
+            "nap_days": nap_days,
+            "total_nap_h": total_nap_h,
+            "avg_sleep_total_h": avg_sleep_total_h,
             "avg_deep_h": avg_deep_h,
             "avg_rem_h": avg_rem_h,
             "avg_body_battery_high": avg_bb_hi,
@@ -2230,10 +2271,11 @@ def extract_other_report(bundle: Dict[str, Any]) -> Dict[str, Any]:
         "sport_label": SPORT_LABELS["other"],
         "session_id": session_id,
         "date": bundle["date"],
+        "started_at": _tz_aware_iso(bundle.get("start_date") or bundle.get("start_local")),
         "time_range": (bundle.get("start_local") or "")[11:16] or "",
         "activity_name": bundle.get("name") or f"{subtype} {fmt_duration(dur_s)}",
         "data_source": bundle.get("source") or "api",
-        "exported_at": datetime.now().isoformat(timespec="seconds"),
+        "exported_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "summary": {
             "activity_subtype": subtype,
             "distance_m": int(round(dist_m)),
@@ -2277,6 +2319,176 @@ def extract_other_report(bundle: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def extract_rowing_stream_report(bundle: Dict[str, Any]) -> Dict[str, Any]:
+    """Build a rowing report from Intervals.icu / Garmin streams when board force curves are absent."""
+    streams = bundle.get("streams") or {}
+    t_raw = [x for x in (streams.get("time") or []) if x is not None]
+    w_raw = [x for x in (streams.get("watts") or []) if x is not None and x > 0]
+    hr_raw = [x for x in (streams.get("heartrate") or []) if x is not None and x > 40]
+    cad_raw = [x for x in (streams.get("cadence") or []) if x is not None and x > 0]
+    vel_raw = [x for x in (streams.get("velocity") or []) if x is not None and x > 0.3]
+
+    dist_m = float(_num(bundle.get("distance_m")) or 0.0)
+    if dist_m <= 0 and streams.get("distance"):
+        ds = [d for d in streams["distance"] if d is not None]
+        if ds:
+            dist_m = float(max(ds))
+
+    dur_s = float(_num(bundle.get("moving_time_s")) or _num(bundle.get("duration_s")) or (t_raw[-1] if t_raw else 0.0))
+    if dur_s <= 0:
+        dur_s = 1.0
+
+    avg_w = _num(bundle.get("avg_watts"))
+    if avg_w is None:
+        avg_w = _avg(w_raw)
+    max_w = _num(bundle.get("max_watts")) or (max(w_raw) if w_raw else None)
+
+    avg_hr = _num(bundle.get("avg_hr"))
+    if avg_hr is None:
+        avg_hr = _avg(hr_raw)
+    max_hr = _num(bundle.get("max_hr")) or (max(hr_raw) if hr_raw else None)
+
+    avg_spm = _num(bundle.get("avg_cadence"))
+    if avg_spm is None:
+        avg_spm = _avg(cad_raw)
+
+    avg_mps = (dist_m / dur_s) if (dist_m > 0 and dur_s > 0) else (_avg(vel_raw) or 0.0)
+    avg_pace_sec = (500.0 / avg_mps) if avg_mps > 0.5 else ((500.0 * (2.8 / max(1.0, avg_w)) ** (1.0 / 3.0)) if (avg_w and avg_w > 0) else None)
+    best_vel = max(vel_raw) if vel_raw else None
+    best_pace_sec = (500.0 / best_vel) if (best_vel and best_vel > 0.5) else None
+
+    def _fmt_row_pace(sec: Optional[float]) -> str:
+        if not sec or not math.isfinite(sec) or sec <= 0:
+            return "—"
+        t = int(round(sec))
+        return f"{t // 60}:{t % 60:02d}"
+
+    watts_per_hr = round(avg_w / avg_hr, 2) if (avg_w and avg_hr and avg_hr > 40) else None
+    stroke_count = int(round((avg_spm or 0.0) * (dur_s / 60.0))) if avg_spm else None
+    meters_per_stroke = round(dist_m / stroke_count, 2) if (dist_m > 0 and stroke_count and stroke_count > 0) else None
+
+    power_cv_pct = None
+    if len(w_raw) >= 10 and avg_w and avg_w > 10:
+        mean_w = sum(w_raw) / len(w_raw)
+        var_w = sum((x - mean_w) ** 2 for x in w_raw) / len(w_raw)
+        power_cv_pct = round((math.sqrt(var_w) / mean_w) * 100.0, 1)
+
+    hr_drift_pct = None
+    if len(hr_raw) >= 20:
+        mid = len(hr_raw) // 2
+        h1, h2 = _avg(hr_raw[:mid]) or 0.0, _avg(hr_raw[mid:]) or 0.0
+        if h1 > 40:
+            hr_drift_pct = round(((h2 - h1) / h1) * 100.0, 2)
+
+    calories = _num(bundle.get("calories"))
+    tss = _num(bundle.get("tss"))
+
+    raw_laps = _build_stream_splits(streams, 500.0, "rowing")
+    splits: List[Dict[str, Any]] = []
+    for sp in raw_laps:
+        sp_spd = _num(sp.get("avg_speed_ms"))
+        sp_w = _num(sp.get("avg_watts"))
+        sp_hr = _num(sp.get("avg_hr"))
+        sp_p = (500.0 / sp_spd) if (sp_spd and sp_spd > 0.5) else None
+        sp_eff = round(sp_w / sp_hr, 2) if (sp_w and sp_hr and sp_hr > 40) else None
+        d_end = int(sp["index"] * 500)
+        d_start = d_end - 500
+        splits.append({
+            "label": f"{d_start}–{d_end}m",
+            "distance_m": sp.get("distance_m"),
+            "duration_sec": sp.get("duration_sec"),
+            "avg_spm": sp.get("avg_cadence"),
+            "avg_watts": sp_w,
+            "avg_pace_sec": round(sp_p, 1) if sp_p else None,
+            "avg_pace_str": _fmt_row_pace(sp_p),
+            "avg_hr": sp_hr,
+            "watts_per_hr": sp_eff,
+        })
+
+    t_arr = streams.get("time") or []
+    idxs = downsample_indices(len(t_arr), 120)
+    time_series: List[Dict[str, Any]] = []
+    for i in idxs:
+        d_val = streams["distance"][i] if i < len(streams.get("distance") or []) else None
+        w_val = streams["watts"][i] if i < len(streams.get("watts") or []) else None
+        hr_val = streams["heartrate"][i] if i < len(streams.get("heartrate") or []) else None
+        c_val = streams["cadence"][i] if i < len(streams.get("cadence") or []) else None
+        v_val = streams["velocity"][i] if i < len(streams.get("velocity") or []) else None
+        p_val = (500.0 / v_val) if (v_val and v_val > 0.5) else None
+        time_series.append({
+            "t_s": round(t_arr[i] or 0.0, 1),
+            "m": round(d_val) if d_val is not None else None,
+            "w": round(w_val) if w_val is not None else None,
+            "hr": round(hr_val) if hr_val is not None else None,
+            "spm": round(c_val, 1) if c_val is not None else None,
+            "pace": round(p_val, 1) if p_val is not None else None,
+        })
+
+    sc_pacing = 80
+    if power_cv_pct is not None:
+        sc_pacing = int(round(_clamp(94 - max(0.0, power_cv_pct - 4.0) * 1.6, 55, 95)))
+    sc_eff = 78
+    if watts_per_hr is not None:
+        sc_eff = int(round(_clamp(65 + (watts_per_hr - 0.85) * 45.0, 55, 95)))
+    overall = int(round(sc_pacing * 0.5 + sc_eff * 0.5))
+
+    session_id = _make_session_id("rowing", bundle["date"], bundle.get("activity_id") or "")
+    start_iso = _tz_aware_iso(bundle.get("start_date") or bundle.get("start_local"))
+    return {
+        "schema_version": "2.0",
+        "sport": "rowing",
+        "sport_label": SPORT_LABELS["rowing"],
+        "session_id": session_id,
+        "date": bundle["date"],
+        "started_at": start_iso,
+        "time_range": (bundle.get("start_local") or start_iso or "")[11:16] or "",
+        "activity_name": bundle.get("name") or f"室内划船 {int(round(dist_m))}m",
+        "data_source": bundle.get("source") or "intervals.icu",
+        "exported_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "summary": {
+            "distance_m": int(round(dist_m)),
+            "duration_sec": round(dur_s, 1),
+            "duration_str": fmt_duration(dur_s),
+            "stroke_count": stroke_count,
+            "calories": int(round(calories)) if calories is not None else None,
+            "avg_watts": round(avg_w, 1) if avg_w is not None else None,
+            "max_watts": int(round(max_w)) if max_w is not None else None,
+            "avg_pace_sec": round(avg_pace_sec, 1) if avg_pace_sec else None,
+            "avg_pace_str": _fmt_row_pace(avg_pace_sec),
+            "best_pace_str": _fmt_row_pace(best_pace_sec),
+            "avg_spm": round(avg_spm, 1) if avg_spm is not None else None,
+            "avg_hr": round(avg_hr, 1) if avg_hr is not None else None,
+            "max_hr": int(round(max_hr)) if max_hr is not None else None,
+            "watts_per_hr": watts_per_hr,
+            "meters_per_stroke": meters_per_stroke,
+            "training_load": round(tss, 1) if tss is not None else None,
+        },
+        "biomechanics": {},
+        "firmware_health": {
+            "available": False,
+            "health_grade": "N/A",
+            "note": "Intervals.icu / Garmin stream fallback (no board force curves)",
+        },
+        "sport_metrics": {
+            "data_granularity": "stream_no_force_curve",
+            "hr_drift_pct": hr_drift_pct,
+            "ef": watts_per_hr,
+            "power_cv_pct": power_cv_pct,
+        },
+        "splits": splits,
+        "time_series": time_series,
+        "scores_baseline": {
+            "overall": overall,
+            "catch": None,
+            "smoothness": None,
+            "pacing": sc_pacing,
+            "efficiency": sc_eff,
+        },
+        "ai_coach": None,
+        "ai_coach_editions": {},
+    }
+
+
 def extract_sport_report_from_bundle(bundle: Dict[str, Any], force_sport: Optional[str] = None) -> Dict[str, Any]:
     sp = force_sport or bundle.get("sport") or classify_sport(bundle.get("raw_type"))
     if sp == "cycling":
@@ -2287,7 +2499,9 @@ def extract_sport_report_from_bundle(bundle: Dict[str, Any], force_sport: Option
         return extract_swimming_report(bundle)
     if sp == "other":
         return extract_other_report(bundle)
-    raise ValueError(f"Unsupported sport '{sp}' (expected cycling, running, swimming, or other; rowing uses rowing_analyzer.py)")
+    if sp == "rowing":
+        return extract_rowing_stream_report(bundle)
+    raise ValueError(f"Unsupported sport '{sp}'")
 
 
 # ============================================================================
@@ -2411,7 +2625,7 @@ def main() -> int:
     p_ls.add_argument("--json", action="store_true", help="Output machine-readable JSON")
 
     p_ex = sub.add_parser("extract", help="Extract deterministic metrics for a cycling/running/swimming/other workout")
-    p_ex.add_argument("--sport", choices=["auto", "cycling", "running", "swimming", "other"], default="auto")
+    p_ex.add_argument("--sport", choices=["auto", "cycling", "running", "swimming", "rowing", "other"], default="auto")
     p_ex.add_argument("--source", choices=["auto", "intervals", "garmin"], default="auto")
     p_ex.add_argument("--activity-id", default="", help="Specific Intervals.icu (e.g. i123456) or Garmin activity ID")
     p_ex.add_argument("--latest", action="store_true", help="Automatically select the latest matching activity")

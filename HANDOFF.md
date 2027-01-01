@@ -1,6 +1,6 @@
 # PF550_Z 交接文档（Handoff）
 
-更新时间：2026-12-29（**V3.4.2+ 十三轮迭代：固件运维/JSON转义/`DIS`/防自连/`pf cfg set`/`pf scan` + `ble_verify --target sync` + `doctor -Strict` + `sync-raw`/`sport-sync`/`daily-sync` + `wellness -Status`/`wellness-init -Summary` + `agy_queue.py` + `coach_brief --check` + `serial_monitor` + Studio/Lab/Coach/Pages/GAS 全量升级 + 60 项单测**）
+更新时间：2026-12-30（**V3.4.2+ 全端时间/时区统一 + GAS 活动记录卡片与图标化 + `agy_queue` 活动项闭环 + 双源去重加固 + 60 项单测**）
 
 ---
 
@@ -71,7 +71,7 @@
 | [tools/pull_board.py](file:///c:/Users/linha/Codex/PF550_Z/tools/pull_board.py) / [tools/rowing_analyzer.py](file:///c:/Users/linha/Codex/PF550_Z/tools/rowing_analyzer.py) / [tools/multisport_analyzer.py](file:///c:/Users/linha/Codex/PF550_Z/tools/multisport_analyzer.py) | USB / BLE (`PF550-Sync`) 黑匣子拉取器、划船确定性量化分析器与全项耐力分析器（直连 Intervals.icu + Garmin Personal API + 零依赖 `.FIT` 二进制解析，支持 `--mirror-dir` 镜像至 Drive）。 |
 | [tools/sync_wellness.py](file:///c:/Users/linha/Codex/PF550_Z/tools/sync_wellness.py) / [tools/init_wellness_history.py](file:///c:/Users/linha/Codex/PF550_Z/tools/init_wellness_history.py) | Intervals.icu + Garmin 官方 Personal API（24h JWT，纯标准库）日常同步与多年断点回溯基线生成。 |
 | [tools/gas_wellness_sync.gs](file:///c:/Users/linha/Codex/PF550_Z/tools/gas_wellness_sync.gs) + [tools/gas_coach_ui.html](file:///c:/Users/linha/Codex/PF550_Z/tools/gas_coach_ui.html) + [tools/gas_log_upload.gs](file:///c:/Users/linha/Codex/PF550_Z/tools/gas_log_upload.gs) | **Google Drive 24/7 云端体能同步 + 私人在线 AI 教练 Web App**（部署为 `Only myself` 仅自己可见，读 `中转/划船机/coach_reports/` 与 `wellness/`，支持页内上传与可选服务端 Gemini）+ 可选独立只写上传桥（`UPLOAD_TOKEN` 校验）。 |
-| `.agents/skills/*-coach*` | 5 个 AGY 双版本教练 Skill：划船 / 骑行 / 跑步 / 游泳专项教练 + 跨项综合耐力总教练。 |
+| `.agents/skills/*-coach*` | 6 个 AGY 双版本教练 Skill：划船 / 骑行 / 跑步 / 游泳 / 其他（步行·徒步·椭圆机·力量等）+ 跨项综合耐力总教练。 |
 | [tools/dev.ps1](file:///c:/Users/linha/Codex/PF550_Z/tools/dev.ps1) / [USER_MANUAL.md](file:///c:/Users/linha/Codex/PF550_Z/USER_MANUAL.md) / [AGENTS.md](file:///c:/Users/linha/Codex/PF550_Z/AGENTS.md) | 统一命令行工具链、全量操作手册与 Agent 协作规范（详见 [tools/README.md](file:///c:/Users/linha/Codex/PF550_Z/tools/README.md)）。 |
 
 ---
@@ -159,11 +159,10 @@
 
 ## 5. 当前状态、实测记录与已知细节备忘
 
-- **当前仓库与线上状态（2026-12-27）**：
-  - **`main` 与 `dev` 同步**，工作区干净（本地默认停留在 `dev` 分支）；
+- **当前仓库与线上状态（2026-12-30）**：
   - **离线单元测试**：`.\tools\dev.ps1 test-unit` **60 / 60 全部通过**；
   - **GitHub Pages**：`https://linhaoran.github.io/PF550_Z/` 部署极简版 `pf550_sync.html`（纯静态零隐私，专职 nRF52840 蓝牙日志拉取 + 一键直传 Drive）；
-  - **Google Drive 私人教练报告库**：本地 `tools/coach_reports/` 共 **13 份全项报告**（6 划船 + 6 骑行 + 1 份 14 天综合复盘），已通过 `.\tools\dev.ps1 sync-coach` 镜像至 `G:\我的云端硬盘\中转\划船机\coach_reports`；
+  - **Google Drive 私人教练报告库**：本地 `tools/coach_reports/` 共 **20 份全项报告**（均已补齐带时区 ISO-8601 `started_at` 与 `exported_at`），已通过 `.\tools\dev.ps1 sync-coach` 镜像至 `G:\我的云端硬盘\中转\划船机\coach_reports`；线上 `coach` GAS Web App 统一通过 `.\tools\dev.ps1 gas -GasAction deploy -GasTarget coach` 原地更新（已含「Drive 待分析原始日志」+「🏃 活动记录 (F255 / Intervals)」图标化卡片、浏览器本地时区渲染与 `摘要` 版提示词守卫）；
   - **实测固件表现**：COACH v2 78 点 DPCM2 固件已连续完成 5000m（`B014`）、2000m（`B018`/`B019`）与 4999m（`B020`，23m42s / 26,072 帧五路全并发 `drop=0/0` / `0` 断连 / `faults=OK` / 661 KB 手机无线拉取零差错）。
 - **个人长期生理基线快照（2026-12-27 实测建库）**：
   - 90 天窗口：总练 `92.2h`（近 1 年 `302h`，资深骑跑底子转划船）、Peak `CTL=58.9`、RHR 中位 `55.0`（`51–57`）、HRV 中位 `49.5`（`45–53`）、睡眠均 `7.09h`、Body Battery 峰均 `75.1`、日均步数 `8,248`、体重稳步 `89.9 → 87.4 kg`。

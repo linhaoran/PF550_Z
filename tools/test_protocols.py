@@ -2598,6 +2598,75 @@ def test_wellness_init_summary_real_schema_and_dev_ps1(tmp_path):
     assert '"--summary"' in dev_ps1
 
 
+def _pfcl_crc16_ccitt_false(data: bytes) -> int:
+    crc = 0xFFFF
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            if crc & 0x8000:
+                crc = ((crc << 1) ^ 0x1021) & 0xFFFF
+            else:
+                crc = (crc << 1) & 0xFFFF
+    return crc
+
+
+def _build_pfcl_mfg_data(unix_s: int, tz_qhr: int) -> bytes:
+    body = b"PFCL" + struct.pack("<Ib", unix_s, tz_qhr)
+    assert len(body) == 9
+    crc = _pfcl_crc16_ccitt_false(body)
+    return struct.pack("<H", 0xFFFF) + body + struct.pack("<H", crc)
+
+
+def _parse_pfcl_mfg_data(mfg: bytes) -> tuple[int, int] | None:
+    if len(mfg) != 13 or mfg[0] != 0xFF or mfg[1] != 0xFF or mfg[2:6] != b"PFCL":
+        return None
+    rx_crc = struct.unpack_from("<H", mfg, 11)[0]
+    if rx_crc != _pfcl_crc16_ccitt_false(mfg[2:11]):
+        return None
+    unix_s, tz_qhr = struct.unpack_from("<Ib", mfg, 6)
+    if unix_s < 1_700_000_000 or tz_qhr < -48 or tz_qhr > 56:
+        return None
+    return unix_s, tz_qhr
+
+
+def test_ble_time_beacon_pfcl_crc16_and_firmware_contract():
+    # Standard CCITT-FALSE check vector: "123456789" -> 0x29B1
+    assert _pfcl_crc16_ccitt_false(b"123456789") == 0x29B1
+
+    # Valid UTC+8 frame
+    epoch = 1798773237  # >= FL_EPOCH_MIN
+    frame = _build_pfcl_mfg_data(epoch, 32)
+    assert len(frame) == 13
+    assert frame[:2] == b"\xFF\xFF"
+    assert frame[2:6] == b"PFCL"
+    assert _parse_pfcl_mfg_data(frame) == (epoch, 32)
+
+    # Valid negative timezone (UTC-8 = -32)
+    frame_pst = _build_pfcl_mfg_data(epoch, -32)
+    assert _parse_pfcl_mfg_data(frame_pst) == (epoch, -32)
+
+    # Reject corrupted CRC, wrong magic, wrong company ID, wrong length, out-of-range epoch/tz
+    bad_crc = bytearray(frame)
+    bad_crc[-1] ^= 0x01
+    assert _parse_pfcl_mfg_data(bytes(bad_crc)) is None
+    assert _parse_pfcl_mfg_data(frame[:-1]) is None
+    assert _parse_pfcl_mfg_data(b"\x4C\x00" + frame[2:]) is None
+    assert _parse_pfcl_mfg_data(frame[:2] + b"XXXX" + frame[6:]) is None
+    assert _parse_pfcl_mfg_data(_build_pfcl_mfg_data(1_600_000_000, 32)) is None
+    assert _parse_pfcl_mfg_data(_build_pfcl_mfg_data(epoch, 57)) is None
+    assert _parse_pfcl_mfg_data(_build_pfcl_mfg_data(epoch, -49)) is None
+
+    # Firmware contract check in src/rower_central.c
+    rc_src = (REPO_ROOT / "src" / "rower_central.c").read_text(encoding="utf-8")
+    assert "BT_DATA_MANUFACTURER_DATA" in rc_src
+    assert "BT_GAP_ADV_TYPE_ADV_NONCONN_IND" in rc_src
+    assert "pfcl_crc16_ccitt_false" in rc_src
+    assert "flight_log_set_clock(unix_s, tz_qhr)" in rc_src
+    assert "BLE time beacon synced: epoch=%u tz=%d" in rc_src
+    assert "60000u" in rc_src
+
+
+
 def test_studio_serial_log_stat_list_buttons():
     repo = Path(__file__).resolve().parent.parent
     studio_html = (repo / "tools" / "pf550_studio.html").read_text(encoding="utf-8")
@@ -2605,6 +2674,216 @@ def test_studio_serial_log_stat_list_buttons():
     for btn_id, cmd in (("btnCmdLogStat", "pf log stat"), ("btnCmdLogList", "pf log list")):
         assert f'id="{btn_id}"' in studio_html, btn_id
         assert f"sendSerialCmd('{cmd}')" in dev_js, cmd
+
+
+def test_chuandao_local_epoch_normalization_and_analyzer_double_offset_guard(tmp_path):
+    import importlib.util
+    import json
+
+    repo = Path(__file__).resolve().parent.parent
+    pf550_c = (repo / "src" / "pf550_service.c").read_text(encoding="utf-8")
+    pm5_c = (repo / "src" / "pm5_service.c").read_text(encoding="utf-8")
+
+    assert "if (ts >= 28800u)" in pf550_c
+    assert "flight_log_set_clock(ts - 28800u, 32);" in pf550_c
+    assert "if (last_rower_ts >= 28800u)" in pm5_c
+    assert "flight_log_set_clock_from_rower(last_rower_ts - 28800u);" in pm5_c
+
+    spec = importlib.util.spec_from_file_location("rowing_analyzer", repo / "tools" / "rowing_analyzer.py")
+    ra = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ra)
+
+    strokes = [
+        {
+            "id": i,
+            "capturedAt": f"19:06:{i * 3:02d}",
+            "t0": i * 3000,
+            "rawPts": [0, 30, 75, 115, 130, 110, 80, 45, 15, 0],
+            "pm5Pts": [0, 67, 169, 259, 292, 247, 180, 101, 34, 0],
+            "meta": {"meters": i * 10, "spm": 21, "watts": 180, "pace": 126, "drag": 134, "hr": 139},
+        }
+        for i in range(1, 4)
+    ]
+
+    bad_file = tmp_path / "pf550_ble_B024_S001_20270101_030649.json"
+    bad_file.write_text(
+        json.dumps(
+            {
+                "exportedAt": "2026-12-31T11:54:20.647Z",
+                "board_session": {
+                    "boot_seq": 24,
+                    "session_id": 1,
+                    "started_at": "2027-01-01T03:06:49+08:00",
+                    "meters": 30,
+                    "duration_s": 10,
+                    "avg_watts": 180,
+                    "avg_hr": 139,
+                    "max_hr": 145,
+                    "calories": 3,
+                    "fault_mask": 0,
+                    "faults": "OK",
+                },
+                "strokes": strokes,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    rep_bad = ra.extract_session_report(bad_file)
+    assert rep_bad["date"] == "2026-12-31"
+    assert rep_bad["started_at"] == "2026-12-31T19:06:49+08:00"
+    assert rep_bad["session_id"] == "20261231_B024_S001"
+
+    ok_file = tmp_path / "pf550_ble_B024_S002_20261231_190649.json"
+    ok_file.write_text(
+        json.dumps(
+            {
+                "exportedAt": "2026-12-31T11:54:20.647Z",
+                "board_session": {
+                    "boot_seq": 24,
+                    "session_id": 2,
+                    "started_at": "2026-12-31T19:06:49+08:00",
+                    "meters": 30,
+                    "duration_s": 10,
+                    "avg_watts": 180,
+                    "avg_hr": 139,
+                    "max_hr": 145,
+                    "calories": 3,
+                    "fault_mask": 0,
+                    "faults": "OK",
+                },
+                "strokes": strokes,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    rep_ok = ra.extract_session_report(ok_file)
+    assert rep_ok["date"] == "2026-12-31"
+    assert rep_ok["started_at"] == "2026-12-31T19:06:49+08:00"
+    assert rep_ok["session_id"] == "20261231_B024_S002"
+
+
+def test_coach_dblclick_to_strokes_detail_view_and_gas_rpc():
+    import re
+
+    repo = Path(__file__).resolve().parent.parent
+    gas_gs = (repo / "tools" / "gas_wellness_sync.gs").read_text(encoding="utf-8")
+    gas_html = (repo / "tools" / "gas_coach_ui.html").read_text(encoding="utf-8")
+    coach_js = (repo / "tools" / "studio" / "coach_view.js").read_text(encoding="utf-8")
+    studio_html = (repo / "tools" / "pf550_studio.html").read_text(encoding="utf-8")
+
+    assert "function getRawRowingStrokes(" in gas_gs
+    for tok in (
+        'id="btnViewStrokes"',
+        'id="strokesPanel"',
+        'id="strokeDetailCanvas"',
+        'id="strokesTableBody"',
+        'id="selStrokeAspect"',
+        'id="selStrokeYZoom"',
+        'id="selStrokeIdealPreset"',
+        'id="selStrokeIdealScale"',
+        'id="chkStrokeMarkers"',
+        'id="chkStrokeIdeal"',
+        'id="chkStrokeSmooth"',
+        'id="chkStrokeDiffBand"',
+        'id="chkStrokeDots"',
+        'id="btnStrokeExportPng"',
+        'id="strokeFilterSummary"',
+        'id="btnErrorLog"',
+        "function detectStrokeExtrema(",
+        "function computeIdealBenchmark(",
+        "function recordError(",
+        "addEventListener('dblclick'",
+        "getRawRowingStrokes",
+    ):
+        assert tok in gas_html, tok
+
+    assert "addEventListener('dblclick'" in coach_js
+    assert "S.switchTab('lab'" in coach_js
+    assert re.search(r'src="studio/coach_view\.js\?v=20261231[a-z0-9]*"', studio_html)
+
+
+def test_multisport_rowing_stream_fallback():
+    import importlib.util
+
+    repo = Path(__file__).resolve().parent.parent
+    spec = importlib.util.spec_from_file_location("multisport_analyzer", repo / "tools" / "multisport_analyzer.py")
+    ma = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ma)
+
+    n = 120
+    bundle = {
+        "sport": "rowing",
+        "raw_type": "Rowing",
+        "activity_id": "i999",
+        "source": "intervals.icu",
+        "date": "2026-12-31",
+        "start_local": "2026-12-31T20:43:17+08:00",
+        "name": "室内划船",
+        "distance_m": 1000.0,
+        "moving_time_s": 240.0,
+        "avg_watts": 175.0,
+        "avg_hr": 150.0,
+        "max_hr": 162.0,
+        "avg_cadence": 21.0,
+        "calories": 120,
+        "tss": 10,
+        "streams": {
+            "time": [float(i * 2) for i in range(n)],
+            "distance": [i * (1000.0 / (n - 1)) for i in range(n)],
+            "watts": [175.0 + (i % 5) for i in range(n)],
+            "heartrate": [140.0 + (i / n) * 20.0 for i in range(n)],
+            "cadence": [21.0 for _ in range(n)],
+            "velocity": [1000.0 / 240.0 for _ in range(n)],
+        },
+    }
+    rep = ma.extract_sport_report_from_bundle(bundle)
+    assert rep["sport"] == "rowing"
+    assert rep["summary"]["watts_per_hr"] == round(175.0 / 150.0, 2)
+    assert rep["sport_metrics"]["data_granularity"] == "stream_no_force_curve"
+    assert rep["firmware_health"]["available"] is False
+    assert len(rep["splits"]) >= 2
+
+
+def test_rower_clock_p1_override_and_real_timestamp_sorting():
+    """Verify P2 rower RTC (FL_TZ_ROWER) can be retroactively fixed by P1, and all views sort by real timestamp."""
+    import importlib.util
+
+    repo = Path(__file__).resolve().parent.parent
+    fl_h = (repo / "src" / "flight_log.h").read_text(encoding="utf-8")
+    fl_c = (repo / "src" / "flight_log.c").read_text(encoding="utf-8")
+    assert "FL_TZ_ROWER" in fl_h
+    assert "g_rower_boot_epoch_s" in fl_c
+    assert "h->tz_qhr == FL_TZ_ROWER" in fl_c
+    assert "live.tz_qhr == FL_TZ_ROWER" in fl_c
+
+    spec_ma = importlib.util.spec_from_file_location("multisport_analyzer", repo / "tools" / "multisport_analyzer.py")
+    ma = importlib.util.module_from_spec(spec_ma)
+    spec_ma.loader.exec_module(ma)
+    aware_local = ma._tz_aware_iso("2026-12-31T20:43:17")
+    assert aware_local.startswith("2026-12-31T20:43:17")
+    assert len(aware_local) > len("2026-12-31T20:43:17")
+    assert ma._tz_aware_iso("2026-12-31T12:43:17Z") == "2026-12-31T12:43:17Z"
+
+    gas_gs = (repo / "tools" / "gas_wellness_sync.gs").read_text(encoding="utf-8")
+    gas_ui = (repo / "tools" / "gas_coach_ui.html").read_text(encoding="utf-8")
+    ra_py = (repo / "tools" / "rowing_analyzer.py").read_text(encoding="utf-8")
+    assert "function reportSortEpochMs_(" in gas_gs
+    assert "function rawLogSortEpochMs_(" in gas_gs
+    assert "function getRawLogSortMs(" in gas_ui
+    assert "function getReportSortMs(" in gas_ui
+    assert "def _report_sort_epoch(" in ra_py
+
+    # Verify +8h double-offset guard in mobile sync UI, Studio device_sync.js, and 0x23 0x0B P2 routing
+    sync_html = (repo / "tools" / "pf550_sync.html").read_text(encoding="utf-8")
+    dev_sync_js = (repo / "tools" / "studio" / "device_sync.js").read_text(encoding="utf-8")
+    pf_c = (repo / "src" / "pf550_service.c").read_text(encoding="utf-8")
+    assert "function normalizeBoardEpoch(" in sync_html
+    assert "function normalizeBoardEpoch(" in dev_sync_js
+    assert "formatEpochRange(" in sync_html and "formatEpochRange(" in dev_sync_js
+    assert "if (p[1] == 0x0B)" in pf_c
+    assert "flight_log_set_clock_from_rower(ts - 28800u)" in pf_c
 
 
 

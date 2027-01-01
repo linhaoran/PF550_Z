@@ -102,6 +102,7 @@ DAILY_TREND_KEEP_KEYS = (
     "hrv",
     "rhr",
     "sleep_h",
+    "nap_h",
     "bb_hi",
     "load",
     "sports",
@@ -393,6 +394,9 @@ def _audit_overall_daily(time_series: list[dict[str, Any]]) -> dict[str, Any]:
     lowest_hrv_day: dict[str, Any] | None = None
     lowest_hrv_val: float | None = None
     short_sleep_days = 0
+    short_total_sleep_days = 0
+    nap_days = 0
+    total_nap_h = 0.0
     min_sleep_day: dict[str, Any] | None = None
     min_sleep_val: float | None = None
 
@@ -428,10 +432,17 @@ def _audit_overall_daily(time_series: list[dict[str, Any]]) -> dict[str, Any]:
                     cand["bb_hi"] = round(bb_val, 1)
                 lowest_hrv_day = cand
 
+        nap_val = _num(r.get("nap_h"))
+        if nap_val is not None and nap_val > 0:
+            nap_days += 1
+            total_nap_h += nap_val
+
         sleep_val = _num(r.get("sleep_h"))
         if sleep_val is not None and sleep_val > 0:
             if sleep_val < 7.0:
                 short_sleep_days += 1
+            if (sleep_val + (nap_val or 0.0)) < 7.0:
+                short_total_sleep_days += 1
             if min_sleep_val is None or sleep_val < min_sleep_val:
                 min_sleep_val = sleep_val
                 min_sleep_day = {"date": date_str, "sleep_h": round(sleep_val, 2)}
@@ -445,6 +456,10 @@ def _audit_overall_daily(time_series: list[dict[str, Any]]) -> dict[str, Any]:
     if lowest_hrv_day is not None:
         audit["lowest_hrv_day"] = lowest_hrv_day
     audit["short_sleep_days"] = short_sleep_days
+    if nap_days > 0:
+        audit["nap_days"] = nap_days
+        audit["total_nap_h"] = round(total_nap_h, 2)
+        audit["short_total_sleep_days"] = short_total_sleep_days
     if min_sleep_day is not None:
         audit["min_sleep_day"] = min_sleep_day
 

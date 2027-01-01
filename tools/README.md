@@ -159,6 +159,10 @@
 .\tools\dev.ps1 ai-brief [-Sport all|rowing|cycling|running|swimming|other|overall] [-ReportId <id> | -ReportFile <path>] [-Copy] [-Pretty]
 .\tools\dev.ps1 ai-merge [-Sport all|...] [-ReportId <id> | -ReportFile <path>] [-AiFile <path>] [-NoSync]
 
+# 划船 AI 复盘两步极速闭环（自动同步最新 Drive wellness + 自动命名提取 / 合并 + 重建索引 + 同步 Drive & 队列对账）
+.\tools\dev.ps1 review-prep [-RawFile <path>] [-LogFile <path>] [-Copy]
+.\tools\dev.ps1 review-finish [-ReportId <id> | -ReportFile <path>] [-AiFile <path>] [-NoSync]
+
 # 管理 Google Drive agy_queue.json 本地 AGY 复盘队列（list / extract / sync / done）
 .\tools\dev.ps1 agy-queue [-QueueAction list|extract|sync|done] [-QueueFile <name> | -ReportId <id>] [-Copy] [-Reset]
 

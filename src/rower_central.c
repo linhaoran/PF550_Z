@@ -1112,6 +1112,69 @@ BT_CONN_CB_DEFINE(rower_central_conn_cb) = {
 #endif
 };
 
+#define PFCL_COMPANY_ID_LO   0xFFu
+#define PFCL_COMPANY_ID_HI   0xFFu
+#define PFCL_FRAME_LEN       13u
+#define PFCL_CRC_COVER_LEN   9u
+#define PFCL_SYNC_MIN_MS     60000u
+
+static uint32_t last_beacon_sync_ms;
+static bool beacon_synced_once;
+
+static uint16_t pfcl_crc16_ccitt_false(const uint8_t *data, size_t len)
+{
+	uint16_t crc = 0xFFFFu;
+	for (size_t i = 0; i < len; i++) {
+		crc ^= (uint16_t)data[i] << 8;
+		for (int b = 0; b < 8; b++) {
+			if (crc & 0x8000u) {
+				crc = (uint16_t)((crc << 1) ^ 0x1021u);
+			} else {
+				crc = (uint16_t)(crc << 1);
+			}
+		}
+	}
+	return crc;
+}
+
+static void pfcl_try_handle_beacon(const uint8_t *d, uint8_t len)
+{
+	if (len != PFCL_FRAME_LEN) {
+		return;
+	}
+	if (d[0] != PFCL_COMPANY_ID_LO || d[1] != PFCL_COMPANY_ID_HI) {
+		return;
+	}
+	if (memcmp(&d[2], "PFCL", 4) != 0) {
+		return;
+	}
+	uint16_t rx_crc = (uint16_t)d[11] | ((uint16_t)d[12] << 8);
+	uint16_t calc_crc = pfcl_crc16_ccitt_false(&d[2], PFCL_CRC_COVER_LEN);
+	if (rx_crc != calc_crc) {
+		return;
+	}
+	uint32_t unix_s = (uint32_t)d[6] |
+			  ((uint32_t)d[7] << 8) |
+			  ((uint32_t)d[8] << 16) |
+			  ((uint32_t)d[9] << 24);
+	int8_t tz_qhr = (int8_t)d[10];
+	if (unix_s < FL_EPOCH_MIN || tz_qhr < -48 || tz_qhr > 56) {
+		return;
+	}
+	uint32_t now_ms = k_uptime_get_32();
+	if (beacon_synced_once && (uint32_t)(now_ms - last_beacon_sync_ms) < PFCL_SYNC_MIN_MS) {
+		return;
+	}
+	if (flight_log_set_clock(unix_s, tz_qhr) == 0) {
+		last_beacon_sync_ms = now_ms;
+		if (!beacon_synced_once) {
+			beacon_synced_once = true;
+			LOG_INF("BLE time beacon synced: epoch=%u tz=%d", unix_s, (int)tz_qhr);
+			flight_log_event(FL_EV_INF, "BEACON_SYNC ep=%u tz=%d", unix_s, (int)tz_qhr);
+		}
+	}
+}
+
 struct adv_name_ctx {
 	char name[32];
 	bool found;
@@ -1121,7 +1184,9 @@ struct adv_name_ctx {
 static bool parse_adv_name(struct bt_data *data, void *user_data)
 {
 	struct adv_name_ctx *ctx = user_data;
-	if (data->type == BT_DATA_NAME_COMPLETE || data->type == BT_DATA_NAME_SHORTENED) {
+	if (data->type == BT_DATA_MANUFACTURER_DATA) {
+		pfcl_try_handle_beacon(data->data, data->data_len);
+	} else if (data->type == BT_DATA_NAME_COMPLETE || data->type == BT_DATA_NAME_SHORTENED) {
 		size_t n = data->data_len < (sizeof(ctx->name) - 1) ? data->data_len : (sizeof(ctx->name) - 1);
 		memcpy(ctx->name, data->data, n);
 		ctx->name[n] = '\0';
@@ -1148,14 +1213,21 @@ static void scan_cb(const bt_addr_le_t *addr, int8_t rssi, uint8_t adv_type,
 	if (rower_conn) {
 		return;
 	}
-	if (adv_type != BT_GAP_ADV_TYPE_ADV_IND &&
-	    adv_type != BT_GAP_ADV_TYPE_ADV_DIRECT_IND &&
-	    adv_type != BT_GAP_ADV_TYPE_SCAN_RSP) {
+	/* Allow non-connectable PFCL time beacons through bt_data_parse before filtering connectable rowers */
+	bool is_connectable = (adv_type == BT_GAP_ADV_TYPE_ADV_IND ||
+			       adv_type == BT_GAP_ADV_TYPE_ADV_DIRECT_IND ||
+			       adv_type == BT_GAP_ADV_TYPE_SCAN_RSP);
+	if (!is_connectable && adv_type != BT_GAP_ADV_TYPE_ADV_NONCONN_IND &&
+	    adv_type != BT_GAP_ADV_TYPE_ADV_SCAN_IND) {
 		return;
 	}
 
 	struct adv_name_ctx ctx = {0};
 	bt_data_parse(ad, parse_adv_name, &ctx);
+
+	if (!is_connectable) {
+		return;
+	}
 
 	if (ctx.found && ctx.name[0] != '\0') {
 		k_spinlock_key_t fkey = k_spin_lock(&filter_lock);

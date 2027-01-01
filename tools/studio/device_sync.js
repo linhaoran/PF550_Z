@@ -51,11 +51,30 @@
     confirmAction: null,
   };
 
+  function normalizeBoardEpoch(ts, tzQhr, refSec = Math.floor(Date.now() / 1000)) {
+    if (!ts || ts < EPOCH_MIN) return { ts: 0, corrected: false };
+    const offSec = (tzQhr != null && tzQhr !== -128 && tzQhr !== -127)
+      ? (tzQhr * 900)
+      : (-new Date().getTimezoneOffset() * 60);
+    if (offSec > 0 && ts > refSec + 300 && (ts - offSec) <= refSec + 300 && (ts - offSec) >= EPOCH_MIN) {
+      return { ts: ts - offSec, corrected: true };
+    }
+    return { ts, corrected: false };
+  }
+
   function formatEpochShort(ts) {
     if (!ts || ts < EPOCH_MIN) return '';
     const d = new Date(ts * 1000);
     const p = n => String(n).padStart(2, '0');
     return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  function formatEpochRange(ts, durS) {
+    const startStr = formatEpochShort(ts);
+    if (!startStr || !durS || durS <= 0) return startStr;
+    const endD = new Date((ts + Number(durS)) * 1000);
+    const p = n => String(n).padStart(2, '0');
+    return `${startStr}–${p(endD.getHours())}:${p(endD.getMinutes())}`;
   }
   function epochToIsoWithTz(ts, tzQhr) {
     if (!ts || ts < EPOCH_MIN) return null;
@@ -501,7 +520,8 @@
       let isNew = true;
       if (rec && rec.exportedAt) { stBadge = '<span class="pill ok">✓ 已导出</span>'; isNew = false; }
       else if (rec && rec.pulledAt) { stBadge = '<span class="pill ok">已拉取</span>'; isNew = false; }
-      const timeStr = formatEpochShort(s.ts);
+      const normTs = normalizeBoardEpoch(s.ts, s.tz).ts;
+      const timeStr = formatEpochShort(normTs);
       const timeBootCell = timeStr ? `<b>${timeStr}</b> <span class="muted">B${s.boot}</span>` : `B${s.boot}`;
       const fStr = faultNamesShort(s.fmask || 0);
       const pgFaultCell = fStr !== 'OK'
@@ -702,13 +722,17 @@
     setBlePullProgress(true, `Session #${sid} 拉取完成 (CRC32 OK)`, 100, `${recCount} 条 · ${dt}s`);
     setTimeout(() => { if (bleSync.activePullSid === sid) { setBlePullProgress(false); bleSync.activePullSid = null; } }, 1200);
 
-    const startedIso = epochToIsoWithTz(hdr.start_time, hdr.tz_qhr);
-    const isUnchecked = (hdr.start_time >= EPOCH_MIN && hdr.tz_qhr === -127);
-    const clockStatus = isUnchecked ? 'unchecked' : (hdr.start_time >= EPOCH_MIN ? 'trusted' : 'unsynced');
-    const fileDateObj = (hdr.start_time >= EPOCH_MIN) ? new Date(hdr.start_time * 1000) : new Date();
-    const fileStamp = (hdr.start_time >= EPOCH_MIN)
+    const norm = normalizeBoardEpoch(hdr.start_time, hdr.tz_qhr);
+    const startedIso = epochToIsoWithTz(norm.ts, hdr.tz_qhr);
+    const isUnchecked = (norm.ts >= EPOCH_MIN && hdr.tz_qhr === -127);
+    const clockStatus = isUnchecked ? 'unchecked' : (norm.ts >= EPOCH_MIN ? 'trusted' : 'unsynced');
+    const fileDateObj = (norm.ts >= EPOCH_MIN) ? new Date(norm.ts * 1000) : new Date();
+    const fileStamp = (norm.ts >= EPOCH_MIN)
       ? (tsStampFromDate(fileDateObj) + (isUnchecked ? '_unchecked' : ''))
       : 'notime';
+    if (norm.corrected) {
+      logBle(`[TIME] 检测到旧版 +UTC 偏移，已自动纠偏为 ${formatEpochShort(norm.ts)}`);
+    }
     const sKey = sessionKey(bleSync.hwId, { boot: hdr.boot_seq, id: sid, m: hdr.meters, strokes: recCount });
     if (isCoach !== 1) {
       const dv = new DataView(ordered.buffer);
@@ -775,7 +799,7 @@
         hw_id: bleSync.hwId || undefined,
         started_at: startedIso || undefined,
         clock_status: clockStatus,
-        start_epoch_s: hdr.start_time >= EPOCH_MIN ? hdr.start_time : 0,
+        start_epoch_s: norm.ts >= EPOCH_MIN ? norm.ts : 0,
         tz_qhr: hdr.tz_qhr,
         meters: hdr.meters, duration_s: hdr.duration_s, strokes_total: hdr.strokes_total,
         avg_watts: hdr.avg_watts, calories: hdr.calories, avg_hr: hdr.avg_hr, max_hr: hdr.max_hr,
@@ -825,7 +849,7 @@
     markSyncHistory(sKey, { pulledAt: new Date().toISOString() });
     renderSessionTable();
 
-    const startBadge = formatEpochShort(hdr.start_time);
+    const startBadge = formatEpochRange(norm.ts, hdr.duration_s);
     $('blePulledSummary').textContent = `✅ Session #${sid} (${startBadge ? startBadge + ' · ' : ''}${hdr.meters}m, ${recCount} 桨, CRC32 OK, ${dt}s) 已同步至实验室与复盘看板`;
     const faults = decodeFaultMask(hdr.fault_mask);
     if ($('blePulledHealthPill')) {

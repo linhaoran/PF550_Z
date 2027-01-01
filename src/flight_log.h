@@ -123,6 +123,7 @@ bool flight_log_is_active(void);
 #define FL_EPOCH_MIN        1700000000u       /* >= this value in fl_sess_hdr.start_time means UTC Unix epoch */
 #define FL_TZ_UNKNOWN       ((int8_t)-128)    /* unsynced wall clock (start_time holds uptime_s or 0) */
 #define FL_TZ_UNCHECKED     ((int8_t)-127)    /* rower console epoch failed watermark check -> *_unchecked */
+#define FL_TZ_ROWER         ((int8_t)-126)    /* P2 rower console RTC (UTC+8 assumed, upgradeable by P1) */
 
 int  flight_log_set_clock(uint32_t unix_s, int8_t tz_qhr);
 int  flight_log_set_clock_from_rower(uint32_t unix_s);
