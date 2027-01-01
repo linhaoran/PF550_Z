@@ -287,7 +287,8 @@ static struct fl_live_session live;
 static int64_t  g_boot_epoch_s;       /* 0 = unsynced; >0 = unix_s - (k_uptime_get() / 1000) */
 static int64_t  g_rower_boot_epoch_s; /* P2 rower RTC anchor (for retroactive P1 delta fix) */
 static int8_t   g_tz_qhr = FL_TZ_UNKNOWN;
-static bool     g_clock_trusted;     /* true once P1 (App 0x23 / PF550-Sync TIME) has synced */
+static bool     g_clock_trusted;     /* true once P1 (Beacon / App 0x23 / PF550-Sync TIME) has synced */
+static uint32_t g_first_sync_epoch_s;/* earliest P1 trusted sync UTC epoch since boot (0 = unsynced) */
 static uint32_t g_max_known_epoch_s; /* high-water mark from stored trusted sessions & P1 sync */
 
 /* Persisted runtime config (restored from A-zone CFG records on boot) */
@@ -2929,6 +2930,9 @@ int flight_log_set_clock(uint32_t unix_s, int8_t tz_qhr)
 	g_boot_epoch_s = (int64_t)unix_s - up_s;
 	g_tz_qhr = tz_qhr;
 	g_clock_trusted = true;
+	if (g_first_sync_epoch_s == 0u) {
+		g_first_sync_epoch_s = unix_s;
+	}
 	if (unix_s > g_max_known_epoch_s) {
 		g_max_known_epoch_s = unix_s;
 	}
@@ -3076,26 +3080,32 @@ int flight_log_sync_format_stat_json(char *buf, size_t len)
 	uint16_t ev_q = ev_stage_len;
 	uint32_t ev_d = ev_stage_drops;
 	bool clk_ok = (g_boot_epoch_s > 0 && g_tz_qhr != FL_TZ_UNCHECKED);
+	bool clk_trusted = g_clock_trusted;
+	uint32_t clk_first_ep = g_first_sync_epoch_s;
 	k_spin_unlock(&ram_lock, key);
 
 #if IS_ENABLED(CONFIG_PF550_LOG_PROFILE_COACH)
 	int n = snprintk(buf, len,
 			 "{\"boot\":%u,\"next_sid\":%u,\"reset_cause\":%u,\"clock_synced\":%s,"
+			 "\"clock_trusted\":%s,\"clock_first_sync\":%u,"
 			 "\"a_zone\":{\"pg\":%u,\"total_pg\":%u,\"off\":%u,\"stage_b\":%u,\"drops\":%u},"
 			 "\"b_zone\":{\"mode\":\"COACH\",\"sessions\":%u,\"pg\":%u,\"total_pg\":%u},"
 			 "\"ram\":{\"active\":%s,\"cnt\":%u,\"max\":%u,\"fmask\":%u}}\n",
 			 cur_boot_seq, next_session_id, boot_reset_cause, clk_ok ? "true" : "false",
+			 clk_trusted ? "true" : "false", clk_first_ep,
 			 ev_cur_page, FL_EV_PAGES, ev_cur_off, ev_q, ev_d,
 			 c_cnt, c_pg, FL_COACH_PAGES,
 			 act ? "true" : "false", cnt, FL_COACH_MAX_STROKES, fmask);
 #else
 	int n = snprintk(buf, len,
 			 "{\"boot\":%u,\"next_sid\":%u,\"reset_cause\":%u,\"clock_synced\":%s,"
+			 "\"clock_trusted\":%s,\"clock_first_sync\":%u,"
 			 "\"a_zone\":{\"pg\":%u,\"total_pg\":%u,\"off\":%u,\"stage_b\":%u,\"drops\":%u},"
 			 "\"b_zone\":{\"mode\":\"DEBUG\",\"b1_sess\":%u,\"b1_pg\":%u,\"b1_total\":%u,"
 			 "\"b2_sess\":%u,\"b2_pg\":%u,\"b2_total\":%u},"
 			 "\"ram\":{\"active\":%s,\"cnt\":%u,\"max\":%u,\"fmask\":%u}}\n",
 			 cur_boot_seq, next_session_id, boot_reset_cause, clk_ok ? "true" : "false",
+			 clk_trusted ? "true" : "false", clk_first_ep,
 			 ev_cur_page, FL_EV_PAGES, ev_cur_off, ev_q, ev_d,
 			 b1_cnt, b1_pg, FL_B1_PAGES, b2_cnt, b2_pg, FL_B2_PAGES,
 			 act ? "true" : "false", cnt, FL_MAX_RAM_SAMPLES, fmask);

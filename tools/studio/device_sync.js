@@ -332,8 +332,34 @@
     $('bleDevMtuPill').textContent = `MTU ${v.mtu}B`;
     $('bleDevMtuPill').className = 'pill ' + (v.mtu >= 180 ? 'ok' : (v.mtu >= 75 ? 'info' : 'warn'));
     if ($('bleDevClockPill')) {
-      $('bleDevClockPill').textContent = st.clock_synced ? '🕒 已校时' : '🕒 未校时';
-      $('bleDevClockPill').className = 'pill ' + (st.clock_synced ? 'ok' : 'warn');
+      const clkPill = $('bleDevClockPill');
+      const firstEp = Number(st.clock_first_sync || 0);
+      if (st.clock_synced) {
+        if (firstEp >= 1700000000) {
+          const d = new Date(firstEp * 1000);
+          const now = new Date();
+          const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+          const p2 = n => String(n).padStart(2, '0');
+          const tStr = sameDay
+            ? `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`
+            : `${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+          clkPill.textContent = `🕒 已校时 · 首次 ${tStr}`;
+          clkPill.title = `本次开机最早精准校时：${d.toLocaleString()}`;
+          clkPill.className = 'pill ok';
+        } else if (st.clock_trusted === false) {
+          clkPill.textContent = '🕒 仅表头时钟 (未精准校时)';
+          clkPill.title = '当前仅同步了划船机表头 P2 时钟，尚未收到 P1 精准校时';
+          clkPill.className = 'pill warn';
+        } else {
+          clkPill.textContent = '🕒 已校时';
+          clkPill.title = '当前时钟已校准';
+          clkPill.className = 'pill ok';
+        }
+      } else {
+        clkPill.textContent = '🕒 未校时';
+        clkPill.title = '本次开机尚未完成时钟校准';
+        clkPill.className = 'pill warn';
+      }
     }
     const rTxt = decodeResetCause(Number(st.reset_cause || 0).toString(16));
     $('bleDevResetPill').textContent = `复位: ${rTxt}`;

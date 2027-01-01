@@ -2656,14 +2656,26 @@ def test_ble_time_beacon_pfcl_crc16_and_firmware_contract():
     assert _parse_pfcl_mfg_data(_build_pfcl_mfg_data(epoch, 57)) is None
     assert _parse_pfcl_mfg_data(_build_pfcl_mfg_data(epoch, -49)) is None
 
-    # Firmware contract check in src/rower_central.c
+    # Firmware contract check in src/rower_central.c & src/flight_log.c
     rc_src = (REPO_ROOT / "src" / "rower_central.c").read_text(encoding="utf-8")
     assert "BT_DATA_MANUFACTURER_DATA" in rc_src
     assert "BT_GAP_ADV_TYPE_ADV_NONCONN_IND" in rc_src
     assert "pfcl_crc16_ccitt_false" in rc_src
     assert "flight_log_set_clock(unix_s, tz_qhr)" in rc_src
     assert "BLE time beacon synced: epoch=%u tz=%d" in rc_src
+    assert "BEACON_SYNC ep=%u tz=%d" in rc_src
     assert "60000u" in rc_src
+
+    # Earliest P1 clock calibration timestamp contract (firmware STAT + Web sync UIs)
+    fl_src = (REPO_ROOT / "src" / "flight_log.c").read_text(encoding="utf-8")
+    assert "g_first_sync_epoch_s" in fl_src
+    assert '\\"clock_first_sync\\"' in fl_src
+    assert '\\"clock_trusted\\"' in fl_src
+    for web_path in (TOOLS_DIR / "pf550_sync.html", TOOLS_DIR / "studio" / "device_sync.js"):
+        web_src = web_path.read_text(encoding="utf-8")
+        assert "clock_first_sync" in web_src
+        assert "clock_trusted" in web_src
+        assert "已校时 · 首次" in web_src
 
 
 
