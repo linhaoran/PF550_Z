@@ -1,6 +1,6 @@
 # PF550_Z 交接文档（Handoff）
 
-更新时间：2026-12-30（**V3.4.2+ 全端时间/时区统一 + GAS 活动记录卡片与图标化 + `agy_queue` 活动项闭环 + 双源去重加固 + 60 项单测**）
+更新时间：2027-01-01（**V3.4.2+ BLE 时间信标 `PFCL`（小米 Mix 2S → nRF52840 16ms 校时）+ Android 云端编包 CI + Web 首次校时徽章 + GAS 逐桨明细吸顶表头 + P1/P2 时钟纠偏 + 65 项单测**）
 
 ---
 
@@ -57,22 +57,23 @@
 | [prj.conf](file:///c:/Users/linha/Codex/PF550_Z/prj.conf) / [Kconfig](file:///c:/Users/linha/Codex/PF550_Z/Kconfig) / [CMakeLists.txt](file:///c:/Users/linha/Codex/PF550_Z/CMakeLists.txt) | V3.0 配置：Tri-BLE + ANT+ FE-C `55000`、`2M PHY`、`+8 dBm`、`MTU=200`、`DLE=204B`、`IDLE_TIMEOUT_SEC=900`。 |
 | [src/app_config.h](file:///c:/Users/linha/Codex/PF550_Z/src/app_config.h) | 全部 PF-R550 / PM5 / FTMS UUID 定义及广播宏兼容层。 |
 | [src/dual_adv.c](file:///c:/Users/linha/Codex/PF550_Z/src/dual_adv.c) | 3 路静态随机 MAC 身份、3 路 Legacy 广播实例、`conn_lock` 并发保护与连接追踪。 |
-| [src/rower_central.c](file:///c:/Users/linha/Codex/PF550_Z/src/rower_central.c) | BLE Central 状态机：小米 15 同款参数（建链 `30ms/lat=0/5000ms` → 订阅后 `30ms/lat=5/5000ms` + `2M PHY` + `MTU=200/DLE=204B`）、4 CCCD 订阅（`2AD1/FEC2/FEC3/FEC4`）、DIS/电量读取、`WAIT_OFF` 被动休眠状态机、扫描看门狗与 `rower_conn_lock` 引用保护。 |
-| [src/pf550_service.c](file:///c:/Users/linha/Codex/PF550_Z/src/pf550_service.c) | 船道全透传服务端（`1826/7bc4fec0/FD00/180F/180A`），动态镜像真实表头 DIS 版本避免船道误报“固件更新”。 |
+| [src/rower_central.c](file:///c:/Users/linha/Codex/PF550_Z/src/rower_central.c) | BLE Central 状态机：素数间隔 `21.25ms/lat=0/4000ms` + `2M PHY` + `MTU=200/DLE=204B`、4 CCCD 订阅（`2AD1/FEC2/FEC3/FEC4`）、DIS/电量读取、`WAIT_OFF` 被动休眠、扫描看门狗、以及 `PFCL`（`0xFF`/`0xFFFF` + CRC-16/CCITT-FALSE）不可连接 BLE 时间信标被动解析（60s 限频 + `BEACON_SYNC` A 区事件）。 |
+| [src/pf550_service.c](file:///c:/Users/linha/Codex/PF550_Z/src/pf550_service.c) | 船道全透传服务端（`1826/7bc4fec0/FD00/180F/180A`），动态镜像真实表头 DIS 版本避免船道误报“固件更新”；仅 `0x23 0x00` 走 P1 校时，`0x23 0x0B` 降级为 P2 `flight_log_set_clock_from_rower()`。 |
 | [src/pm5_service.c](file:///c:/Users/linha/Codex/PF550_Z/src/pm5_service.c) | Concept2 PM5 协议转换引擎（`0x0080` Mux、`0x003D` 力曲线、`0x003E`、CSAFE 真实卡路里/功率、8 步非阻塞完训摘要保持 `WORKOUTLOGGED 0x0C`、精确 `0.1s` 平均配速、首连防误触发保护）。 |
-| [src/ftms_service.c](file:///c:/Users/linha/Codex/PF550_Z/src/ftms_service.c) | 标准 SIG FTMS 划船机（`2ACC=0x00004A86`、20B `2AD1 flags=0x08FC`、`2AD3/2AD9/2ADA`），方案 B 纯从属 + `cp_ind_busy` 原子保护。 |
+| [src/ftms_service.c](file:///c:/Users/linha/Codex/PF550_Z/src/ftms_service.c) | 标准 SIG FTMS 划船机（`2ACC=0x00004E86`、20B `2AD1 flags=0x08FC`、`2AD3/2AD9/2ADA`），方案 B 纯从属 + `cp_ind_busy` 原子保护。 |
 | [src/ant_fec.c](file:///c:/Users/linha/Codex/PF550_Z/src/ant_fec.c) | Garmin `sdk-ant` FE-C 划船机（dev `55000`, type `17`, 4Hz, 2457MHz），`k_spinlock` 线程安全状态同步。 |
 | [src/status_led.c](file:///c:/Users/linha/Codex/PF550_Z/src/status_led.c) | 11 态高区分度硬件 PWM 柔光蓝灯状态机。 |
-| [src/flight_log.c](file:///c:/Users/linha/Codex/PF550_Z/src/flight_log.c) | 双 Profile 板载黑匣子：`DEBUG`（80 KB 5s 快照 + 48 KB 故障箱）与 `COACH`（128 KB 统一环形仓，v2 每桨 64B = 24B 遥测 + 二阶 4-bit DPCM2 最高 78 点力曲线，兼容 v1 40 点），A 区 28 KB 持久事件，MPSL 分片擦除零干扰落盘。 |
+| [src/flight_log.c](file:///c:/Users/linha/Codex/PF550_Z/src/flight_log.c) | 双 Profile 板载黑匣子：`DEBUG`（80 KB 5s 快照 + 48 KB 故障箱）与 `COACH`（128 KB 统一环形仓，v2 每桨 64B = 24B 遥测 + 二阶 4-bit DPCM2 最高 78 点力曲线，兼容 v1 40 点），A 区 28 KB 持久事件，MPSL 分片擦除零干扰落盘；内置 P1/P2 三级校时、`FL_TZ_ROWER(-126)` 回溯纠偏，并在 `STAT` JSON 输出 `clock_trusted` 与本次开机最早 P1 校时时间 `clock_first_sync`。 |
 | [src/ble_sync.c](file:///c:/Users/linha/Codex/PF550_Z/src/ble_sync.c) | 第 4 路 BLE 身份 `PF550-Sync`（UUID `7bc45900-...`）：非运动态自动广播（无表头待机 / 课后 30s / 久歇 60s），二进制分包 + IEEE CRC32 校验 + 8 秒退出倒计时保持保护（最长 120s）。 |
 | [src/main.c](file:///c:/Users/linha/Codex/PF550_Z/src/main.c) | 主分发循环（独立 `row_frame_q` + `aux_frame_q` 防 `bt_rx_wq` 死锁）、4 路同步 STOP 协调、晚连船道 START 帧重放、15m 真休眠生命周期、USB Shell (`pf ver/stat/sim/led/dump/curve/timeout/wake/log`)。 |
-| [tools/pf550_sync.html](file:///c:/Users/linha/Codex/PF550_Z/tools/pf550_sync.html) + [.github/workflows/pages.yml](file:///c:/Users/linha/Codex/PF550_Z/.github/workflows/pages.yml) | **GitHub Pages 极简 nRF52840 蓝牙日志拉取器**（`https://linhaoran.github.io/PF550_Z/`，仅 `main` 触发、单页零依赖、零个人隐私）：Android Chrome / iOS Bluefy 无线拉取 `PF550-Sync`、单桨力曲线即时抽查、导出 JSON 或一键直传 Google Drive。 |
-| [tools/pf550_studio.html](file:///c:/Users/linha/Codex/PF550_Z/tools/pf550_studio.html) + `tools/studio/*.js` | PC 本地完整 Web 工作台（默认 `#lab` 力曲线实验室 + `#device` 设备与无线采集 + `#coach` 全项 AI 复盘教练）：支持理想基准曲线 3 模板、横轴点序/10% 百分比、5 项运动筛选与双版本教练 Tab（`standard` / `strict`）。 |
+| [tools/android_time_beacon/](file:///c:/Users/linha/Codex/PF550_Z/tools/android_time_beacon/README.md) + [.github/workflows/android-beacon.yml](file:///c:/Users/linha/Codex/PF550_Z/.github/workflows/android-beacon.yml) | **小米 Mix 2S BLE 时间信标 Android 极简 App**（零第三方依赖 Kotlin，`minSdk 26`，前台 `BeaconService` 每 3s 刷新不可连接 `PFCL` 广播）+ GitHub Actions 免本地环境云端编译 APK（Artifact `PF550TimeBeacon-debug-apk`）。 |
+| [tools/pf550_sync.html](file:///c:/Users/linha/Codex/PF550_Z/tools/pf550_sync.html) + [.github/workflows/pages.yml](file:///c:/Users/linha/Codex/PF550_Z/.github/workflows/pages.yml) | **GitHub Pages 极简 nRF52840 蓝牙日志拉取器**（`https://linhaoran.github.io/PF550_Z/`，仅 `main` 触发、单页零依赖、零个人隐私）：Android Chrome / iOS Bluefy 无线拉取 `PF550-Sync`、顶部展示是否已精准校时与本次开机最早校时时间、单桨力曲线即时抽查、导出 JSON 或一键直传 Google Drive。 |
+| [tools/pf550_studio.html](file:///c:/Users/linha/Codex/PF550_Z/tools/pf550_studio.html) + `tools/studio/*.js` | PC 本地完整 Web 工作台（默认 `#lab` 力曲线实验室 + `#device` 设备与无线采集 + `#coach` 全项 AI 复盘教练）：同步展示开机最早 P1 校时徽章、支持理想基准曲线 3 模板、横轴点序/10% 百分比、5 项运动筛选与双版本教练 Tab（`standard` / `strict`）。 |
 | [tools/pull_board.py](file:///c:/Users/linha/Codex/PF550_Z/tools/pull_board.py) / [tools/rowing_analyzer.py](file:///c:/Users/linha/Codex/PF550_Z/tools/rowing_analyzer.py) / [tools/multisport_analyzer.py](file:///c:/Users/linha/Codex/PF550_Z/tools/multisport_analyzer.py) | USB / BLE (`PF550-Sync`) 黑匣子拉取器、划船确定性量化分析器与全项耐力分析器（直连 Intervals.icu + Garmin Personal API + 零依赖 `.FIT` 二进制解析，支持 `--mirror-dir` 镜像至 Drive）。 |
 | [tools/sync_wellness.py](file:///c:/Users/linha/Codex/PF550_Z/tools/sync_wellness.py) / [tools/init_wellness_history.py](file:///c:/Users/linha/Codex/PF550_Z/tools/init_wellness_history.py) | Intervals.icu + Garmin 官方 Personal API（24h JWT，纯标准库）日常同步与多年断点回溯基线生成。 |
-| [tools/gas_wellness_sync.gs](file:///c:/Users/linha/Codex/PF550_Z/tools/gas_wellness_sync.gs) + [tools/gas_coach_ui.html](file:///c:/Users/linha/Codex/PF550_Z/tools/gas_coach_ui.html) + [tools/gas_log_upload.gs](file:///c:/Users/linha/Codex/PF550_Z/tools/gas_log_upload.gs) | **Google Drive 24/7 云端体能同步 + 私人在线 AI 教练 Web App**（部署为 `Only myself` 仅自己可见，读 `中转/划船机/coach_reports/` 与 `wellness/`，支持页内上传与可选服务端 Gemini）+ 可选独立只写上传桥（`UPLOAD_TOKEN` 校验）。 |
+| [tools/gas_wellness_sync.gs](file:///c:/Users/linha/Codex/PF550_Z/tools/gas_wellness_sync.gs) + [tools/gas_coach_ui.html](file:///c:/Users/linha/Codex/PF550_Z/tools/gas_coach_ui.html) + [tools/gas_log_upload.gs](file:///c:/Users/linha/Codex/PF550_Z/tools/gas_log_upload.gs) | **Google Drive 24/7 云端体能同步 + 私人在线 AI 教练 Web App**（部署为 `Only myself` 仅自己可见，读 `中转/划船机/coach_reports/` 与 `wellness/`，逐桨明细表头吸顶锁定，支持页内上传与可选服务端 Gemini）+ 可选独立只写上传桥（`UPLOAD_TOKEN` 校验）。 |
 | `.agents/skills/*-coach*` | 6 个 AGY 双版本教练 Skill：划船 / 骑行 / 跑步 / 游泳 / 其他（步行·徒步·椭圆机·力量等）+ 跨项综合耐力总教练。 |
-| [tools/dev.ps1](file:///c:/Users/linha/Codex/PF550_Z/tools/dev.ps1) / [USER_MANUAL.md](file:///c:/Users/linha/Codex/PF550_Z/USER_MANUAL.md) / [AGENTS.md](file:///c:/Users/linha/Codex/PF550_Z/AGENTS.md) | 统一命令行工具链、全量操作手册与 Agent 协作规范（详见 [tools/README.md](file:///c:/Users/linha/Codex/PF550_Z/tools/README.md)）。 |
+| [tools/dev.ps1](file:///c:/Users/linha/Codex/PF550_Z/tools/dev.ps1) / [USER_MANUAL.md](file:///c:/Users/linha/Codex/PF550_Z/USER_MANUAL.md) / [AGENTS.md](file:///c:/Users/linha/Codex/PF550_Z/AGENTS.md) | 统一命令行工具链（`test-unit` / `release` 内置 `PYTHONUTF8=1` 与 `--basetemp` 防 Windows 编码与联接权限报错）、全量操作手册与 Agent 协作规范（详见 [tools/README.md](file:///c:/Users/linha/Codex/PF550_Z/tools/README.md)）。 |
 
 ---
 
@@ -155,14 +156,24 @@
      - 将在线 AI 教练迁移至私有 Google Drive + Apps Script（[tools/gas_wellness_sync.gs](file:///c:/Users/linha/Codex/PF550_Z/tools/gas_wellness_sync.gs) + [tools/gas_coach_ui.html](file:///c:/Users/linha/Codex/PF550_Z/tools/gas_coach_ui.html)，`Only myself` 仅自己登录可见），并配套独立只写上传桥 [tools/gas_log_upload.gs](file:///c:/Users/linha/Codex/PF550_Z/tools/gas_log_upload.gs) 与 `.\tools\dev.ps1 sync-coach` 本地一键镜像命令；
      - 扩展全项耐力教练套件（[tools/multisport_analyzer.py](file:///c:/Users/linha/Codex/PF550_Z/tools/multisport_analyzer.py) + 骑行/跑步/游泳/综合 4 个新 Skill），共 5 位双版本 AI 教练。
 
+- **2026-12-31 ~ 2027-01-01 BLE 时间信标与时钟/UI 闭环（已合并至 `main`）**：
+  1. **P1/P2 三级时钟纠偏与全端真实时间排序**：[src/flight_log.c](file:///c:/Users/linha/Codex/PF550_Z/src/flight_log.c) 新增 `FL_TZ_ROWER (-126)` 与 `g_rower_boot_epoch_s`，同次开机内 P2 表头时钟可被后续 P1 校时按 `(be - rbe)` 精确回溯纠偏；[src/pf550_service.c](file:///c:/Users/linha/Codex/PF550_Z/src/pf550_service.c) 将 `0x23 0x0B` 降级为 P2；Web 教练 / Studio / `rowing_analyzer.py` 全量按真实训练时间降序排序并内置 `+8h` 双偏移兜底。
+  2. **小米 Mix 2S → nRF52840 `PFCL` BLE 时间信标**：
+     - 统一广播协议：`0xFF` Manufacturer Data，Company ID `0xFFFF`（LE）+ 11B 载荷（`"PFCL"` + `uint32_t LE` UTC epoch + `int8_t` `tz_qhr` + `uint16_t LE` CRC-16/CCITT-FALSE）；
+     - 固件侧 [src/rower_central.c](file:///c:/Users/linha/Codex/PF550_Z/src/rower_central.c) 在 `scan_cb()` 放行 `ADV_NONCONN_IND`/`ADV_SCAN_IND` 被动解析 `PFCL`，60s 限频调用 P1 `flight_log_set_clock()` 并记录 `BEACON_SYNC` A 区事件；**蓝板实测开机仅 16 ms（`0.049s → 0.065s`）完成精准校时**；
+     - 新增零第三方依赖 Android 极简工程 [tools/android_time_beacon/](file:///c:/Users/linha/Codex/PF550_Z/tools/android_time_beacon/README.md)（前台 `BeaconService` 每 3s 刷新不可连接广播）及云端编包工作流 [.github/workflows/android-beacon.yml](file:///c:/Users/linha/Codex/PF550_Z/.github/workflows/android-beacon.yml)，已成功在小米 Mix 2S 安装并实测通过。
+  3. **Web 首次校时状态徽章**：[src/flight_log.c](file:///c:/Users/linha/Codex/PF550_Z/src/flight_log.c) 记录本次开机最早一次 P1 校时时间戳 `g_first_sync_epoch_s` 并在 `STAT` JSON 输出 `clock_trusted` 与 `clock_first_sync`；[tools/pf550_sync.html](file:///c:/Users/linha/Codex/PF550_Z/tools/pf550_sync.html) 与 [tools/studio/device_sync.js](file:///c:/Users/linha/Codex/PF550_Z/tools/studio/device_sync.js) 顶部状态栏按本地时区展示 `🕒 已校时 · 首次 HH:MM:SS` / `🕒 仅表头时钟` / `🕒 未校时`。
+  4. **GAS 私人教练逐桨明细表头吸顶**：[tools/gas_coach_ui.html](file:///c:/Users/linha/Codex/PF550_Z/tools/gas_coach_ui.html) 表格改为 `border-collapse: separate` + `th { position: sticky; top: 0; z-index: 2; }`，明细滚动时表头始终锁定可见。
+
 ---
 
 ## 5. 当前状态、实测记录与已知细节备忘
 
-- **当前仓库与线上状态（2026-12-30）**：
-  - **离线单元测试**：`.\tools\dev.ps1 test-unit` **60 / 60 全部通过**；
-  - **GitHub Pages**：`https://linhaoran.github.io/PF550_Z/` 部署极简版 `pf550_sync.html`（纯静态零隐私，专职 nRF52840 蓝牙日志拉取 + 一键直传 Drive）；
-  - **Google Drive 私人教练报告库**：本地 `tools/coach_reports/` 共 **20 份全项报告**（均已补齐带时区 ISO-8601 `started_at` 与 `exported_at`），已通过 `.\tools\dev.ps1 sync-coach` 镜像至 `G:\我的云端硬盘\中转\划船机\coach_reports`；线上 `coach` GAS Web App 统一通过 `.\tools\dev.ps1 gas -GasAction deploy -GasTarget coach` 原地更新（已含「Drive 待分析原始日志」+「🏃 活动记录 (F255 / Intervals)」图标化卡片、浏览器本地时区渲染与 `摘要` 版提示词守卫）；
+- **当前仓库与线上状态（2027-01-01）**：
+  - **离线单元测试**：`.\tools\dev.ps1 test-unit` **65 / 65 全部通过**（含 `PFCL` CRC16、固件/Web `clock_first_sync` 契约及 P1/P2 时钟纠偏单测）；
+  - **双板刷机状态**：**蓝板（`DEV: 0B7464E802311687`）** 已刷入最新 `COACH` 固件（`404,992 B`，`base=0x00031000`，含 `PFCL` 信标 + `clock_first_sync`）并实测与小米 Mix 2S 16ms 校时通过；**红板（`PROD: 38F0CD6FE343760E`）待刷入最新 `COACH` 固件**（`.\tools\dev.ps1 flash -Target prod -Force`）；
+  - **GitHub Pages**：`https://linhaoran.github.io/PF550_Z/` 已推送更新（`41d45e7`），含首次校时徽章；
+  - **Google Drive 私人教练（GAS）**：[tools/gas_coach_ui.html](file:///c:/Users/linha/Codex/PF550_Z/tools/gas_coach_ui.html) 逐桨明细吸顶表头已改好，待执行 `.\tools\dev.ps1 gas -GasAction deploy -GasTarget coach` 原地部署并提交推送；
   - **实测固件表现**：COACH v2 78 点 DPCM2 固件已连续完成 5000m（`B014`）、2000m（`B018`/`B019`）与 4999m（`B020`，23m42s / 26,072 帧五路全并发 `drop=0/0` / `0` 断连 / `faults=OK` / 661 KB 手机无线拉取零差错）。
 - **个人长期生理基线快照（2026-12-27 实测建库）**：
   - 90 天窗口：总练 `92.2h`（近 1 年 `302h`，资深骑跑底子转划船）、Peak `CTL=58.9`、RHR 中位 `55.0`（`51–57`）、HRV 中位 `49.5`（`45–53`）、睡眠均 `7.09h`、Body Battery 峰均 `75.1`、日均步数 `8,248`、体重稳步 `89.9 → 87.4 kg`。
